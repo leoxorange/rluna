@@ -1,0 +1,39 @@
+# Sorting: sort, sort_by, sort_order and arrange; and appending in a loop.
+trail Person follow Show:
+    name :: String
+    age :: Int
+    textualize = name + " " + age.textualize
+
+trail Money follow Compare, Show:
+    cents :: Int
+    compare @other :: Self -> Int = check cents < other.cents:
+        true -> -1;
+        false -> check cents > other.cents:
+            true -> 1;
+            false -> 0
+    textualize = cents.textualize
+
+main =
+    echo sort [5, 3, 9, 1, 4, 1]
+    echo sort ["pear", "apple", "fig"]
+    echo sort [2.5, -1.0, 3.0]
+    echo sort []
+    echo sort [7]
+    echo sort_by (\x -> -x) [1, 3, 2]
+    people = [Person {name = "ann", age = 30}, Person {name = "bob", age = 25}, Person {name = "cy", age = 30}]
+    echo sort_by (\@p -> p.age) people
+    echo sort [Money {cents = 300}, Money {cents = 100}, Money {cents = 200}]
+    echo sort_order [30, 10, 20]
+    echo arrange ["a", "b", "c"] [2, 0, 1]
+    echo sort_by len ["ccc", "a", "bb", "d"]
+    # appending in a loop: x grows in its own block
+    x = []
+    loop i in [0..1000]:
+        x = x ++ [i * i]
+    echo len x
+    echo sum x
+    names = ["b"]
+    loop i in [0..3]:
+        names = names ++ [copy "a"]
+    echo sort names
+    echo sort [(i * 37) % 101 | i in [0..20]]

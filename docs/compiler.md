@@ -220,11 +220,21 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   that type and void (`[int?]`, as in `[void, 2]`). `[a..b]` is the ints a … b-1 (`[0..5]`).
   `[x * 2 | x in source]` builds an array from a range, an array or a
   string, eagerly. Arrays are immutable: `a ++ b` builds a new array, and
-  the elements of both move into it. `a !! i` is element `i` itself, still
+  the elements of both move into it. Since `a` is owned, the new array is
+  `a` itself when its block has room for `b`'s elements (`rt.array_room`
+  reads the room from the allocator header), and otherwise a new block
+  twice as large (`rt.array_reserve`), so `x = x ++ [v]` in a loop copies
+  each element O(1) times on average. (Only when `a`'s elements need no
+  conversion to the result's element type.) `a !! i` is element `i` itself, still
   in `a` (a copy if it is a number), or void if `i` is out of range. A string is a sequence of characters
   (Unicode code points, not bytes): `"héllo" !! 1` is `"é"`.
 - **Primitives.** Only a few functions need the machine: `len`, `slice
-  from to` and `at i` of strings and arrays, `copy` of the Copy trail and
+  from to` and `at i` of strings and arrays, `arrange @order` of arrays
+  (the elements moved into the order of the positions in `order`, by
+  `rt.array_arrange`, which checks that every position appears exactly
+  once, since an element moved twice would be freed twice; the only one
+  that takes the value instead of borrowing it, `driver::TAKES_THE_VALUE`),
+  `copy` of the Copy trail and
   `text` of Any (what `echo` prints). `std.luna` declares them as `native`
   functions of those trails (`native len :: Int` in `trail Array`), and
   the driver turns each into a definition of its own taking the value
@@ -247,7 +257,10 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   together with every program (only what a program uses reaches its
   executable): `abs max min sum product average maximum minimum contains
   count index_of remove take drop flatten is_empty join split repeat
-  lines to_int to_float echo head tail init last reverse`, the primitives
+  lines to_int to_float echo head tail init last reverse`, the functions
+  that take functions `map filter fold any all find`, `sort sort_by
+  sort_order` (a stable merge sort of positions in rounds of doubling
+  width, then `arrange`), the primitives
   above, and the native `read_line read_all print concat args read_file
   write_file exit` (see Native functions). A program that defines a name the library defines uses its own
   definitions instead; the library keeps calling its own (they are renamed
@@ -557,6 +570,8 @@ trails, and the operators of `Compare` and `Numeric`.
   (`(buy 6).name`). Like `head`, a field read gives the field itself, still
   in the record (`TExpr::is_borrowed`), unless it is a number; keeping it
   needs `copy`. On a value that may be void, a field read gives void.
+  (`!!` on a value of a trail is an error pointing to `.`: `!!` reads by
+  position.)
 - **Copy.** `copy x` needs every trail in `x`'s type to follow Copy, and a
   trail that follows Copy needs its fields to follow it too
   (`Checker::copyable`). The copy is field by field (`typefns`).
@@ -641,6 +656,124 @@ one always matches first gets a warning, since it can never run. A value
 that may be void must reach a definition that accepts void, or the call is
 a compile error.
 
+## Function values
+
+A function is a value: `double` without arguments (a group none of whose
+definitions takes zero, `hir::Resolver::global_value`), or a lambda
+`\x y -> body`. Calling a variable that holds one (`f x`) or an expression
+in parentheses (`(make_adder 3) 4`, `ast::ExprKind::Apply`) is
+`HExprKind::CallValue`. A lambda may take no parameters (`\ -> ...`), and
+anything is called with none by `()` written tightly after a name or a
+closing bracket (`hi()`, `btn.on_click()`, `banner()`): the lexer makes
+that `()` a `CallUnit` token (`()` anywhere else is an error saying so),
+and the parser an `Apply` without arguments, at the level of atoms, so
+`echo hi()` passes the result. A name without parameters still runs when
+written alone (`banner`, `a`), and `()` on a value that is no function
+gives the value (`call_value_typed`): every value is a function without
+parameters giving it. A function value alone as a statement, not called,
+gets a warning (`Checker::uncalled`).
+
+A definition without parameters takes its trail as a field does
+(`parser::value_type`), so `inc :: Int -> Int = \x -> x + 1` declares the
+value a function, checked like any declared result (`ret_fn`); there is no
+`name :: -> R`. A lambda that passes such a check, as a declared result or
+parameter, is recorded with that trail (`Checker::announced`), and a field
+declared with the same trail takes it (`declared_as`); a lambda written
+right in the field declares nothing.
+
+**Types.** Function is the eighth kind (`Kind::Func`, runtime tag 8). Like
+an array type names its elements, a function type names the functions its
+values may be (`types::FnRef`): a function group, or a lambda's group
+together with the types of what it captured. So each function, and each
+lambda for each set of capture types, has a type of its own, as in Julia or
+Rust, and a higher-order function is specialized on the function it is
+given: `map double xs` and `map inc xs` are two instances, each calling its
+function directly. A type with several functions (`pick n = check ...:
+true -> double; false -> inc`, or `[double, inc]`) is still one kind, not
+a union; calling it tests the value's id. `Ty::FUNC` (no set) is "any
+function", which only declared trails use: a value always knows its set
+(for fields, see below). Sets are interned and sorted, so equal sets are
+equal types. A lambda that captures functions made by itself, again and
+again (`f g = f (\x -> g x)`), would make an endless chain of types;
+`Ty::depth` stops it at 32.
+
+**Lambdas.** `hir::Resolver::lambda` makes each lambda a function group of
+its own, `outer$lambdaN`, whose first parameters are what it captures and
+the rest its own. Which variables it captures is found as for the defaults
+of fields: its body is resolved once with every visible variable as a
+capture (`lambda_func`), and again with only those it used. Inside a
+function of a trail, the fields of the value are candidates too, captured
+as `#self.field`. Captures are borrowed parameters of the lambda's function
+(the value keeps them, and the lambda may run many times), and at the
+lambda they move into the value (numbers are copied). A lambda cannot take
+something borrowed (`ownership`, FuncValue); its body cannot give a
+capture away or give it a new value (`Resolver::captures`).
+
+**Calls.** `typeck::Checker::call_value` types a call of a value once per
+function in its set: each case is the call that function would get by
+name (`call_typed`, so overloads, dispatch and patterns work as usual),
+with `TExprKind::Hole`s for the arguments, which are evaluated once, and
+for the captures, read from the value. All functions in the set must take
+the arguments the call gives and borrow the same ones (like the
+definitions of a group), since whether an argument moves is decided before
+the call. Lowering (`TExprKind::CallValue`) evaluates the callee and the
+arguments, then, for one function, emits its case; for several, compares
+the value's id with each and jumps to the case's direct call. No LIR
+instruction or backend change is involved: there are no indirect calls.
+
+**Call chains.** A function name can be one argument by itself
+(`echo map double xs`, `Resolver::take_one`). A variable, or an expression
+in parentheses, can take the arguments after it only when no grouping
+works without that (`group_call` tries twice), so every program that
+grouped before groups the same way.
+
+**Representation.** A function value is a pointer to `{ id, captures... }`
+(8 bytes each). A function that captures nothing is the same immortal
+object in the data (`data @fn.N = { i64 -1, i64 N }`, `Strings::func_object`),
+so its type is Copy and never dropped. A closure is allocated with
+`rt.alloc`; its drop and copy functions (`typefns`) switch on the id to
+reach its captures. Ids are given per program (`TypeFns::fn_id`) from 1, so
+the placeholder left where an element moved out of an array (`{ 0 }`)
+matches no function. `echo` prints `Function`, and `==` on functions (or
+arrays of them) and functions as `check` patterns are errors.
+
+**Fields.** A record's type is only its trail, so a field holding
+functions (declared `Function` or `Int -> Int`, `parser::field_type`, or
+undeclared with a function default) has as type the union of every
+function stored in it anywhere in the program: `Checker::stored` collects
+them at each `Construct` and `field_ty` adds them (`Ty::fill_funcs`); the
+fixpoint goes on while they grow (`Checker::grew`). The value is checked
+against the declared trail with any function allowed (`Ty::erase_funcs`).
+A field declared `Int -> Int` (`HField::fn_sig`) takes only functions of
+the program with a definition declared exactly so (`declared_as`: a lambda
+declares nothing). `b.on_click 5` is a `MethodCall` that typeck makes a
+call of the field's value when the trail has no such function, and
+`on_click 5` inside the trail's functions is one in `hir`.
+
+**One rule for every call of a value.** A call of a value that may be one
+of several functions is compiled for each of them, and each must take the
+arguments: a field holding `double` and `shout`, called with a String, is a
+compile error even if the value at hand holds `shout`, since the program
+never says which function a field holds.
+
+**Signatures.** `(Int, @String -> Boolean)` in a signature
+(`ast::TypeAnnKind::Func`) is the type `Ty::FUNC` plus an `hir::FnSig`
+for that parameter or result (also inside `?`). `typeck::Checker::fits_fn_sig`
+checks it where a function is given (`call_typed` and each `Dispatch` case,
+`check_fn_args`) or returned (`check_instance`): every function in the
+value's set must take that many arguments, borrow those marked `@`, and,
+called with holes of the declared trails (`call_typed`, which instantiates
+it for them), give a value of the declared result. Its body is checked as
+any instance is, so a lambda that cannot take an `Int` is reported inside
+the lambda. A parameter that is itself a function has no value to try, so
+then only the arguments' number and borrowing are checked. In an array
+(`[(Int -> Int)]`) the trail is only `Function` for now.
+
+**Ownership hints.** A library function that lends elements to a function
+value (`filter`, `any`, ...) fails in `std.luna` when given a lambda that
+takes its parameter. `ownership` then adds a note at the program's lambda
+(`TFunc::span`): `@` before its parameter would borrow it.
+
 ## Value representation
 
 | Type                          | Machine representation                                  |
@@ -649,9 +782,12 @@ a compile error.
 | `float`                       | `f64`                                                   |
 | `string`                      | pointer to `{ len: i64, bytes... }`                     |
 | arrays (`[int]`, …)           | pointer to `{ len: i64, elements... }`, 8 bytes each    |
+| records (`Fruit`)             | pointer to `{ fields... }`, 8 bytes each                |
+| functions                     | pointer to `{ id: i64, captures... }` (see Function values) |
 | unions (`numeric`, `int?`, …) | pointer to a box `{ tag: i64, payload: i64 }`           |
 
-Box tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array. Every boxed
+Box tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array, 7 record,
+8 function. Every boxed
 void is the same immortal box in the runtime's data (`rt.void_box`): there
 is one void, and it is never allocated or freed. Freeing, copying, printing
 and comparing an array or a box depend on what it holds, so the compiler
@@ -820,6 +956,8 @@ instruction encoders are unit-tested against bytes from the system
 assemblers.
 
 ## Possible next steps
+
+- checking the trails of functions inside arrays (`[(Int -> Int)]`)
 
 - register allocation and more LIR optimizations (constant folding, inlining)
 - more of the standard library

@@ -1,0 +1,20 @@
+double x = x * 2
+is_long @s = len s > 2
+main =
+    nums = [1, 2, 3, 4, 5]
+    echo map double (copy nums)
+    words = ["a", "bcd", "ef", "ghij"]
+    echo map len words
+    echo filter (\x -> x % 2 == 1) [1, 2, 3, 4, 5]
+    echo filter is_long ["a", "bcd", "ef", "ghij"]
+    echo filter (\@s -> len s < 3) ["a", "bcd", "ef"]
+    echo fold (\total x -> total + x) 0 [1, 2, 3]
+    echo fold (\s w -> s + w) "" ["x", "y", "z"]
+    echo any (\x -> x > 4) nums
+    echo all (\x -> x > 0) nums
+    echo all (\x -> x > 1) nums
+    echo find (\x -> x > 2) nums
+    echo find (\x -> x > 9) nums
+    echo find is_long ["a", "bcd"]
+    echo map (\c -> c + c) "abc"
+    echo nums

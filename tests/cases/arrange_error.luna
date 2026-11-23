@@ -1,0 +1,5 @@
+# `arrange` needs every position once: the elements would be lost or freed twice.
+main =
+    echo arrange ["a", "b"] [1, 0]
+    echo arrange ["a", "b"] [1, 1]
+    echo "not reached"

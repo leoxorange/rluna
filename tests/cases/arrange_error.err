@@ -1,0 +1,1 @@
+ValueError: `arrange` needs the positions of the array, each exactly once, in some order

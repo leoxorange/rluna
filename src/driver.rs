@@ -448,6 +448,10 @@ fn file_names(
 /// then chooses among them like among any definitions (`len` of a string
 /// or of an array). `-> Self` gives a value of the type it was called on,
 /// `-> Element` one of its elements.
+/// The functions of embedded trails that take the value they are called on
+/// instead of borrowing it.
+const TAKES_THE_VALUE: &[&str] = &["arrange"];
+
 fn intrinsics(library: &mut ast::Program) {
     for trail in &mut library.trails {
         let (natives, methods) = std::mem::take(&mut trail.methods)
@@ -478,7 +482,9 @@ fn intrinsics(library: &mut ast::Program) {
                     name: "self".into(),
                     span: m.span,
                     pattern: None,
-                    borrowed: true,
+                    // `arrange` moves the elements into a new order, so it
+                    // takes the array; every other one only reads it.
+                    borrowed: !TAKES_THE_VALUE.contains(&m.name.as_str()),
                 },
             );
             library.defs.push(ast::Def {

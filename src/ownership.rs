@@ -89,6 +89,8 @@ pub fn check(tir: &Tir) -> Result<(), Vec<Diagnostic>> {
             diverged: false,
             loops: Vec::new(),
             errors: Vec::new(),
+            value_arg: None,
+            moved_into_values: Vec::new(),
         };
         c.function();
         // Instances of the same function can report the same error.
@@ -145,6 +147,13 @@ struct Checker<'a> {
     /// loop, its body's own variables, and where its source is.
     loops: Vec<(HashMap<Owner, Span>, Vec<Owner>, Span)>,
     errors: Vec<Diagnostic>,
+    /// The variable being checked is given to a function value that takes
+    /// its argument (`f x`, with `f` a lambda without `@`): where those
+    /// functions are defined.
+    value_arg: Option<Vec<Span>>,
+    /// Where variables were moved into function values, and where those
+    /// are defined, for the hint that they could borrow them instead.
+    moved_into_values: Vec<(Span, Vec<Span>)>,
 }
 
 impl Checker<'_> {
@@ -379,6 +388,72 @@ impl Checker<'_> {
             TExprKind::Call { inst, args } => {
                 self.args(args, &self.tir.funcs[*inst].borrowed);
             }
+            // A lambda takes the variables it captures (numbers are copied).
+            TExprKind::FuncValue { captures, .. } => {
+                for c in captures {
+                    if let TExprKind::Local(l) = c.kind
+                        && !c.ty.is_copy()
+                        && self.lent.contains_key(&l)
+                        && !self.moved.contains_key(&l)
+                    {
+                        let name = self.name(l).to_string();
+                        self.errors.push(Diagnostic::error(
+                            ErrorKind::OwnershipError,
+                            c.span,
+                            format!(
+                                "this lambda uses `{name}`, which is borrowed, but a lambda takes the values it uses (it can run after they are gone); give it a copy: `{name}2 = copy {name}` before the lambda, and use `{name}2` in it"
+                            ),
+                        ));
+                        continue;
+                    }
+                    self.take(&[c]);
+                }
+            }
+            // The function value is only read; the arguments move into the
+            // call, or are borrowed for it, as for any call.
+            TExprKind::CallValue {
+                callee,
+                args,
+                borrowed,
+                cases,
+            } => {
+                // Where the functions it may call are defined: a message
+                // about an argument they take points there, which may be in
+                // the program while this call is in the library.
+                let mut defined: Vec<Span> = Vec::new();
+                for c in cases {
+                    let mut inner = &c.inner;
+                    while let TExprKind::Convert(x) = &inner.kind {
+                        inner = x;
+                    }
+                    let insts: Vec<usize> = match &inner.kind {
+                        TExprKind::Call { inst, .. } => vec![*inst],
+                        TExprKind::Dispatch { cases, .. } => cases.iter().map(|d| d.inst).collect(),
+                        _ => Vec::new(),
+                    };
+                    for i in insts {
+                        let span = self.tir.funcs[i].span;
+                        if !defined.contains(&span) {
+                            defined.push(span);
+                        }
+                    }
+                }
+                let mark = self.borrows.len();
+                self.expr(callee, Use::Borrow);
+                for (a, &b) in args.iter().zip(borrowed) {
+                    let mut direct = a;
+                    while let TExprKind::Convert(inner) = &direct.kind {
+                        direct = inner;
+                    }
+                    if !b && matches!(direct.kind, TExprKind::Local(_)) {
+                        self.value_arg = Some(defined.clone());
+                    }
+                    self.expr(a, if b { Use::Borrow } else { Use::Move });
+                    self.value_arg = None;
+                }
+                self.borrows.truncate(mark);
+            }
+            TExprKind::Hole(_) => {}
             // Every definition a dispatch may reach borrows the same
             // parameters (see `hir`).
             TExprKind::Dispatch { args, cases, .. } => {
@@ -574,17 +649,35 @@ impl Checker<'_> {
     fn owner(&mut self, owner: Owner, e: &TExpr, usage: Use) {
         if let Some(&moved_at) = self.moved.get(&owner) {
             let name = self.name(owner).to_string();
-            self.errors.push(
-                Diagnostic::error(
-                    ErrorKind::OwnershipError,
-                    e.span,
-                    format!("`{name}` is used after its value was moved"),
-                )
-                .with_note(
-                    moved_at,
-                    format!("the value of `{name}` ({}) was moved here", e.ty),
+            let into = self
+                .moved_into_values
+                .iter()
+                .find(|(at, _)| *at == moved_at)
+                .map(|(_, defined)| defined.clone());
+            let into_value = if into.is_some() {
+                ", into a function that takes its argument; to keep it, give a function that borrows its parameter (`\\@x -> ...`, or one whose parameter has `@`)"
+            } else {
+                ""
+            };
+            let mut d = Diagnostic::error(
+                ErrorKind::OwnershipError,
+                e.span,
+                format!("`{name}` is used after its value was moved"),
+            )
+            .with_note(
+                moved_at,
+                format!(
+                    "the value of `{name}` ({}) was moved here{into_value}",
+                    e.ty
                 ),
             );
+            for at in into.unwrap_or_default() {
+                d = d.with_note(
+                    at,
+                    "this function takes its argument (`@` before its parameter would borrow it)",
+                );
+            }
+            self.errors.push(d);
             return;
         }
         match usage {
@@ -596,8 +689,12 @@ impl Checker<'_> {
                 if let Some(lent) = self.lent.get(&owner) {
                     // A field's default is a function of the fields before
                     // it (see `hir`), named `Trail$field`.
-                    let in_default = self.f.name.contains('$');
+                    let in_default = self.f.name.contains('$') && self.f.captures.is_none();
+                    let captured = self.f.captures.is_some_and(|n| owner < n);
                     let whose = match lent {
+                        Lent::Param if captured => format!(
+                            "`{name}` is captured by this lambda, which keeps it (the lambda can run again)"
+                        ),
                         Lent::Param if in_default => {
                             format!("`{name}` is a field of the value being made, which keeps it")
                         }
@@ -608,7 +705,11 @@ impl Checker<'_> {
                             "`{name}` is an element borrowed from what the loop goes through (`in @...`)"
                         ),
                     };
-                    let msg = if in_default {
+                    let msg = if self.value_arg.is_some() {
+                        format!(
+                            "{whose}, but it is given to a function that takes its argument; give a function that borrows its parameter instead (`\\@x -> ...`, or one whose parameter has `@`)"
+                        )
+                    } else if in_default {
                         format!(
                             "{whose}, so a default cannot give it away; give a copy with `copy {name}`"
                         )
@@ -617,8 +718,11 @@ impl Checker<'_> {
                             "{whose}, so it cannot be given away; lend it on (to a `@` parameter, or a loop over `@{name}`), or give a copy with `copy {name}`"
                         )
                     };
-                    self.errors
-                        .push(Diagnostic::error(ErrorKind::OwnershipError, e.span, msg));
+                    let mut d = Diagnostic::error(ErrorKind::OwnershipError, e.span, msg);
+                    for at in self.value_arg.clone().unwrap_or_default() {
+                        d = d.with_note(at, "this function takes its argument (`@` before its parameter would borrow it)");
+                    }
+                    self.errors.push(d);
                 } else if let Some(&(_, at)) = self.borrows.iter().find(|(o, _)| *o == owner) {
                     self.errors.push(
                         Diagnostic::error(
@@ -632,6 +736,9 @@ impl Checker<'_> {
                     );
                 } else {
                     self.moved.insert(owner, e.span);
+                    if let Some(defined) = &self.value_arg {
+                        self.moved_into_values.push((e.span, defined.clone()));
+                    }
                 }
             }
         }

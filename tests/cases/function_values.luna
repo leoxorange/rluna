@@ -1,0 +1,61 @@
+describe x :: Int -> String = "int"
+describe x :: String -> String = "string"
+describe _ = "other"
+repeat_apply f n acc = check n:
+    0 -> acc;
+    else -> repeat_apply f (n - 1) (f acc)
+fix f x = f (\y -> fix f y) x
+fact self n = check n:
+    0 -> 1;
+    else -> n * self (n - 1)
+handler = \x -> x * 3
+trail Counter:
+    step :: Int
+    bump_all xs = [(\x -> x + step) x | x in xs]
+deep f n = check n:
+    0 -> 0;
+    else -> 1 + f (n - 1)
+selfdeep n = deep selfdeep n
+
+main =
+    # overloads chosen per call through the value
+    d = describe
+    echo d 1
+    echo d "s"
+    echo d true
+    v = check 1:
+        1 -> 5;
+        else -> "five"
+    echo d v
+    # tail calls with a function argument: runs like a loop
+    echo repeat_apply (\x -> x + 1) 1000000 0
+    # recursion through function values
+    echo fix fact 10
+    # a global that is a function
+    echo handler 4
+    # natives and the compiler's functions as values
+    lens = [len s | s in ["ab", "c"]]
+    echo lens
+    l = len
+    echo l "hello"
+    p = print
+    p "printed\n"
+    # lambdas inside a trail's function see its fields as captures? (fields are copied in)
+    c = Counter {step = 10}
+    echo c.bump_all [1, 2]
+    # capturing loop and generator variables
+    made = [\x -> x * i | i in [1..4]]
+    echo [m 10 | m in made]
+    loop i in [0..3]:
+        sq = \x -> x * x + i
+        echo sq 2
+    # shadowing: the lambda's parameter hides the outer variable
+    x = 100
+    id = \x -> x
+    echo id 1
+    echo x
+    # union of a number and a function
+    u = check 1:
+        1 -> describe;
+        else -> 5
+    echo u

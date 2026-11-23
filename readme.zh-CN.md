@@ -311,6 +311,125 @@ main =
 - 只有对同一个定义的调用才会让它重新开始。在 `sum_list (x:xs) acc = sum_list xs (acc + x)` 中，只要 `xs` 还有元素，这个调用就会让这个定义重新开始，最后则调用 `sum_list [] acc`。在尾部位置调用另一个函数，仍然是普通的调用。
 - 函数借用的参数必须是函数自己借用的参数（或它的一部分）、数字或字面量；否则这次调用就是普通的调用，因为参数借用的东西必须活到调用返回为止。
 
+### 函数作为值
+
+函数也是值。不带参数的函数名就是这个函数本身，它可以交给另一个函数，存进变量或数组里，以后再调用：
+```
+double x = x * 2
+apply f x = f x
+twice f x = f (f x)
+
+main =
+    echo apply double 5 # 10
+    echo twice double 5 # 20
+    f = double
+    echo f 21 # 42
+```
+持有函数的变量可以像函数一样调用：`f 21`。（没有参数的函数仍然和以前一样，用名字就会调用它：它的名字就是它的值。）单独一行的函数值不会被调用，所以什么也不做，编译器会对此给出警告：`f = \ -> echo "hi"` 之后，单独一行 `f` 什么也不打印，而 `f()` 会调用它（见下文）。
+
+#### lambda
+
+`\x -> x * 2` 是一个没有名字的函数，叫做 *lambda*。参数写在 `\` 后面，函数体写在 `->` 后面：
+```
+main =
+    echo map (\x -> x * x) [1, 2, 3] # [1, 4, 9]
+    add = \a b -> a + b
+    echo add 1 2 # 3
+```
+函数体会尽量向后延伸，和 `ret` 的值一样，所以作为参数的 lambda 要放在括号里。参数可以是借用的（`\@s -> len s`），`ret` 会离开这个 lambda。放在括号里的 lambda 也可以在写它的地方直接调用：`[(\x -> x * 2) n | n in [0..5]]` 是 `[0, 2, 4, 6, 8]`。
+
+lambda 也可以不接受参数：`\ -> echo "hi"`。任何没有参数的东西，都在它后面紧接着（不留空格）写 `()` 来调用：`hi()`、`btn.on_click()`、`(make_greeting "luna")()`。没有参数的函数定义也这样调用：对于 `banner = echo "banner"`，`banner()` 运行它，单独写 `banner` 也仍然运行它。luna 把每个值都看作一个没有参数、总是给出这个值的函数（`a = 5` 就是这样），所以对不是函数的值，`()` 给出这个值本身：`a()` 是 5。
+```
+banner = echo "banner"
+make_greeting name = \ -> "hello " + name
+
+main =
+    hi = \ -> echo "hi"
+    hi() # hi
+    banner() # banner
+    echo (make_greeting "luna")() # hello luna
+```
+`()` 必须紧跟在后面：带空格的 `f ()` 是错误。用 `()` 调用接受参数的函数是错误，用参数调用不接受参数的函数也是错误。
+
+lambda 可以使用外层函数的变量。它会*捕获*这些变量：把它们的值带在身上，所以外层函数结束以后它仍然可以运行：
+```
+make_adder n = \x -> x + n
+
+main =
+    add3 = make_adder 3
+    echo add3 4 # 7
+    k = 10
+    echo map (\x -> x + k) [1, 2] # [11, 12]
+```
+捕获遵循第 3 章的规则：
+
+- 被捕获的值会移动进 lambda。数字会被复制，所以上面的 lambda 之后 `k` 仍然可用；字符串或数组则不会：`f = \x -> s + x` 之后，`s` 就不能再用了
+- 在 lambda 里面，它捕获的东西是向它借用的，因为它可能运行很多次：可以读取，但不能交出去，也不能赋新值（`\x -> copy s` 给出一个副本）
+- lambda 不能捕获借用来的东西（`@` 参数、遍历 `@a` 的循环变量）：先把它复制到一个变量里，再使用那个变量
+- 在 trail 的函数里，lambda 可以使用值的字段：它像捕获变量一样捕获它们
+
+#### 函数值的调用
+
+当一次调用的参数比函数接受的多时（见“调用”），函数名本身可以作为其中一个参数：`echo map double xs` 就是 `echo (map double xs)`。持有函数的变量只有在别的分组方式都不行时才参与分组：`echo add3 4` 就是 `echo (add3 4)`。由表达式给出的函数，要把表达式放在括号里来调用：`(make_adder 3) 4`。
+
+函数的 trail 是 `Function`：`apply f x :: Function, Int -> Int` 接受任何函数。函数遵循 `Copy`（复制一个函数会复制它捕获的东西），打印出来是 `Function`，而且函数不能比较：对它们使用 `==` 是错误。
+
+签名也可以在括号里写出一个函数必须接受什么、给出什么：`(Int -> Int)` 接受一个 Int 并给出一个 Int，`(@String, Int -> Boolean)` 借用一个 String（`@`）、接受一个 Int 并给出一个 Boolean。
+```
+apply_int f x :: (Int -> Int), Int -> Int = f x
+adder n :: Int -> (Int -> Int) = \x -> x + n
+all_short p a :: (@String -> Boolean), [String] -> Boolean = all p a
+
+main =
+    echo apply_int (\x -> x + 1) 4 # 5
+    echo apply_int (\x -> "no") 4 # 错误：argument 1 of `apply_int` must be (Int -> Int), but a lambda gives String when called that way
+    echo all_short (\s -> len s < 3) ["a"] # 错误：... which borrows its argument 1 (`@`), but this is a lambda, which takes it
+```
+没有参数的定义是一个值，它的 trail 可以是函数的 trail，不需要括号：`inc :: Int -> Int = \x -> x + 1` 像检查声明的结果一样检查这个 lambda，`inc 1` 是 2。（`name :: R` 是声明值的唯一写法；没有 `name :: -> R`。）在 trail 里也一样：`a :: Int -> Int = double` 是一个函数的名字，这里是 `double` 的别名，而 `a n :: Int -> Int = ...` 是函数本身，两者都用 `t.a 1` 调用。
+
+和签名里的其他 trail 一样，它们在给出函数的地方检查：这个值可能是的每个函数都必须接受这么多参数、借用标了 `@` 的参数，并且用这些 trail 的值调用时，给出结果 trail 的值。所以错误会报在调用处，而不是在调用它的那个函数里面。要写出这个函数真正会被调用时的 trail：用 `Any` 调用的函数会针对任何值编译。maybe（`(Int -> Int)?`，一个函数或 void）也同样检查；在数组里（`[(Int -> Int)]`），这个 trail 目前只说明元素是函数。
+
+和所有函数一样，作为值传递的函数会针对它收到的参数编译，接收它的函数也是：`map double xs` 直接调用 `double`，不需要任何查找。一个变量也可以持有几个函数中的某一个，一个数组也可以持有好几个函数；这时调用会在程序运行时选出正确的那个：
+```
+inc x = x + 1
+pick n = check n > 0:
+    true -> double;
+    false -> inc
+
+main =
+    echo (pick 1) 10 # 20
+    fs = [double, inc, \x -> x * 100]
+    echo [f 3 | f in fs] # [6, 4, 300]
+```
+这些函数必须接受相同数量的参数，并借用相同的参数，就像同一个函数的各个定义那样。
+
+#### 字段中的函数
+
+trail 的字段可以持有函数。声明为 `Function` 的字段接受任何函数，具名函数或 lambda 都可以。用函数的 trail 声明的字段，只接受声明了完全相同 trail 的程序函数；在字段里不需要括号：`on_click :: Int -> Int`，或者 `on_key :: String, @Int -> Boolean`，表示借用第二个参数的函数。直接写在那里的 lambda 没有声明 trail，所以只能放进声明为 `Function` 的字段；在创建它的地方声明了 trail 的 lambda，可以放进声明了相同 trail 的字段：`on_click = adder 10`，其中 `adder n :: Int -> (Int -> Int) = \x -> x + n`，或者 `on_click = inc`，其中 `inc :: Int -> Int = \x -> x + 1`。
+```
+double x :: Int -> Int = x * 2
+triple x :: Int -> Int = x * 3
+
+trail Button:
+    label :: String
+    on_click :: Int -> Int
+
+trail Handler:
+    run :: Function
+    fire x = run x # 在 trail 自己的函数里，用名字调用这个字段
+
+main =
+    buttons = [Button {label = "a", on_click = double}, Button {label = "b", on_click = triple}]
+    loop b in @buttons:
+        echo b.on_click 5 # 10，然后 15
+    k = 100
+    h = Handler {run = \x -> x + k}
+    echo h.run 1 # 101
+    echo h.fire 2 # 102
+    Button {label = "c", on_click = \x -> x} # 错误：the field `on_click` of `Button` takes only functions declared `:: Int -> Int`
+```
+持有函数的字段像 trail 的函数一样调用：`b.on_click 5`。不管字段持有哪个函数，值的 trail 都一样：`buttons` 是一个 Button 数组，其中各个 `on_click` 不同。编译器知道整个程序里存进某个字段的每个函数，调用时运行这个值所持有的那个。所以一次调用必须适合存进这个字段的每个函数：一个 Handler 的 `run = double`，另一个的 `run = shout`，那么 `h.run "x"` 是程序的错误（`double` 的参数 1 必须是 Int），即使 `h` 正是持有 `shout` 的那个 Handler，因为程序里没有任何地方说明字段持有的是哪个函数。接受不同参数的函数要放在不同的字段里。任何可能是几个函数之一的值都是这样，比如上面的 `pick`。声明为 `Int -> Int` 的字段只持有这样声明的函数，所以对它的调用按这个声明检查。
+
 ### trail 定义
 
 trail 描述一类值：它包含什么，以及它能做什么。luna 没有其他的类型：从 `5` 到一个水果，每个值都由 trail 来描述。trail 的名字以大写字母开头，比如 `Fruit` 或 `Int`。这只是一种风格，用来把 trail 和其他名字区分开，并不是规则：`trail fruit` 也是正确的。
@@ -329,8 +448,9 @@ trail 描述一类值：它包含什么，以及它能做什么。luna 没有其
 - String（字符序列）
 - Boolean（true 和 false）
 - Void（类似其他语言中的 null）
+- Function（作为值使用的函数，见“函数作为值”）
 
-所有持有值的内置 trail 都遵循 Show 和 Copy，数字和字符串还遵循 Compare；数组在它的元素遵循这些 trail 时也遵循它们。这些 trail 是用 luna 写在标准库（`src/std.luna`）里的：每个 trail 要求什么（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及内置的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。内置的值本身是机器值，由编译器给出它们的函数，所以整数和浮点数仍然可以混合运算：`1 + 0.5` 是 1.5，因为它们都是数字。
+所有持有值的内置 trail 都遵循 Copy，除 Function 以外都遵循 Show（函数打印出来是 `Function`），数字和字符串还遵循 Compare；数组在它的元素遵循这些 trail 时也遵循它们。这些 trail 是用 luna 写在标准库（`src/std.luna`）里的：每个 trail 要求什么（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及内置的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。内置的值本身是机器值，由编译器给出它们的函数，所以整数和浮点数仍然可以混合运算：`1 + 0.5` 是 1.5，因为它们都是数字。
 
 ```
 sum a b :: Numeric, Numeric -> Numeric = a + b + 5 # 正确
@@ -648,7 +768,7 @@ main =
     first = copy (names !! 0) # 没问题
     first = head names # 也没问题：head 给出的是副本
 ```
-数字照常复制，所以 `x = [1, 2] !! 0` 没有问题。
+数字照常复制，所以 `x = [1, 2] !! 0` 没有问题。字段也一样：`t.name` 是字段本身，仍然在 `t` 里面，所以 `n = t.name` 是错误，而 `n = copy t.name` 没有问题。
 
 ### 借用期间
 
@@ -688,6 +808,29 @@ main =
 | `repeat s n` | 把 `s` 重复 `n` 次 | 借用 |
 
 “借用”表示调用者保留这个数组（`@a`）；“拿走”表示它被移动进函数，因为结果是由它的元素构成的。
+
+这些函数接受一个函数（见第 1 章的“函数作为值”），具名函数或 lambda 都可以：
+
+| 函数 | 结果 | 它的数组或字符串 |
+|---|---|---|
+| `map f a` | 对每个元素应用 `f`：`map double [1, 2]` 是 `[2, 4]` | 拿走 |
+| `filter p a` | 使 `p` 为真的元素：`filter (\x -> x > 1) [1, 2, 3]` 是 `[2, 3]` | 拿走 |
+| `fold f acc a` | 从 `acc` 开始，依次对目前的结果和每个元素应用 `f`：`fold (\total x -> total + x) 0 [1, 2, 3]` 是 6 | 拿走 |
+| `any p a`、`all p a` | `p` 是否对至少一个元素为真、是否对每个元素都为真 | 借用 |
+| `find p a` | 第一个使 `p` 为真的元素（副本），没有则为 void | 借用 |
+
+`filter`、`any`、`all` 和 `find` 把每个元素借给 `p`，`p` 只检测它。对数字来说任何函数都可以；对其他元素，`p` 必须借用它的参数：`filter (\@s -> len s > 3) words`。
+
+### 排序
+
+| 函数 | 结果 | 它的数组 |
+|---|---|---|
+| `sort a` | 从前到后排好的元素：数字从小到大，字符串按字典顺序，trail 的值按它的 `compare` | 拿走 |
+| `sort_by key a` | 按 `key` 对每个元素给出的值排序：`sort_by (\x -> -x) [1, 3, 2]` 是 `[3, 2, 1]` | 拿走 |
+| `sort_order a` | 排好序后各元素的位置：`sort_order [30, 10, 20]` 是 `[1, 2, 0]` | 借用 |
+| `arrange a order` | 按 `order` 中的位置排列的元素：`arrange ["a", "b", "c"] [2, 0, 1]` 是 `["c", "a", "b"]` | 拿走 |
+
+排序是稳定的：相等的元素（或相等的 key）保持原来的顺序。`key` 和上面的 `p` 一样借到每个元素，所以元素不是数字时它要借用自己的参数：`sort_by (\@p -> p.age) people`。`arrange` 把每个元素移动到新位置，不复制，所以 `order` 必须恰好列出每个位置一次；否则程序以 `ValueError` 结束。`sort` 就是 `arrange a (sort_order a)`，用 luna 写成（对位置做归并排序）。
 
 比较值的函数（`max`、`min`、`maximum`、`minimum`、`contains`、`count`、`index_of`、`remove`）适用于每个遵循 Compare 的 trail，包括程序自己定义的：`max (Money {cents = 150}) (Money {cents = 999})`。把数字加起来的函数（`sum`、`product`、`average`、`abs`）从 0 或 1 开始，所以它们用于内置的数字。
 

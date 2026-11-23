@@ -1,0 +1,13 @@
+# Signatures with the trails of functions: (Int -> Int), (@String -> Boolean).
+double x = x * 2
+apply_int f x :: (Int -> Int), Int -> Int = f x
+check_all p a :: (@String -> Boolean), [String] -> Boolean = all p a
+adder n :: Int -> (Int -> Int) = \x -> x + n
+compose f g :: (Int -> Int), (Int -> Int) -> (Int -> Int) = \x -> f (g x)
+main =
+    echo apply_int double 4
+    echo apply_int (\x -> x + 1) 4
+    echo check_all (\@s -> len s > 0) ["a", "bb"]
+    a = adder 3
+    echo a 4
+    echo (compose double (adder 1)) 5

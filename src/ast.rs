@@ -170,6 +170,8 @@ pub enum TypeName {
     Array,
     Iterable,
     Any,
+    /// Any function used as a value.
+    Function,
 }
 
 impl TypeName {
@@ -186,6 +188,7 @@ impl TypeName {
             "Array" | "array" => TypeName::Array,
             "Iterable" | "iterable" => TypeName::Iterable,
             "Any" | "any" => TypeName::Any,
+            "Function" | "function" => TypeName::Function,
             _ => return None,
         })
     }
@@ -201,6 +204,7 @@ impl TypeName {
             TypeName::Array => "Array",
             TypeName::Iterable => "Iterable",
             TypeName::Any => "Any",
+            TypeName::Function => "Function",
         }
     }
 }
@@ -219,6 +223,12 @@ pub enum TypeAnnKind {
     Name(String),
     Array(Box<TypeAnn>),
     Maybe(Box<TypeAnn>),
+    /// `(Int, @String -> Boolean)`: a function taking these (`@`: one it
+    /// borrows) and giving that.
+    Func {
+        params: Vec<(bool, TypeAnn)>,
+        ret: Box<TypeAnn>,
+    },
 }
 
 impl std::fmt::Display for TypeAnn {
@@ -227,6 +237,13 @@ impl std::fmt::Display for TypeAnn {
             TypeAnnKind::Name(n) => f.write_str(n),
             TypeAnnKind::Array(inner) => write!(f, "[{inner}]"),
             TypeAnnKind::Maybe(inner) => write!(f, "{inner}?"),
+            TypeAnnKind::Func { params, ret } => {
+                let ps: Vec<String> = params
+                    .iter()
+                    .map(|(b, t)| format!("{}{t}", if *b { "@" } else { "" }))
+                    .collect();
+                write!(f, "({} -> {ret})", ps.join(", "))
+            }
         }
     }
 }
@@ -327,13 +344,6 @@ impl BinOp {
             BinOp::ElemMul => "**",
         }
     }
-
-    pub fn is_arith(self) -> bool {
-        matches!(
-            self,
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
-        )
-    }
 }
 
 /// Every expression carries its span so that any later error about it
@@ -414,6 +424,17 @@ pub enum ExprKind {
         cond: Box<Expr>,
         then: Vec<Stmt>,
         else_block: Option<Vec<Stmt>>,
+    },
+    /// `\x y -> body`: a function without a name, as a value. The
+    /// variables of the function around it that `body` uses are captured.
+    Lambda {
+        params: Vec<Param>,
+        body: Box<Expr>,
+    },
+    /// `(make_adder 3) 4`: a call of the function value an expression gives.
+    Apply {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
     },
 }
 
@@ -686,6 +707,24 @@ fn dump_expr(out: &mut String, e: &Expr, indent: usize) {
             out.push_str(&" ".repeat(indent));
             out.push(')');
         }
+        ExprKind::Lambda { params, body } => {
+            let params: Vec<String> = params
+                .iter()
+                .map(|p| format!("{}{}", if p.borrowed { "@" } else { "" }, p.name))
+                .collect();
+            write!(out, "(\\ ({}) ", params.join(" ")).unwrap();
+            dump_expr(out, body, indent);
+            out.push(')');
+        }
+        ExprKind::Apply { callee, args } => {
+            out.push_str("(apply ");
+            dump_expr(out, callee, indent);
+            for a in args {
+                out.push(' ');
+                dump_expr(out, a, indent);
+            }
+            out.push(')');
+        }
     }
 }
 
@@ -765,6 +804,14 @@ fn collect_block_variables(e: &Expr, out: &mut Vec<String>) {
             go(receiver);
             args.iter().for_each(go);
         }
+        ExprKind::Lambda { params, body } => {
+            out.extend(params.iter().map(|p| p.name.clone()));
+            collect_block_variables(body, out);
+        }
+        ExprKind::Apply { callee, args } => {
+            go(callee);
+            args.iter().for_each(go);
+        }
         ExprKind::Comprehension { body, clauses } => {
             go(body);
             for c in clauses {
@@ -836,9 +883,17 @@ fn rename_expr(e: &mut Expr, renames: &std::collections::HashMap<String, String>
             }
         }
         ExprKind::Call { callee, args, .. } => {
-            if let Some(new) = renames.get(callee) {
+            // (A variable holding a function is called by its name too.)
+            if !vars.contains(callee)
+                && let Some(new) = renames.get(callee)
+            {
                 *callee = new.clone();
             }
+            args.iter_mut().for_each(go);
+        }
+        ExprKind::Lambda { body, .. } => go(body),
+        ExprKind::Apply { callee, args } => {
+            go(callee);
             args.iter_mut().for_each(go);
         }
         ExprKind::Binary { lhs, rhs, .. } => {

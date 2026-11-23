@@ -33,9 +33,7 @@ pub const X10: X = X(10);
 /// through the GOT.
 pub const X16: X = X(16);
 pub const FP: X = X(29);
-pub const LR: X = X(30);
 pub const SP: X = X(31);
-pub const XZR: X = X(31);
 
 /// A floating-point register used as a 64-bit double (`d0`..`d31`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

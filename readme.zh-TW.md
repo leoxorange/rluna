@@ -311,6 +311,125 @@ main =
 - 只有對同一個定義的呼叫才會讓它重新開始。在 `sum_list (x:xs) acc = sum_list xs (acc + x)` 中，只要 `xs` 還有元素，這個呼叫就會讓這個定義重新開始，最後則呼叫 `sum_list [] acc`。在尾端位置呼叫另一個函式，仍然是一般的呼叫。
 - 函式借用的參數必須是函式自己借用的參數（或它的一部分）、數字或字面值；否則這次呼叫就是一般的呼叫，因為參數借用的東西必須活到呼叫返回為止。
 
+### 函式作為值
+
+函式也是值。不帶參數的函式名稱就是這個函式本身，它可以交給另一個函式，存進變數或陣列裡，之後再呼叫：
+```
+double x = x * 2
+apply f x = f x
+twice f x = f (f x)
+
+main =
+    echo apply double 5 # 10
+    echo twice double 5 # 20
+    f = double
+    echo f 21 # 42
+```
+持有函式的變數可以像函式一樣呼叫：`f 21`。（沒有參數的函式仍然和以前一樣，用名稱就會呼叫它：它的名稱就是它的值。）單獨一行的函式值不會被呼叫，所以什麼也不做，編譯器會對此給出警告：`f = \ -> echo "hi"` 之後，單獨一行 `f` 什麼也不印，而 `f()` 會呼叫它（見下文）。
+
+#### lambda
+
+`\x -> x * 2` 是一個沒有名稱的函式，叫做 *lambda*。參數寫在 `\` 後面，函式本體寫在 `->` 後面：
+```
+main =
+    echo map (\x -> x * x) [1, 2, 3] # [1, 4, 9]
+    add = \a b -> a + b
+    echo add 1 2 # 3
+```
+函式本體會盡量向後延伸，和 `ret` 的值一樣，所以作為參數的 lambda 要放在括號裡。參數可以是借用的（`\@s -> len s`），`ret` 會離開這個 lambda。放在括號裡的 lambda 也可以在寫它的地方直接呼叫：`[(\x -> x * 2) n | n in [0..5]]` 是 `[0, 2, 4, 6, 8]`。
+
+lambda 也可以不接受參數：`\ -> echo "hi"`。任何沒有參數的東西，都在它後面緊接著（不留空格）寫 `()` 來呼叫：`hi()`、`btn.on_click()`、`(make_greeting "luna")()`。沒有參數的函式定義也這樣呼叫：對於 `banner = echo "banner"`，`banner()` 執行它，單獨寫 `banner` 也仍然執行它。luna 把每個值都看作一個沒有參數、總是給出這個值的函式（`a = 5` 就是這樣），所以對不是函式的值，`()` 給出這個值本身：`a()` 是 5。
+```
+banner = echo "banner"
+make_greeting name = \ -> "hello " + name
+
+main =
+    hi = \ -> echo "hi"
+    hi() # hi
+    banner() # banner
+    echo (make_greeting "luna")() # hello luna
+```
+`()` 必須緊跟在後面：帶空格的 `f ()` 是錯誤。用 `()` 呼叫接受參數的函式是錯誤，用參數呼叫不接受參數的函式也是錯誤。
+
+lambda 可以使用外層函式的變數。它會*擷取*這些變數：把它們的值帶在身上，所以外層函式結束之後它仍然可以執行：
+```
+make_adder n = \x -> x + n
+
+main =
+    add3 = make_adder 3
+    echo add3 4 # 7
+    k = 10
+    echo map (\x -> x + k) [1, 2] # [11, 12]
+```
+擷取遵循第 3 章的規則：
+
+- 被擷取的值會移動進 lambda。數字會被複製，所以上面的 lambda 之後 `k` 仍然可用；字串或陣列則不會：`f = \x -> s + x` 之後，`s` 就不能再用了
+- 在 lambda 裡面，它擷取的東西是向它借用的，因為它可能執行很多次：可以讀取，但不能交出去，也不能給新值（`\x -> copy s` 給出一個副本）
+- lambda 不能擷取借用來的東西（`@` 參數、走訪 `@a` 的迴圈變數）：先把它複製到一個變數裡，再使用那個變數
+- 在 trail 的函式裡，lambda 可以使用值的欄位：它像擷取變數一樣擷取它們
+
+#### 函式值的呼叫
+
+當一次呼叫的參數比函式接受的多時（見「呼叫」），函式名稱本身可以作為其中一個參數：`echo map double xs` 就是 `echo (map double xs)`。持有函式的變數只有在別的分組方式都不行時才參與分組：`echo add3 4` 就是 `echo (add3 4)`。由運算式給出的函式，要把運算式放在括號裡來呼叫：`(make_adder 3) 4`。
+
+函式的 trail 是 `Function`：`apply f x :: Function, Int -> Int` 接受任何函式。函式遵循 `Copy`（複製一個函式會複製它擷取的東西），印出來是 `Function`，而且函式不能比較：對它們使用 `==` 是錯誤。
+
+簽名也可以在括號裡寫出一個函式必須接受什麼、給出什麼：`(Int -> Int)` 接受一個 Int 並給出一個 Int，`(@String, Int -> Boolean)` 借用一個 String（`@`）、接受一個 Int 並給出一個 Boolean。
+```
+apply_int f x :: (Int -> Int), Int -> Int = f x
+adder n :: Int -> (Int -> Int) = \x -> x + n
+all_short p a :: (@String -> Boolean), [String] -> Boolean = all p a
+
+main =
+    echo apply_int (\x -> x + 1) 4 # 5
+    echo apply_int (\x -> "no") 4 # 錯誤：argument 1 of `apply_int` must be (Int -> Int), but a lambda gives String when called that way
+    echo all_short (\s -> len s < 3) ["a"] # 錯誤：... which borrows its argument 1 (`@`), but this is a lambda, which takes it
+```
+沒有參數的定義是一個值，它的 trail 可以是函式的 trail，不需要括號：`inc :: Int -> Int = \x -> x + 1` 像檢查宣告的結果一樣檢查這個 lambda，`inc 1` 是 2。（`name :: R` 是宣告值的唯一寫法；沒有 `name :: -> R`。）在 trail 裡也一樣：`a :: Int -> Int = double` 是一個函式的名稱，這裡是 `double` 的別名，而 `a n :: Int -> Int = ...` 是函式本身，兩者都用 `t.a 1` 呼叫。
+
+和簽名裡的其他 trail 一樣，它們在給出函式的地方檢查：這個值可能是的每個函式都必須接受這麼多參數、借用標了 `@` 的參數，並且用這些 trail 的值呼叫時，給出結果 trail 的值。所以錯誤會回報在呼叫處，而不是在呼叫它的那個函式裡面。要寫出這個函式真正會被呼叫時的 trail：用 `Any` 呼叫的函式會針對任何值編譯。maybe（`(Int -> Int)?`，一個函式或 void）也同樣檢查；在陣列裡（`[(Int -> Int)]`），這個 trail 目前只說明元素是函式。
+
+和所有函式一樣，作為值傳遞的函式會針對它收到的參數編譯，接收它的函式也是：`map double xs` 直接呼叫 `double`，不需要任何查找。一個變數也可以持有幾個函式中的某一個，一個陣列也可以持有好幾個函式；這時呼叫會在程式執行時選出正確的那個：
+```
+inc x = x + 1
+pick n = check n > 0:
+    true -> double;
+    false -> inc
+
+main =
+    echo (pick 1) 10 # 20
+    fs = [double, inc, \x -> x * 100]
+    echo [f 3 | f in fs] # [6, 4, 300]
+```
+這些函式必須接受相同數量的參數，並借用相同的參數，就像同一個函式的各個定義那樣。
+
+#### 欄位中的函式
+
+trail 的欄位可以持有函式。宣告為 `Function` 的欄位接受任何函式，具名函式或 lambda 都可以。用函式的 trail 宣告的欄位，只接受宣告了完全相同 trail 的程式函式；在欄位裡不需要括號：`on_click :: Int -> Int`，或是 `on_key :: String, @Int -> Boolean`，表示借用第二個參數的函式。直接寫在那裡的 lambda 沒有宣告 trail，所以只能放進宣告為 `Function` 的欄位；在建立它的地方宣告了 trail 的 lambda，可以放進宣告了相同 trail 的欄位：`on_click = adder 10`，其中 `adder n :: Int -> (Int -> Int) = \x -> x + n`，或是 `on_click = inc`，其中 `inc :: Int -> Int = \x -> x + 1`。
+```
+double x :: Int -> Int = x * 2
+triple x :: Int -> Int = x * 3
+
+trail Button:
+    label :: String
+    on_click :: Int -> Int
+
+trail Handler:
+    run :: Function
+    fire x = run x # 在 trail 自己的函式裡，用名稱呼叫這個欄位
+
+main =
+    buttons = [Button {label = "a", on_click = double}, Button {label = "b", on_click = triple}]
+    loop b in @buttons:
+        echo b.on_click 5 # 10，然後 15
+    k = 100
+    h = Handler {run = \x -> x + k}
+    echo h.run 1 # 101
+    echo h.fire 2 # 102
+    Button {label = "c", on_click = \x -> x} # 錯誤：the field `on_click` of `Button` takes only functions declared `:: Int -> Int`
+```
+持有函式的欄位像 trail 的函式一樣呼叫：`b.on_click 5`。不管欄位持有哪個函式，值的 trail 都一樣：`buttons` 是一個 Button 陣列，其中各個 `on_click` 不同。編譯器知道整個程式裡存進某個欄位的每個函式，呼叫時執行這個值所持有的那個。所以一次呼叫必須適合存進這個欄位的每個函式：一個 Handler 的 `run = double`，另一個的 `run = shout`，那麼 `h.run "x"` 是程式的錯誤（`double` 的參數 1 必須是 Int），即使 `h` 正是持有 `shout` 的那個 Handler，因為程式裡沒有任何地方說明欄位持有的是哪個函式。接受不同參數的函式要放在不同的欄位裡。任何可能是幾個函式之一的值都是這樣，例如上面的 `pick`。宣告為 `Int -> Int` 的欄位只持有這樣宣告的函式，所以對它的呼叫依這個宣告檢查。
+
 ### trail 定義
 
 trail 描述一類值：它包含什麼，以及它能做什麼。luna 沒有其他的型別：從 `5` 到一個水果，每個值都由 trail 來描述。trail 的名字以大寫字母開頭，例如 `Fruit` 或 `Int`。這只是一種風格，用來把 trail 和其他名字區分開來，並不是規則：`trail fruit` 也是正確的。
@@ -329,8 +448,9 @@ trail 描述一類值：它包含什麼，以及它能做什麼。luna 沒有其
 - String（字元序列）
 - Boolean（true 和 false）
 - Void（類似其他語言中的 null）
+- Function（作為值使用的函式，見「函式作為值」）
 
-所有持有值的內建 trail 都遵循 Show 和 Copy，數字和字串還遵循 Compare；陣列在它的元素遵循這些 trail 時也遵循它們。這些 trail 是用 luna 寫在標準函式庫（`src/std.luna`）裡的：每個 trail 要求什麼（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及內建的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。內建的值本身是機器值，由編譯器給出它們的函式，所以整數和浮點數仍然可以混合運算：`1 + 0.5` 是 1.5，因為它們都是數字。
+所有持有值的內建 trail 都遵循 Copy，除了 Function 以外都遵循 Show（函式印出來是 `Function`），數字和字串還遵循 Compare；陣列在它的元素遵循這些 trail 時也遵循它們。這些 trail 是用 luna 寫在標準函式庫（`src/std.luna`）裡的：每個 trail 要求什麼（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及內建的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。內建的值本身是機器值，由編譯器給出它們的函式，所以整數和浮點數仍然可以混合運算：`1 + 0.5` 是 1.5，因為它們都是數字。
 
 ```
 sum a b :: Numeric, Numeric -> Numeric = a + b + 5 # 正確
@@ -648,7 +768,7 @@ main =
     first = copy (names !! 0) # 沒問題
     first = head names # 也沒問題：head 給出的是副本
 ```
-數字照常複製，所以 `x = [1, 2] !! 0` 沒有問題。
+數字照常複製，所以 `x = [1, 2] !! 0` 沒有問題。欄位也一樣：`t.name` 是欄位本身，仍然在 `t` 裡面，所以 `n = t.name` 是錯誤，而 `n = copy t.name` 沒有問題。
 
 ### 借用期間
 
@@ -688,6 +808,29 @@ main =
 | `repeat s n` | 把 `s` 重複 `n` 次 | 借用 |
 
 「借用」表示呼叫者保有這個陣列（`@a`）；「拿走」表示它被移動進函式，因為結果是由它的元素構成的。
+
+這些函式接受一個函式（見第 1 章的「函式作為值」），具名函式或 lambda 都可以：
+
+| 函式 | 結果 | 它的陣列或字串 |
+|---|---|---|
+| `map f a` | 對每個元素套用 `f`：`map double [1, 2]` 是 `[2, 4]` | 拿走 |
+| `filter p a` | 使 `p` 為真的元素：`filter (\x -> x > 1) [1, 2, 3]` 是 `[2, 3]` | 拿走 |
+| `fold f acc a` | 從 `acc` 開始，依序對目前的結果和每個元素套用 `f`：`fold (\total x -> total + x) 0 [1, 2, 3]` 是 6 | 拿走 |
+| `any p a`、`all p a` | `p` 是否對至少一個元素為真、是否對每個元素都為真 | 借用 |
+| `find p a` | 第一個使 `p` 為真的元素（副本），沒有則為 void | 借用 |
+
+`filter`、`any`、`all` 和 `find` 把每個元素借給 `p`，`p` 只檢測它。對數字來說任何函式都可以；對其他元素，`p` 必須借用它的參數：`filter (\@s -> len s > 3) words`。
+
+### 排序
+
+| 函式 | 結果 | 它的陣列 |
+|---|---|---|
+| `sort a` | 從前到後排好的元素：數字從小到大，字串依字典順序，trail 的值依它的 `compare` | 拿走 |
+| `sort_by key a` | 依 `key` 對每個元素給出的值排序：`sort_by (\x -> -x) [1, 3, 2]` 是 `[3, 2, 1]` | 拿走 |
+| `sort_order a` | 排好序後各元素的位置：`sort_order [30, 10, 20]` 是 `[1, 2, 0]` | 借用 |
+| `arrange a order` | 依 `order` 中的位置排列的元素：`arrange ["a", "b", "c"] [2, 0, 1]` 是 `["c", "a", "b"]` | 拿走 |
+
+排序是穩定的：相等的元素（或相等的 key）保持原來的順序。`key` 和上面的 `p` 一樣借到每個元素，所以元素不是數字時它要借用自己的參數：`sort_by (\@p -> p.age) people`。`arrange` 把每個元素移動到新位置，不複製，所以 `order` 必須恰好列出每個位置一次；否則程式以 `ValueError` 結束。`sort` 就是 `arrange a (sort_order a)`，用 luna 寫成（對位置做合併排序）。
 
 比較值的函式（`max`、`min`、`maximum`、`minimum`、`contains`、`count`、`index_of`、`remove`）適用於每個遵循 Compare 的 trail，包括程式自己定義的：`max (Money {cents = 150}) (Money {cents = 999})`。把數字加起來的函式（`sum`、`product`、`average`、`abs`）從 0 或 1 開始，所以它們用於內建的數字。
 

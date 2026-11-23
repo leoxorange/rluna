@@ -1,0 +1,7 @@
+# Lambdas called where they are written, in list comprehensions.
+main =
+    echo [(\x -> x * 2) n | n in [0..5]]
+    k = 3
+    echo [(\x -> x * k) n | n in [0..5]]
+    f = \x -> x + 1
+    echo [f n | n in [0..5]]

@@ -22,7 +22,7 @@
 ;   string: { len: i64, bytes[len] }
 ;           Storing the length up front (instead of ending with a 0 byte
 ;           like C) makes length O(1) and lets strings contain any byte.
-;   box:    { tag: i64, payload: i64 }   tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array, 7 record
+;   box:    { tag: i64, payload: i64 }   tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array, 7 record, 8 function
 ;   array:  { len: i64, elements[len] }  8 bytes per element
 ;   record: { fields... }                8 bytes per field, in the order the
 ;           trail lists them (the compiler knows which trail it is)
@@ -80,6 +80,8 @@ data @rt.s_boolean = { i64 7, bytes "Boolean" }
 data @rt.s_unknown = { i64 7, bytes "unknown" }
 data @rt.s_array = { i64 5, bytes "Array" }
 data @rt.s_trail = { i64 5, bytes "trail" }
+data @rt.s_function = { i64 8, bytes "Function" }
+data @rt.s_arrange = { i64 88, bytes "ValueError: `arrange` needs the positions of the array, each exactly once, in some order" }
 data @rt.s_no_match = { i64 29, bytes "TypeError: no definition of `" }
 data @rt.s_no_match_end = { i64 25, bytes "` accepts these arguments" }
 data @rt.s_mod_zero = { i64 42, bytes "ZeroDivisionError: `%` with 0 on the right" }
@@ -1100,6 +1102,128 @@ entry:
   ret %p
 }
 
+; The elements of %a (owned) in the order %order (borrowed) gives their
+; positions: element k of the result is element order[k] of %a, which moves
+; there (`arrange`, which `sort` is written with). So %order must name every
+; position exactly once, or the program stops; %a's block is freed.
+func @rt.array_arrange(%a: i64, %order: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %three = iconst 3
+  %eight = iconst 8
+  %n = load i64 %a, 0
+  %m = load i64 %order, 0
+  %same = icmp eq %n, %m
+  br %same, start, bad
+start:
+  ; one byte per position: has it been taken?
+  %seen_size = iadd %n, %eight
+  %seen = call i64 @rt.alloc(%seen_size)
+  jmp clear(%zero)
+clear(%i: i64):
+  %more = icmp slt %i, %n
+  br %more, clear_one, cleared
+clear_one:
+  %cp = iadd %seen, %i
+  store u8 %cp, 0, %zero
+  %i_next = iadd %i, %one
+  jmp clear(%i_next)
+cleared:
+  %b = call i64 @rt.array_new(%n)
+  jmp each(%zero)
+each(%k: i64):
+  %go = icmp slt %k, %n
+  br %go, one_more, done
+one_more:
+  %ko = shl %k, %three
+  %kp = iadd %order, %ko
+  %pos = load i64 %kp, 8
+  %inside = icmp ult %pos, %n
+  br %inside, test_fresh, bad
+test_fresh:
+  %sp = iadd %seen, %pos
+  %was = load u8 %sp, 0
+  %twice = icmp ne %was, %zero
+  br %twice, bad, take
+take:
+  store u8 %sp, 0, %one
+  %po = shl %pos, %three
+  %src = iadd %a, %po
+  %v = load i64 %src, 8
+  %dst = iadd %b, %ko
+  store i64 %dst, 8, %v
+  %k_next = iadd %k, %one
+  jmp each(%k_next)
+done:
+  call void @rt.free(%seen)
+  call void @rt.free(%a)
+  ret %b
+bad:
+  %msg = addr @rt.s_arrange
+  call void @rt.fatal(%msg)
+  unreachable
+}
+
+; How many elements the block of array %a has room for: what @rt.alloc
+; gave it (16 << class bytes, or the size of a large block), less the
+; header and the length. An immortal array (in the data) has none to spare.
+func @rt.array_room(%a: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %three = iconst 3
+  %eight = iconst 8
+  %header = load i64 %a, -8
+  %immortal = icmp slt %header, %zero
+  br %immortal, none, mortal
+none:
+  ret %zero
+mortal:
+  %small = icmp slt %header, %eight
+  br %small, small, have(%header)
+small:
+  %sixteen = iconst 16
+  %block = shl %sixteen, %header
+  jmp have(%block)
+have(%bytes: i64):
+  %usable = isub %bytes, %eight
+  %slots = shr %usable, %three
+  %room = isub %slots, %one
+  ret %room
+}
+
+; Array %a (owned) with room for %n elements: %a itself if its block has
+; it; otherwise a new array with its length and elements and room for twice
+; as many (at least %n), and %a is freed. Appending this way (`x = x ++ [v]`
+; in a loop) copies each element O(1) times on average.
+func @rt.array_reserve(%a: i64, %n: i64) -> i64 {
+entry:
+  %room = call i64 @rt.array_room(%a)
+  %fits = icmp sle %n, %room
+  br %fits, keep, grow
+keep:
+  ret %a
+grow:
+  %len = load i64 %a, 0
+  %twice = iadd %len, %len
+  %more = icmp sgt %twice, %n
+  br %more, sized(%twice), sized(%n)
+sized(%cap: i64):
+  %three = iconst 3
+  %eight = iconst 8
+  %bytes = shl %cap, %three
+  %size = iadd %bytes, %eight
+  %b = call i64 @rt.alloc(%size)
+  store i64 %b, 0, %len
+  %used = shl %len, %three
+  %dst = iadd %b, %eight
+  %src = iadd %a, %eight
+  call void @rt.memcpy(%dst, %src, %used)
+  call void @rt.free(%a)
+  ret %b
+}
+
 ; Append the 8-byte value %v to the array being built in %cell, a cell
 ; { array, len, capacity } (list comprehensions whose size is not known in
 ; advance). When the array is full, it is replaced by one twice as large.
@@ -1198,7 +1322,15 @@ not_void:
 not_array:
   %t7 = iconst 7
   %is_trail = icmp eq %tag, %t7
-  br %is_trail, trail, unknown
+  br %is_trail, trail, not_trail
+not_trail:
+  %t8 = iconst 8
+  %is_function = icmp eq %tag, %t8
+  br %is_function, function, unknown
+function:
+  %s_function = addr @rt.s_function
+  call void @rt.err_str(%s_function)
+  ret
 trail:
   %s_trail = addr @rt.s_trail
   call void @rt.err_str(%s_trail)

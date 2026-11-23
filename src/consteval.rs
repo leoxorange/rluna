@@ -186,10 +186,24 @@ fn substitute(e: &mut TExpr, consts: &HashMap<InstId, Const>) {
         | TExprKind::Str(_)
         | TExprKind::Bool(_)
         | TExprKind::Void
+        | TExprKind::Hole(_)
         | TExprKind::Local(_) => {}
         TExprKind::Call { args, .. }
         | TExprKind::Dispatch { args, .. }
+        | TExprKind::FuncValue { captures: args, .. }
         | TExprKind::Diverge(args) => args.iter_mut().for_each(|a| substitute(a, consts)),
+        TExprKind::CallValue {
+            callee,
+            args,
+            cases,
+            ..
+        } => {
+            substitute(callee, consts);
+            args.iter_mut().for_each(|a| substitute(a, consts));
+            for c in cases {
+                substitute(&mut c.inner, consts);
+            }
+        }
         TExprKind::Binary { lhs, rhs, .. } => {
             substitute(lhs, consts);
             substitute(rhs, consts);
@@ -387,8 +401,14 @@ impl Interp<'_> {
     fn expr(&mut self, e: &TExpr, frame: &mut Frame) -> Eval<Const> {
         self.fuel = self.fuel.checked_sub(1).ok_or(NotConstant)?;
         Ok(match &e.kind {
-            // Values of trails are made while the program runs.
-            TExprKind::Construct { .. } | TExprKind::Field(..) | TExprKind::Textualize(_) => {
+            // Values of trails are made while the program runs, and so are
+            // function values.
+            TExprKind::Construct { .. }
+            | TExprKind::Field(..)
+            | TExprKind::Textualize(_)
+            | TExprKind::FuncValue { .. }
+            | TExprKind::CallValue { .. }
+            | TExprKind::Hole(_) => {
                 return Err(NotConstant);
             }
             TExprKind::Int(v) => Const::Int(*v),
@@ -567,6 +587,30 @@ fn intrinsic(name: &str, args: Vec<Const>) -> Eval<Const> {
             } else {
                 Const::Array(part)
             }
+        }
+        // Each position once, or the program stops: not a constant.
+        "arrange" => {
+            let Const::Array(order) = &args[1] else {
+                unreachable!("positions are an array")
+            };
+            let mut seen = vec![false; items.len()];
+            let mut out = Vec::with_capacity(items.len());
+            for p in order {
+                let Const::Int(p) = p else {
+                    unreachable!("positions are ints")
+                };
+                match usize::try_from(*p).ok().filter(|&p| p < items.len()) {
+                    Some(p) if !seen[p] => {
+                        seen[p] = true;
+                        out.push(items[p].clone());
+                    }
+                    _ => return Err(NotConstant),
+                }
+            }
+            if order.len() != items.len() {
+                return Err(NotConstant);
+            }
+            Const::Array(out)
         }
         // Out of range, the program stops: not a constant.
         "at" => match usize::try_from(int(1)).ok().and_then(|i| items.get(i)) {

@@ -1,0 +1,42 @@
+# Fields that hold functions: any function (`Function`), or functions declared `:: Int -> Int`.
+double x :: Int -> Int = x * 2
+triple x :: Int -> Int = x * 3
+shout s = s + "!"
+
+trail Button:
+    label :: String
+    on_click :: Int -> Int
+
+trail Handler:
+    name :: String
+    run :: Function
+    fire x = run x
+
+main =
+    buttons = [Button {label = "a", on_click = double}, Button {label = "b", on_click = triple}]
+    loop b in @buttons:
+        echo b.on_click 5
+    k = 100
+    hs = [Handler {name = "add", run = \x -> x + k}, Handler {name = "named", run = double}]
+    loop h in @hs:
+        echo h.run 1
+        echo h.fire 2
+    loud = Words {run = shout}
+    echo loud.run "hey"
+    # a field read into a variable, and called later
+    loop b in @buttons:
+        g = b.on_click
+        echo g 21
+    t = Typed {f = longer}
+    echo t.f "abc" 2
+
+longer s @n :: String, Int -> Boolean = len s > n
+
+# Each field holds the functions stored in it, and a call must suit them
+# all: `shout` gets its own trail, since `Handler`'s `run` is called with
+# ints.
+trail Words:
+    run :: Function
+
+trail Typed:
+    f :: String, @Int -> Boolean

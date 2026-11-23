@@ -311,6 +311,125 @@ main =
 - only a call of the same definition starts it again. In `sum_list (x:xs) acc = sum_list xs (acc + x)`, the call starts that definition again while `xs` has elements, and calls `sum_list [] acc` at the end. A call of another function in tail position is an ordinary call.
 - an argument the function borrows must be a parameter the function borrows itself (or part of one), a number or a literal; otherwise the call is an ordinary one, as what the argument borrows from must live until the call returns.
 
+### functions as values
+
+A function is a value too. Its name without arguments is the function itself, which can be given to another function, kept in a variable or an array, and called later:
+```
+double x = x * 2
+apply f x = f x
+twice f x = f (f x)
+
+main =
+    echo apply double 5 # 10
+    echo twice double 5 # 20
+    f = double
+    echo f 21 # 42
+```
+A variable that holds a function is called like a function: `f 21`. (A function without arguments is still called by its name, as before: its name is its value.) A function value alone on a line is not called, so it does nothing, and the compiler warns about it: after `f = \ -> echo "hi"`, a line `f` prints nothing, while `f()` calls it (see below).
+
+#### lambdas
+
+`\x -> x * 2` is a function without a name, a *lambda*. Its parameters come after `\`, its body after `->`:
+```
+main =
+    echo map (\x -> x * x) [1, 2, 3] # [1, 4, 9]
+    add = \a b -> a + b
+    echo add 1 2 # 3
+```
+The body reaches as far as it can, like the value of `ret`, so a lambda given as an argument goes in parentheses. A parameter can be borrowed (`\@s -> len s`), and `ret` leaves the lambda. A lambda in parentheses can also be called right where it is written: `[(\x -> x * 2) n | n in [0..5]]` is `[0, 2, 4, 6, 8]`.
+
+A lambda may take no parameters: `\ -> echo "hi"`. Anything without parameters is called with `()` written right after it, with no space: `hi()`, `btn.on_click()`, `(make_greeting "luna")()`. A function defined without parameters is called the same way: with `banner = echo "banner"`, `banner()` runs it, and `banner` alone still does too. Luna sees every value as a function without parameters that always gives it (`a = 5` is one), so on a value that is no function, `()` gives the value: `a()` is 5.
+```
+banner = echo "banner"
+make_greeting name = \ -> "hello " + name
+
+main =
+    hi = \ -> echo "hi"
+    hi() # hi
+    banner() # banner
+    echo (make_greeting "luna")() # hello luna
+```
+The `()` must follow tightly: `f ()` with a space is an error. Calling a function that takes parameters with `()` is an error, as is calling one without parameters with arguments.
+
+A lambda can use the variables of the function around it. It *captures* them: it takes their values along, so it can still run after that function has ended:
+```
+make_adder n = \x -> x + n
+
+main =
+    add3 = make_adder 3
+    echo add3 4 # 7
+    k = 10
+    echo map (\x -> x + k) [1, 2] # [11, 12]
+```
+Capturing follows the rules of chapter 3:
+
+- a captured value moves into the lambda. Numbers are copied, so `k` is still usable after the lambda above; a string or an array is not: after `f = \x -> s + x`, `s` cannot be used anymore
+- inside the lambda, what it captured is borrowed from it, because it may run many times: it can be read, but not given away or given a new value (`\x -> copy s` gives a copy)
+- a lambda cannot capture something borrowed (a `@` parameter, the variable of a loop over `@a`): copy it into a variable first, and use that
+- inside a function of a trail, a lambda can use the fields of the value: it captures them like variables
+
+#### calls of function values
+
+When a call has more arguments than the function takes (see "calls"), a function's name can be one of the arguments by itself: `echo map double xs` is `echo (map double xs)`. A variable holding a function joins the grouping only when nothing else fits: `echo add3 4` is `echo (add3 4)`. A function that an expression gives is called by putting the expression in parentheses: `(make_adder 3) 4`.
+
+The trail of functions is `Function`: `apply f x :: Function, Int -> Int` takes any function. A function follows `Copy` (a copy of one copies what it captured), it is printed as `Function`, and functions cannot be compared: `==` on them is an error.
+
+A signature can also say what a function must take and give, in parentheses: `(Int -> Int)` takes an Int and gives an Int, `(@String, Int -> Boolean)` borrows a String (`@`), takes an Int and gives a Boolean.
+```
+apply_int f x :: (Int -> Int), Int -> Int = f x
+adder n :: Int -> (Int -> Int) = \x -> x + n
+all_short p a :: (@String -> Boolean), [String] -> Boolean = all p a
+
+main =
+    echo apply_int (\x -> x + 1) 4 # 5
+    echo apply_int (\x -> "no") 4 # error: argument 1 of `apply_int` must be (Int -> Int), but a lambda gives String when called that way
+    echo all_short (\s -> len s < 3) ["a"] # error: ... which borrows its argument 1 (`@`), but this is a lambda, which takes it
+```
+A definition without parameters is a value, and its trail may be a function's, written without parentheses: `inc :: Int -> Int = \x -> x + 1` checks the lambda as a declared result is checked, and `inc 1` is 2. (`name :: R` is the only way to declare a value; there is no `name :: -> R`.) In a trail it is the same: `a :: Int -> Int = double` is a name for a function, here an alias of `double`, while `a n :: Int -> Int = ...` is the function itself, and both are called `t.a 1`.
+
+Like the other trails of a signature, these are checked where the function is given: each function the value may be must take that many arguments, borrow the ones marked `@`, and, called with values of those trails, give one of the result's trail. So the error is reported at the call, not inside the function that calls it. Write the trails the function will really be called with: one called with an `Any` is compiled for any value. A maybe (`(Int -> Int)?`, a function or void) is checked the same way; in an array (`[(Int -> Int)]`) the trail only says that the elements are functions, for now.
+
+Like every function, a function given as a value is compiled for the arguments it gets, and so is the function it is given to: `map double xs` calls `double` directly, with nothing to look up. A variable may also hold one of several functions, or an array several of them; a call then picks the right one while the program runs:
+```
+inc x = x + 1
+pick n = check n > 0:
+    true -> double;
+    false -> inc
+
+main =
+    echo (pick 1) 10 # 20
+    fs = [double, inc, \x -> x * 100]
+    echo [f 3 | f in fs] # [6, 4, 300]
+```
+Those functions must take the same number of arguments and borrow the same ones, as the definitions of one function must.
+
+#### functions in fields
+
+A field of a trail can hold a function. Declared `Function`, it takes any function, named or a lambda. Declared with the trails of a function, it takes only functions of the program declared with exactly those trails; in a field this needs no parentheses: `on_click :: Int -> Int`, or `on_key :: String, @Int -> Boolean` for one that borrows its second argument. A lambda written right there declares no trails, so it only goes in a field declared `Function`; a lambda whose trails were declared where it was made goes in a field declared with the same ones: `on_click = adder 10` with `adder n :: Int -> (Int -> Int) = \x -> x + n`, or `on_click = inc` with `inc :: Int -> Int = \x -> x + 1`.
+```
+double x :: Int -> Int = x * 2
+triple x :: Int -> Int = x * 3
+
+trail Button:
+    label :: String
+    on_click :: Int -> Int
+
+trail Handler:
+    run :: Function
+    fire x = run x # inside the trail's functions, the field is called by its name
+
+main =
+    buttons = [Button {label = "a", on_click = double}, Button {label = "b", on_click = triple}]
+    loop b in @buttons:
+        echo b.on_click 5 # 10, then 15
+    k = 100
+    h = Handler {run = \x -> x + k}
+    echo h.run 1 # 101
+    echo h.fire 2 # 102
+    Button {label = "c", on_click = \x -> x} # error: the field `on_click` of `Button` takes only functions declared `:: Int -> Int`
+```
+A field holding a function is called like a function of the trail: `b.on_click 5`. A value's trail is the same whichever function its field holds: `buttons` is an array of Buttons whose `on_click` differ. The compiler knows every function stored in a field anywhere in the program, and a call runs the one the value holds. So a call must suit every function stored in the field: with `run = double` in one Handler and `run = shout` in another, `h.run "x"` is an error of the program (argument 1 of `double` must be Int), even if `h` is the Handler that holds `shout`, since nothing in the program says which function a field holds. Keep functions that take different arguments in different fields. The same holds for any value that may be one of several functions, like `pick` above. A field declared `Int -> Int` holds only functions declared so, so its calls are checked against that declaration.
+
 ### trail definition
 
 a trail describes a kind of value: what it holds, and what it can do. luna has no other types: every value, from `5` to a fruit, is described by a trail. Trail names start with an uppercase letter, like `Fruit` or `Int`. This is only a style that tells trails apart from other names, not a rule: `trail fruit` is correct too.
@@ -329,8 +448,9 @@ we now have these embedded trails:
 - String (for char sequences)
 - Boolean (true and false)
 - Void (like null in other languages)
+- Function (a function used as a value, see "functions as values")
 
-All the embedded trails that hold values follow Show and Copy, and numbers and strings follow Compare; an array follows them when its elements do. These trails are written in luna, in the standard library (`src/std.luna`): what each asks for (`trail Compare:` asks for `compare @other :: Self -> Int`), and which trails the embedded values follow (`trail Int follow Numeric, Copy:`). The embedded values themselves are machine values, which the compiler gives their functions, so ints and floats keep mixing: `1 + 0.5` is 1.5, since both are numbers.
+All the embedded trails that hold values follow Copy, all but Function follow Show (a function prints as `Function`), and numbers and strings follow Compare; an array follows them when its elements do. These trails are written in luna, in the standard library (`src/std.luna`): what each asks for (`trail Compare:` asks for `compare @other :: Self -> Int`), and which trails the embedded values follow (`trail Int follow Numeric, Copy:`). The embedded values themselves are machine values, which the compiler gives their functions, so ints and floats keep mixing: `1 + 0.5` is 1.5, since both are numbers.
 
 ```
 sum a b :: Numeric, Numeric -> Numeric = a + b + 5 # correct
@@ -648,7 +768,7 @@ main =
     first = copy (names !! 0) # fine
     first = head names # fine too: head gives a copy
 ```
-Numbers are copied as usual, so `x = [1, 2] !! 0` is fine.
+Numbers are copied as usual, so `x = [1, 2] !! 0` is fine. A field is the same: `t.name` is the field itself, still inside `t`, so `n = t.name` is an error and `n = copy t.name` is fine.
 
 ### while something is borrowed
 
@@ -688,6 +808,29 @@ These functions are written in luna itself (`src/std.luna`) and come with every 
 | `repeat s n` | `s` repeated `n` times | borrowed |
 
 "borrowed" means the caller keeps the array (`@a`); "taken" means it moves in, because the result is made of its elements.
+
+These take a function (see "functions as values" in chapter 1), a named one or a lambda:
+
+| function | what it gives | its array or string |
+|---|---|---|
+| `map f a` | `f` applied to every element: `map double [1, 2]` is `[2, 4]` | taken |
+| `filter p a` | the elements for which `p` is true: `filter (\x -> x > 1) [1, 2, 3]` is `[2, 3]` | taken |
+| `fold f acc a` | `f` applied to the result so far and each element in turn, starting from `acc`: `fold (\total x -> total + x) 0 [1, 2, 3]` is 6 | taken |
+| `any p a`, `all p a` | whether `p` is true for at least one element, for every element | borrowed |
+| `find p a` | the first element for which `p` is true (a copy), or void | borrowed |
+
+`filter`, `any`, `all` and `find` lend each element to `p`, which only tests it. For numbers any function will do; for other elements, `p` must borrow its parameter: `filter (\@s -> len s > 3) words`.
+
+### sorting
+
+| function | what it gives | its array |
+|---|---|---|
+| `sort a` | the elements from first to last: numbers from the smallest, strings in dictionary order, values of a trail by its `compare` | taken |
+| `sort_by key a` | the elements ordered by what `key` gives for each: `sort_by (\x -> -x) [1, 3, 2]` is `[3, 2, 1]` | taken |
+| `sort_order a` | the positions of the elements in sorted order: `sort_order [30, 10, 20]` is `[1, 2, 0]` | borrowed |
+| `arrange a order` | the elements in the order of the positions in `order`: `arrange ["a", "b", "c"] [2, 0, 1]` is `["c", "a", "b"]` | taken |
+
+Sorting is stable: equal elements (or equal keys) keep their order. `key` gets each element lent, like `p` above, so for elements that are not numbers it borrows its parameter: `sort_by (\@p -> p.age) people`. `arrange` moves each element to its new place without copying, so `order` must name every position exactly once; otherwise the program stops with a `ValueError`. `sort` is `arrange a (sort_order a)`, written in luna (a merge sort of the positions).
 
 The functions that compare values (`max`, `min`, `maximum`, `minimum`, `contains`, `count`, `index_of`, `remove`) work for every trail that follows Compare, the ones a program defines too: `max (Money {cents = 150}) (Money {cents = 999})`. The ones that add up numbers (`sum`, `product`, `average`, `abs`) start from 0 or 1, so they are for the embedded numbers.
 

@@ -73,6 +73,10 @@ trail String follow Show, Compare, Copy, Iterable:
     native at i :: Int -> Element
 trail Boolean follow Show, Copy:
 trail Void follow Show, Copy:
+# A function used as a value (`double` in `map double xs`, or a lambda
+# `\x -> x * 2`): it is called with arguments, `f x`. A copy of one copies
+# what it captured.
+trail Function follow Copy:
 trail Array follow Show, Copy, Iterable:
     # How many elements it has.
     native len :: Int
@@ -82,6 +86,12 @@ trail Array follow Show, Copy, Iterable:
     # A copy of the element at position `i`; out of range stops the
     # program with an IndexError.
     native at i :: Int -> Element
+    # The elements in the order `order` gives their positions: element `k`
+    # of the result is element `at order k` of the array, which moves there,
+    # so it takes the array: `arrange ["a", "b", "c"] [2, 0, 1]` is
+    # ["c", "a", "b"]. `order` must name every position exactly once (the
+    # program stops with a ValueError otherwise).
+    native arrange @order :: [Int] -> Self
 
 # -- values ------------------------------------------------------------------
 
@@ -234,6 +244,120 @@ flatten a :: Array -> Array = [x | part in a, x in part]
 
 # Whether an array or a string has no elements.
 is_empty @a :: Iterable -> Boolean = len a == 0
+
+# -- functions as values ----------------------------------------------------
+#
+# These take a function (`double`, or a lambda such as `\x -> x * 2`) and
+# call it on the elements. The ones that only test the elements (`filter`,
+# `any`, `all`, `find`) lend each element to the function: for numbers any
+# function will do, for other values it must borrow its parameter
+# (`\@s -> len s > 3`).
+
+# `f` applied to every element: `map double [1, 2]` is [2, 4]. (The
+# elements move into `f`, so it takes `a`.)
+map f a :: Function, Iterable -> Array = [f x | x in a]
+
+# The elements for which `p` is true: `filter (\x -> x > 1) [1, 2, 3]` is
+# [2, 3].
+filter p a :: Function, Array -> Array = [x | x in a, p x]
+
+# `f` applied to the result so far and each element in turn, starting from
+# `acc`: `fold (\total x -> total + x) 0 [1, 2, 3]` is 6.
+fold f acc a :: Function, Any, Iterable =
+    loop x in a:
+        acc = f acc x
+    acc
+
+# Whether `p` is true for at least one element.
+any p @a :: Function, Iterable -> Boolean =
+    loop x in @a:
+        if p x:
+            ret true
+    false
+
+# Whether `p` is true for every element (true for an empty array).
+all p @a :: Function, Iterable -> Boolean =
+    loop x in @a:
+        if !(p x):
+            ret false
+    true
+
+# The first element for which `p` is true (a copy), or void if there is
+# none.
+find p @a :: Function, Iterable =
+    loop x in @a:
+        if p x:
+            ret copy x
+    void
+
+# -- sorting -----------------------------------------------------------------
+
+# The elements from first to last (it takes `a`): numbers from the
+# smallest, strings in dictionary order, values of a trail by its
+# `compare`. Equal elements keep their order.
+sort a :: Array -> Array =
+    order = sort_order a
+    arrange a order
+
+# The elements ordered by what `key` gives for each (it takes `a`):
+# `sort_by (\x -> -x) [1, 3, 2]` is [3, 2, 1]. `key` gets each element
+# lent, so for elements that are not numbers it borrows its parameter
+# (`\@p -> p.age`). Equal keys keep their order.
+sort_by key a :: Function, Array -> Array =
+    keys = [key x | x in @a]
+    order = sort_order keys
+    arrange a order
+
+# The positions of the elements of `a` from the first to the last in
+# sorted order: `sort_order [30, 10, 20]` is [1, 2, 0]. A merge sort of the
+# positions, in rounds that merge runs of width 1, 2, 4, ...
+sort_order @a :: Array -> [Int] =
+    order = [0..len a]
+    n = len order
+    width = 1
+    loop round in [0..infinite]:
+        if width >= n:
+            over
+        merged = []
+        lo = 0
+        loop run in [0..infinite]:
+            if lo >= n:
+                over
+            mid = min (lo + width) n
+            hi = min (lo + width + width) n
+            merged = merge_runs a order merged lo mid hi
+            lo = hi
+        order = merged
+        width = width + width
+    order
+
+# `out` followed by the positions `order` has from `lo` to `hi`, the runs
+# `lo..mid` and `mid..hi` (each sorted) merged; on a tie the first run's
+# comes first, so equal elements keep their order.
+merge_runs @a @order out lo mid hi :: Array, [Int], [Int], Int, Int, Int -> [Int] =
+    i = lo
+    j = mid
+    loop k in [lo..hi]:
+        left = check i < mid:
+            false -> false;
+            true -> check j < hi:
+                false -> true;
+                true -> !(comes_before (a !! (at order j)) (a !! (at order i)))
+        if left:
+            out = out ++ [at order i]
+            i = i + 1
+        else:
+            out = out ++ [at order j]
+            j = j + 1
+    out
+
+# Whether `x` comes before `y` (they are elements, which `!!` gives as
+# maybe values).
+comes_before @x @y = check x:
+    void -> false;
+    else -> check y:
+        void -> false;
+        else -> x < y
 
 # -- strings -----------------------------------------------------------------
 

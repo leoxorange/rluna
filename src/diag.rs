@@ -94,10 +94,6 @@ impl Diagnostic {
         self.notes.push((span, message.into()));
         self
     }
-
-    pub fn is_error(&self) -> bool {
-        self.severity == Severity::Error
-    }
 }
 
 /// A source file with a precomputed line table, used to render diagnostics.

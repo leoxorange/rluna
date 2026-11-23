@@ -102,7 +102,7 @@
       "patterns": [
         { "include": "#comment" },
         { "match": "->", "name": "keyword.operator.arrow.luna" },
-        { "match": "\\b(int|float|string|boolean|void|numeric|array|iterable|any)\\b", "name": "support.type.luna" },
+        { "match": "\\b(int|float|string|boolean|void|numeric|array|iterable|any|function)\\b", "name": "support.type.luna" },
         { "match": "\\bSelf\\b", "name": "variable.language.self.luna" },
         { "match": "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*", "name": "entity.name.type.luna" },
         { "match": "[\\[\\],]", "name": "punctuation.separator.luna" },
@@ -117,6 +117,7 @@
         { "include": "#keyword" },
         { "include": "#constant" },
         { "include": "#builtin" },
+        { "include": "#lambda" },
         { "include": "#borrow" },
         { "include": "#record-field" },
         { "include": "#field" },
@@ -143,6 +144,15 @@
     "builtin": {
       "match": "\\b(echo|print|len|head|tail|init|last|reverse|copy|slice)\\b",
       "name": "support.function.builtin.luna"
+    },
+    "lambda": {
+      "comment": "\\x @y -> body, \\ -> body: a function without a name",
+      "match": "(\\\\)((?:\\s*@?[A-Za-z_][A-Za-z0-9_]*)*)\\s*(->)",
+      "captures": {
+        "1": { "name": "keyword.operator.lambda.luna" },
+        "2": { "name": "variable.parameter.luna" },
+        "3": { "name": "keyword.operator.arrow.luna" }
+      }
     },
     "borrow": {
       "match": "@(?=[A-Za-z_(\\[])",
@@ -186,7 +196,7 @@
     },
     "is-trail": {
       "comment": "x :? [Int]?: whether a value follows a trail",
-      "match": "(:\\?)\\s*(\\[*)\\s*(?:\\b(int|float|string|boolean|void|numeric|array|iterable|any)\\b|([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*))(\\]*)(\\?)?",
+      "match": "(:\\?)\\s*(\\[*)\\s*(?:\\b(int|float|string|boolean|void|numeric|array|iterable|any|function)\\b|([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*))(\\]*)(\\?)?",
       "captures": {
         "1": { "name": "keyword.operator.is.luna" },
         "2": { "name": "punctuation.separator.luna" },

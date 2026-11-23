@@ -319,7 +319,7 @@ impl Parser {
                 continue;
             }
             let ty = if self.eat(&TokenKind::ColonColon) {
-                Some(self.type_ann()?)
+                Some(self.value_type()?)
             } else {
                 None
             };
@@ -643,6 +643,41 @@ impl Parser {
         }
     }
 
+    /// The trail of a value (a field, or a definition without parameters):
+    /// one as in a signature, or, without parentheses, the trail of a
+    /// function: `on_click :: Int -> Int`, `on_key :: @String, Int ->
+    /// Boolean` (a value has no parameters of its own for `->` to separate
+    /// from a result).
+    fn value_type(&mut self) -> PResult<TypeAnn> {
+        let start = self.span();
+        if self.peek() == &TokenKind::Arrow {
+            return Err(Diagnostic::error(
+                ErrorKind::SyntaxError,
+                start,
+                "the trail of a value is written without `->` before it: `name :: Int = ...`",
+            ));
+        }
+        let borrowed = self.eat(&TokenKind::At);
+        let first = self.type_ann()?;
+        if !borrowed && !matches!(self.peek(), TokenKind::Comma | TokenKind::Arrow) {
+            return Ok(first);
+        }
+        let mut params = vec![(borrowed, first)];
+        while self.eat(&TokenKind::Comma) {
+            let borrowed = self.eat(&TokenKind::At);
+            params.push((borrowed, self.type_ann()?));
+        }
+        self.expect(&TokenKind::Arrow, "`->` and the trail of the result")?;
+        let ret = self.type_ann()?;
+        Ok(TypeAnn {
+            kind: TypeAnnKind::Func {
+                params,
+                ret: Box::new(ret),
+            },
+            span: start.to(self.prev_span()),
+        })
+    }
+
     /// A trail in a signature or a field: `Int`, `Fruit`, `food.Fruit`,
     /// `[T]` for an array of `T`, and `T?` for `T` or void.
     fn type_ann(&mut self) -> PResult<TypeAnn> {
@@ -676,7 +711,34 @@ impl Parser {
                     span: span.to(self.prev_span()),
                 })
             }
-            _ => Err(self.unexpected("a trail (Int, String, Numeric, Any, Fruit, [Int], ...)")),
+            // `(Int, @String -> Boolean)`: a function
+            TokenKind::LParen => {
+                self.bump();
+                let mut params = Vec::new();
+                loop {
+                    let borrowed = self.eat(&TokenKind::At);
+                    params.push((borrowed, self.type_ann()?));
+                    if !self.eat(&TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(
+                    &TokenKind::Arrow,
+                    "`->` and the trail of the result, in the trail of a function (`(Int -> Int)`)",
+                )?;
+                let ret = self.type_ann()?;
+                self.expect(&TokenKind::RParen, "`)` after the trail of a function")?;
+                Ok(TypeAnn {
+                    kind: TypeAnnKind::Func {
+                        params,
+                        ret: Box::new(ret),
+                    },
+                    span: span.to(self.prev_span()),
+                })
+            }
+            _ => Err(self.unexpected(
+                "a trail (Int, String, Numeric, Any, Fruit, [Int], (Int -> Int), ...)",
+            )),
         }
     }
 
@@ -686,9 +748,9 @@ impl Parser {
     fn signature(&mut self, nparams: usize) -> PResult<Signature> {
         let sig_start = self.span();
         if nparams == 0 {
-            // `name :: R = ...` or `name :: -> R = ...`
-            self.eat(&TokenKind::Arrow);
-            let ret = self.type_ann()?;
+            // `name :: R = ...`: a value, which may be a function
+            // (`inc :: Int -> Int = \x -> x + 1`)
+            let ret = self.value_type()?;
             return Ok(Signature {
                 params: Vec::new(),
                 ret: Some(ret),
@@ -887,6 +949,7 @@ impl Parser {
             }),
             TokenKind::Check => self.check(),
             TokenKind::If => self.if_expr(),
+            TokenKind::Backslash => self.lambda(),
             TokenKind::Ret => {
                 let start = self.bump().span;
                 // `ret` alone (end of line, `;`, `)`...) returns void.
@@ -910,6 +973,35 @@ impl Parser {
             }
             _ => self.logic(),
         }
+    }
+
+    /// `\x y -> body`: a function without a name (`\ -> body` takes no
+    /// arguments, and is called with `f()`). Its body is an
+    /// expression and reaches as far as it can (like `ret`'s value), so a
+    /// lambda given as an argument goes in parentheses: `map (\x -> x * 2) a`.
+    fn lambda(&mut self) -> PResult<Expr> {
+        let start = self.bump().span;
+        let mut params = Vec::new();
+        while let Some(p) = self.param()? {
+            if p.pattern.is_some() {
+                return Err(Diagnostic::error(
+                    ErrorKind::SyntaxError,
+                    p.span,
+                    "the parameters of a lambda are names (`\\x y -> ...`, or `@x` to borrow); to take an array apart, give the function a name",
+                ));
+            }
+            params.push(p);
+        }
+        self.expect(&TokenKind::Arrow, "`->` after the parameters of the lambda")?;
+        let body = self.expr()?;
+        let span = start.to(body.span);
+        Ok(Expr {
+            kind: ExprKind::Lambda {
+                params,
+                body: Box::new(body),
+            },
+            span,
+        })
     }
 
     /// `check e: p1 -> a; p2 -> b; else -> c`. The scrutinee and patterns
@@ -1335,8 +1427,10 @@ impl Parser {
                 | TokenKind::LParen
                 | TokenKind::LBracket
                 | TokenKind::LBrace
-                // not an atom, but `f @x` gets `atom`'s explanation
+                // not atoms, but `f @x` and `f \x -> ...` get `atom`'s
+                // explanation
                 | TokenKind::At
+                | TokenKind::Backslash
             )
     }
 
@@ -1345,8 +1439,10 @@ impl Parser {
     /// than every operator: in `f a + 1` the `+` is not an atom, so the
     /// arguments end at `a`.
     fn application(&mut self) -> PResult<Expr> {
+        // (`banner()` is an atom: see `atom`.)
         if let TokenKind::Ident(name) = self.peek().clone()
             && name != "void"
+            && self.peek_at(1) != &TokenKind::CallUnit
         {
             let callee_span = self.bump().span;
             let mut args = Vec::new();
@@ -1388,11 +1484,19 @@ impl Parser {
                     span,
                 });
             }
-            return Err(Diagnostic::error(
-                ErrorKind::SyntaxError,
-                self.span(),
-                "only named functions can be applied to arguments",
-            ));
+            // `(make_adder 3) 4`: the function value it gives, called
+            let mut args = Vec::new();
+            while self.starts_atom() {
+                args.push(self.atom()?);
+            }
+            let span = atom.span.to(args.last().unwrap().span);
+            return Ok(Expr {
+                kind: ExprKind::Apply {
+                    callee: Box::new(atom),
+                    args,
+                },
+                span,
+            });
         }
         Ok(atom)
     }
@@ -1456,16 +1560,33 @@ impl Parser {
     }
 
     /// An atom and the fields read from it: `(buy 6).name`.
+    /// `banner()`, `btn.on_click()`, `(make 3)()`: a call without
+    /// arguments of what the atom gives (a value that is no function is a
+    /// function of no arguments giving itself).
     fn atom(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
-        while let TokenKind::FieldName(name) = self.peek().clone() {
-            let span = self.bump().span;
-            e = Expr {
-                span: e.span.to(span),
-                kind: ExprKind::Field(Box::new(e), name, span),
-            };
+        loop {
+            match self.peek().clone() {
+                TokenKind::FieldName(name) => {
+                    let span = self.bump().span;
+                    e = Expr {
+                        span: e.span.to(span),
+                        kind: ExprKind::Field(Box::new(e), name, span),
+                    };
+                }
+                TokenKind::CallUnit => {
+                    let span = self.bump().span;
+                    e = Expr {
+                        span: e.span.to(span),
+                        kind: ExprKind::Apply {
+                            callee: Box::new(e),
+                            args: Vec::new(),
+                        },
+                    };
+                }
+                _ => return Ok(e),
+            }
         }
-        Ok(e)
     }
 
     /// `{name = "kiwi", peel = true}`: the fields of a trail's value.
@@ -1517,6 +1638,13 @@ impl Parser {
             // `void` is a type name in signatures and the void value here.
             TokenKind::Ident(n) if n == "void" => ExprKind::Void,
             TokenKind::Ident(n) => ExprKind::Name(n),
+            TokenKind::LParen if self.peek_at(1) == &TokenKind::RParen => {
+                return Err(Diagnostic::error(
+                    ErrorKind::SyntaxError,
+                    span.to(self.toks[self.pos + 1].span),
+                    "`()` calls a function without arguments only right after it, with no space: `f()`",
+                ));
+            }
             TokenKind::LParen => {
                 // Parentheses restart at the loosest level (`expr`); this is
                 // how they override precedence. They leave no node in the
@@ -1535,6 +1663,13 @@ impl Parser {
                     ErrorKind::SyntaxError,
                     span,
                     "`!!` takes an element of an array (`a !! 2`); to negate twice, write `!(!b)`",
+                ));
+            }
+            TokenKind::Backslash => {
+                return Err(Diagnostic::error(
+                    ErrorKind::SyntaxError,
+                    span,
+                    "a lambda here goes in parentheses: `(\\x -> ...)`, since its body reaches as far as it can",
                 ));
             }
             TokenKind::At => {
@@ -1763,6 +1898,26 @@ mod tests {
         // `#` starts a comment everywhere else, even right after a name
         let p = parse_src("main = echo a#b\na = 1\n");
         assert_eq!(p.defs.len(), 2);
+    }
+
+    #[test]
+    fn lambdas() {
+        let p = parse_src(
+            "main =\n    f = \\x @y -> x + y\n    echo (\\a -> a * 2) 3\n    x = (make 1) 2",
+        );
+        let dump = crate::ast::dump(&p);
+        assert!(dump.contains("(let f (\\ (x @y) (+ x y)))"), "{dump}");
+        assert!(dump.contains("(echo (\\ (a) (* a 2)) 3)"), "{dump}");
+        assert!(dump.contains("(let x (apply (make 1) 2))"), "{dump}");
+        // no parameters, and `()` (tight) calls with no arguments
+        let dump = crate::ast::dump(&parse_src(
+            "main =\n    f = \\ -> 1\n    echo f()\n    b.on()\n    echo (!done)\n    g (x)()",
+        ));
+        assert!(dump.contains("(let f (\\ () 1))"), "{dump}");
+        assert!(dump.contains("(echo (apply f))"), "{dump}");
+        assert!(dump.contains("(apply b.on)"), "{dump}");
+        assert!(dump.contains("(echo (not done))"), "{dump}");
+        assert!(dump.contains("(g (apply x))"), "{dump}");
     }
 
     #[test]

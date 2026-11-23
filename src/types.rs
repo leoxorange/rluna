@@ -1,12 +1,15 @@
 //! Luna's type lattice.
 //!
-//! Every runtime value has one of seven concrete *kinds*: int, float,
-//! string, boolean, void, array and record (a value of a trail the program
-//! defines, such as `Fruit`). A static type is a set of kinds: `Numeric` =
-//! {int, float}, `Any` = all kinds, and the empty set (`Never`) is the type
-//! of expressions that never produce a value. An array type also says what
-//! its elements are: `[Int]` is an array of ints. All elements of an array
-//! have that one type. A record type says which trail it is: `Fruit`.
+//! Every runtime value has one of eight concrete *kinds*: int, float,
+//! string, boolean, void, array, record (a value of a trail the program
+//! defines, such as `Fruit`) and function. A static type is a set of kinds:
+//! `Numeric` = {int, float}, `Any` = all kinds, and the empty set (`Never`)
+//! is the type of expressions that never produce a value. An array type also
+//! says what its elements are: `[Int]` is an array of ints. All elements of
+//! an array have that one type. A record type says which trail it is:
+//! `Fruit`. A function type says which functions its values may be (see
+//! `FnRef`): `double`, or a lambda together with the types of the values it
+//! captured.
 //!
 //! The readme calls all of these *trails*; this module is where they are
 //! sets of kinds.
@@ -48,10 +51,13 @@ pub enum Kind {
     Array,
     /// A value of a trail the program defines (`Fruit {name = "kiwi"}`).
     Record,
+    /// A function used as a value: `double` in `map double xs`, or a lambda
+    /// `\x -> x * 2`.
+    Func,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Int,
         Kind::Float,
         Kind::Str,
@@ -59,6 +65,7 @@ impl Kind {
         Kind::Void,
         Kind::Array,
         Kind::Record,
+        Kind::Func,
     ];
 
     /// Runtime tag stored in boxed values. When a value's kind is only known
@@ -74,6 +81,7 @@ impl Kind {
             Kind::Void => 5,
             Kind::Array => 6,
             Kind::Record => 7,
+            Kind::Func => 8,
         }
     }
 
@@ -86,6 +94,7 @@ impl Kind {
             Kind::Void => "Void",
             Kind::Array => "Array",
             Kind::Record => "Record",
+            Kind::Func => "Function",
         }
     }
 
@@ -108,11 +117,85 @@ impl Kind {
 /// from a linked file), stored once like `elem`. `None` with the record kind
 /// means "a value of any trail", as in `Any`. A type holds values of at most
 /// one trail: `typeck` reports a mix as an error (see `Ty::clashes`).
+///
+/// `funcs` lists the functions a value with the function kind may be,
+/// stored once like `elem` and kept sorted, so equal sets are equal types.
+/// `None` with the function kind means "any function", as in the declared
+/// trail `Function`: such a type only constrains, since a value always
+/// knows which functions it may be.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ty {
     kinds: u8,
     elem: Option<&'static Ty>,
     trail: Option<&'static str>,
+    funcs: Option<&'static FnSet>,
+}
+
+/// A set of functions, sorted (behind one thin pointer, which keeps `Ty`
+/// small: every typed expression carries one).
+#[derive(PartialEq, Eq, Hash)]
+struct FnSet(Vec<FnRef>);
+
+/// One function a function value may be: a function group of the program
+/// (`double`: calling the value calls `double`, choosing among its
+/// definitions as a call by name would), or a lambda (its group, made by
+/// `hir`), with the types of the values it captured. Two lambdas made by the
+/// same `\` with captures of other types are different functions, compiled
+/// separately, as a function is for arguments of other types.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FnRef {
+    /// The global name of the function group.
+    pub group: &'static str,
+    /// The types of the captured values, which the value carries along.
+    pub captures: &'static [Ty],
+}
+
+impl FnRef {
+    pub fn new(group: &str, captures: &[Ty]) -> FnRef {
+        FnRef {
+            group: intern_name(group),
+            captures: intern_tys(captures),
+        }
+    }
+
+    /// A text that tells function references apart, to keep sets sorted.
+    fn key(&self) -> String {
+        let caps: Vec<String> = self.captures.iter().map(|t| t.key()).collect();
+        format!("{}({})", self.group, caps.join(","))
+    }
+}
+
+impl fmt::Debug for FnRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.key())
+    }
+}
+
+/// The one shared copy of each list of capture types.
+fn intern_tys(tys: &[Ty]) -> &'static [Ty] {
+    static LISTS: OnceLock<Mutex<HashSet<&'static [Ty]>>> = OnceLock::new();
+    let mut lists = LISTS.get_or_init(Default::default).lock().unwrap();
+    if let Some(&known) = lists.get(tys) {
+        return known;
+    }
+    let stored: &'static [Ty] = Box::leak(tys.to_vec().into_boxed_slice());
+    lists.insert(stored);
+    stored
+}
+
+/// The one shared copy of each set of functions, sorted.
+fn intern_fns(mut fns: Vec<FnRef>) -> &'static FnSet {
+    static SETS: OnceLock<Mutex<HashSet<&'static FnSet>>> = OnceLock::new();
+    fns.sort_by_cached_key(|f| f.key());
+    fns.dedup();
+    let set = FnSet(fns);
+    let mut sets = SETS.get_or_init(Default::default).lock().unwrap();
+    if let Some(&known) = sets.get(&set) {
+        return known;
+    }
+    let stored: &'static FnSet = Box::leak(Box::new(set));
+    sets.insert(stored);
+    stored
 }
 
 /// The one shared copy of each element type.
@@ -141,6 +224,7 @@ fn intern_name(name: &str) -> &'static str {
 
 const ARRAY_BIT: u8 = 32;
 const RECORD_BIT: u8 = 64;
+const FUNC_BIT: u8 = 128;
 
 impl Ty {
     pub const NEVER: Ty = Ty::bits(0);
@@ -154,15 +238,18 @@ impl Ty {
     pub const ARRAY: Ty = Ty::bits(ARRAY_BIT);
     /// Strings and arrays: what `len`, `head`, loops ... can go through.
     pub const ITERABLE: Ty = Ty::bits(4 | ARRAY_BIT);
-    pub const ANY: Ty = Ty::bits(127);
+    pub const ANY: Ty = Ty::bits(255);
     /// A value of any trail the program defines.
     pub const ANY_RECORD: Ty = Ty::bits(RECORD_BIT);
+    /// Any function: the trail `Function`.
+    pub const FUNC: Ty = Ty::bits(FUNC_BIT);
 
     const fn bits(kinds: u8) -> Ty {
         Ty {
             kinds,
             elem: None,
             trail: None,
+            funcs: None,
         }
     }
 
@@ -172,6 +259,7 @@ impl Ty {
             kinds: ARRAY_BIT,
             elem: Some(intern(elem)),
             trail: None,
+            funcs: None,
         }
     }
 
@@ -181,7 +269,97 @@ impl Ty {
             kinds: RECORD_BIT,
             elem: None,
             trail: Some(intern_name(trail)),
+            funcs: None,
         }
+    }
+
+    /// The function `f`, as a value.
+    pub fn func(f: FnRef) -> Ty {
+        Ty {
+            kinds: FUNC_BIT,
+            elem: None,
+            trail: None,
+            funcs: Some(intern_fns(vec![f])),
+        }
+    }
+
+    /// The functions the function values in this type may be: `None` if it
+    /// has no function kind, or takes any function.
+    pub fn funcs(self) -> Option<&'static [FnRef]> {
+        if self.contains(Kind::Func) {
+            self.funcs.map(|s| &s.0[..])
+        } else {
+            None
+        }
+    }
+
+    fn func_set(self) -> Option<&'static FnSet> {
+        if self.contains(Kind::Func) {
+            self.funcs
+        } else {
+            None
+        }
+    }
+
+    /// The type with "any function" where it names functions (at its top
+    /// and in its elements): what a field declared `Function` accepts.
+    pub fn erase_funcs(self) -> Ty {
+        let elem = self.elem.map(|e| intern(e.erase_funcs()));
+        Ty::make(self.kinds, elem, self.trail, None)
+    }
+
+    /// The type with the functions of `stored` added where it names
+    /// functions (at its top and in its elements): a field's type, given
+    /// every value stored in it. A field declared `Function` holds the
+    /// functions given to it anywhere in the program.
+    pub fn fill_funcs(self, stored: Ty) -> Ty {
+        let funcs = if !self.contains(Kind::Func) {
+            None
+        } else {
+            match (self.func_set(), stored.func_set()) {
+                (Some(a), Some(b)) => Some(intern_fns(a.0.iter().chain(&b.0).copied().collect())),
+                (a, b) => a.or(b),
+            }
+        };
+        let elem = match (self.elem, stored.elem) {
+            (Some(e), Some(s)) => Some(intern(e.fill_funcs(*s))),
+            (e, _) => e,
+        };
+        Ty::make(self.kinds, elem, self.trail, funcs)
+    }
+
+    /// How deeply function types nest in this type, through the values
+    /// lambdas capture and the elements of arrays. A function that keeps
+    /// wrapping its argument in a new lambda (`f g = f (\x -> g x)`) would
+    /// make deeper and deeper types forever; `typeck` stops it.
+    pub fn depth(self) -> usize {
+        let elem = self.elem.map_or(0, |e| e.depth());
+        let funcs = self
+            .funcs()
+            .into_iter()
+            .flatten()
+            .flat_map(|f| f.captures.iter())
+            .map(|t| t.depth() + 1)
+            .max()
+            .unwrap_or(0);
+        elem.max(funcs)
+    }
+
+    /// A text that tells all types apart (`Display` shows every function
+    /// type as `Function`).
+    fn key(self) -> String {
+        let mut s = format!("{:x}", self.kinds);
+        if let Some(e) = self.elem {
+            s += &format!("[{}]", e.key());
+        }
+        if let Some(t) = self.trail {
+            s += &format!("<{t}>");
+        }
+        if let Some(fs) = self.funcs {
+            let fs: Vec<String> = fs.0.iter().map(|f| f.key()).collect();
+            s += &format!("{{{}}}", fs.join(";"));
+        }
+        s
     }
 
     /// The trail of the records in this type, if it has records of one.
@@ -222,15 +400,26 @@ impl Ty {
             .then(|| self.elem.copied().unwrap_or(Ty::ANY))
     }
 
-    /// A type with the given kinds, array element type and trail.
-    fn make(kinds: u8, elem: Option<&'static Ty>, trail: Option<&'static str>) -> Ty {
+    /// A type with the given kinds, array element type, trail and functions.
+    fn make(
+        kinds: u8,
+        elem: Option<&'static Ty>,
+        trail: Option<&'static str>,
+        funcs: Option<&'static FnSet>,
+    ) -> Ty {
         Ty {
             kinds,
-            // Only an array type has an element type, and only a record
-            // type a trail.
+            // Only an array type has an element type, only a record type a
+            // trail, and only a function type functions.
             elem: if kinds & ARRAY_BIT != 0 { elem } else { None },
             trail: if kinds & RECORD_BIT != 0 { trail } else { None },
+            funcs: if kinds & FUNC_BIT != 0 { funcs } else { None },
         }
+    }
+
+    /// The function part of `self`, as its own type (never, if none).
+    fn func_part(self) -> Ty {
+        Ty::make(self.kinds & FUNC_BIT, None, None, self.funcs)
     }
 
     pub fn of(kind: Kind) -> Ty {
@@ -248,6 +437,7 @@ impl Ty {
             TypeName::Array => Ty::ARRAY,
             TypeName::Iterable => Ty::ITERABLE,
             TypeName::Any => Ty::ANY,
+            TypeName::Function => Ty::FUNC,
         }
     }
 
@@ -266,7 +456,14 @@ impl Ty {
             _ if both_records => None,
             (a, b) => a.or(b),
         };
-        Ty::make(self.kinds | other.kinds, elem, trail)
+        let both_funcs = self.contains(Kind::Func) && other.contains(Kind::Func);
+        let funcs = match (self.func_set(), other.func_set()) {
+            (Some(a), Some(b)) => Some(intern_fns(a.0.iter().chain(&b.0).copied().collect())),
+            // "any function" absorbs every set of functions
+            _ if both_funcs => None,
+            (a, b) => a.or(b),
+        };
+        Ty::make(self.kinds | other.kinds, elem, trail, funcs)
     }
 
     pub fn intersect(self, other: Ty) -> Ty {
@@ -279,7 +476,19 @@ impl Ty {
         if matches!((self.trail(), other.trail()), (Some(a), Some(b)) if a != b) {
             kinds &= !RECORD_BIT;
         }
-        Ty::make(kinds, elem, self.trail().or(other.trail()))
+        let funcs = match (self.func_set(), other.func_set()) {
+            (Some(a), Some(b)) => {
+                let common: Vec<FnRef> = a.0.iter().filter(|f| b.0.contains(f)).copied().collect();
+                if common.is_empty() {
+                    kinds &= !FUNC_BIT;
+                    None
+                } else {
+                    Some(intern_fns(common))
+                }
+            }
+            (a, b) => a.or(b),
+        };
+        Ty::make(kinds, elem, self.trail().or(other.trail()), funcs)
     }
 
     /// The kinds of `self` that are not in `other`. An array part is removed
@@ -298,11 +507,17 @@ impl Ty {
         {
             kinds |= RECORD_BIT;
         }
-        Ty::make(kinds, self.elem, self.trail)
+        if self.contains(Kind::Func)
+            && other.contains(Kind::Func)
+            && !self.func_part().is_subset(other.func_part())
+        {
+            kinds |= FUNC_BIT;
+        }
+        Ty::make(kinds, self.elem, self.trail, self.funcs)
     }
 
     fn array_part(self) -> Ty {
-        Ty::make(self.kinds & ARRAY_BIT, self.elem, None)
+        Ty::make(self.kinds & ARRAY_BIT, self.elem, None, None)
     }
 
     /// Every value of `self` is also a value of `other`: no kind of `self`
@@ -316,6 +531,15 @@ impl Ty {
             match (self.trail(), other.trail()) {
                 (_, None) => {}
                 (Some(a), Some(b)) if a == b => {}
+                _ => return false,
+            }
+        }
+        // Functions fit if `other` takes any function, or all of them.
+        if self.contains(Kind::Func) {
+            match (self.funcs(), other.funcs()) {
+                (_, None) => {}
+                (None, Some(_)) => return false,
+                (Some(a), Some(b)) if a.iter().all(|f| b.contains(f)) => {}
                 _ => return false,
             }
         }
@@ -360,7 +584,7 @@ impl Ty {
     /// The part of this type of one kind: `Ty::of(kind)`, but keeping the
     /// element type of arrays.
     pub fn only(self, kind: Kind) -> Ty {
-        Ty::make(kind.bit(), self.elem, self.trail)
+        Ty::make(kind.bit(), self.elem, self.trail, self.funcs)
     }
 
     pub fn kinds(self) -> impl Iterator<Item = Kind> {
@@ -371,10 +595,22 @@ impl Ty {
     /// arrays, and boxes of union types. `int`, `float` and `boolean` are
     /// plain numbers in a register or stack slot, and `void` is no value at
     /// all.
+    ///
+    /// A function value is an object `{ id, captures... }`: one made by a
+    /// lambda that captured something is on the heap; any other is in the
+    /// program's data, never freed.
     pub fn needs_drop(self) -> bool {
         self == Ty::STR
             || matches!(self.as_kind(), Some(Kind::Array | Kind::Record))
+            || (self.as_kind() == Some(Kind::Func) && !self.funcs_copy())
             || self.is_union()
+    }
+
+    /// The function values of this type capture nothing, so they are only
+    /// the shared objects in the program's data: copying one is free.
+    fn funcs_copy(self) -> bool {
+        self.funcs()
+            .is_some_and(|fs| fs.iter().all(|f| f.captures.is_empty()))
     }
 
     /// Values of this type follow the `Copy` trail: they are copied where
@@ -384,8 +620,39 @@ impl Ty {
     /// Copying one costs no more than moving it (a register, or a 16-byte
     /// box), unlike a string or an array, whose copy grows with its size and
     /// must be asked for with `copy`.
+    ///
+    /// So are functions that capture nothing (see `needs_drop`).
     pub fn is_copy(self) -> bool {
-        !self.contains(Kind::Str) && !self.contains(Kind::Array) && !self.contains(Kind::Record)
+        !self.contains(Kind::Str)
+            && !self.contains(Kind::Array)
+            && !self.contains(Kind::Record)
+            && (!self.contains(Kind::Func) || self.funcs_copy())
+    }
+
+    /// Whether functions are among the values of this type, or of its
+    /// elements: values that cannot be compared.
+    pub fn has_funcs(self) -> bool {
+        self.contains(Kind::Func) || self.elem.is_some_and(|e| e.has_funcs())
+    }
+
+    /// Whether a value stored where this type is declared would forget
+    /// something about itself: the trail of a record (`Any`, a bound such
+    /// as `Show`), the elements of an array (`Array`), or which function it
+    /// is (`Function`), here or in the elements (`[Any]`). A field declared
+    /// so has as type what the program stores in it (see `typeck`).
+    pub fn is_open(self) -> bool {
+        (self.contains(Kind::Record) && self.trail.is_none())
+            || (self.contains(Kind::Array) && self.elem.is_none())
+            || (self.contains(Kind::Func) && self.funcs.is_none())
+            || self.elem.is_some_and(|e| e.is_open())
+    }
+
+    /// Whether this type names functions a value may be (at its top or in
+    /// its elements): a function value, which cannot be compared. (`Any`
+    /// may be a function too, but says nothing about which: values of it
+    /// are tested while the program runs.)
+    pub fn holds_funcs(self) -> bool {
+        self.funcs().is_some() || self.elem.is_some_and(|e| e.holds_funcs())
     }
 
     /// Bit mask of the kinds, as used by runtime type checks.
@@ -487,6 +754,33 @@ mod tests {
         assert_eq!(ints.union(Ty::VOID).to_string(), "[Int]?");
         assert_eq!(ints.union(Ty::INT).without(Ty::ARRAY), Ty::INT);
         assert_eq!(ints.union(Ty::INT).only(Kind::Array), ints);
+    }
+
+    #[test]
+    fn functions() {
+        let double = Ty::func(FnRef::new("double", &[]));
+        let adder = Ty::func(FnRef::new("main$lambda1", &[Ty::INT]));
+        let either = double.union(adder);
+        assert_eq!(double.to_string(), "Function");
+        assert!(double.is_subset(Ty::FUNC) && double.is_subset(Ty::ANY));
+        assert!(!Ty::FUNC.is_subset(double));
+        assert!(double.is_subset(either) && !either.is_subset(double));
+        assert_eq!(either, adder.union(double), "sets are kept sorted");
+        assert_eq!(either.funcs().unwrap().len(), 2);
+        assert_eq!(Ty::FUNC.intersect(double), double);
+        assert!(double.intersect(adder).is_never());
+        assert_eq!(either.intersect(double), double);
+        // only a function that captured something lives on the heap
+        assert!(double.is_copy() && !double.needs_drop());
+        assert!(!adder.is_copy() && adder.needs_drop());
+        assert!(!either.is_copy());
+        assert!(double.union(Ty::VOID).is_maybe());
+        assert_eq!(double.union(Ty::VOID).without(Ty::VOID), double);
+        assert!(Ty::array(double).has_funcs() && !Ty::array(Ty::INT).has_funcs());
+        assert!(Ty::array(double).holds_funcs() && !Ty::ANY.holds_funcs());
+        let nested = Ty::func(FnRef::new("main$lambda2", &[adder]));
+        assert_eq!(nested.depth(), 2);
+        assert_eq!(Ty::func(FnRef::new("main$lambda1", &[Ty::INT])), adder);
     }
 
     #[test]

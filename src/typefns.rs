@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use crate::lir::{BlockId, FunctionBuilder, IBinOp, ICond, MemTy, Module, Type, Value};
 use crate::lower::repr;
 use crate::typeck::TTrail;
-use crate::types::{Kind, Ty};
+use crate::types::{FnRef, Kind, Ty};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Helper {
@@ -46,6 +46,10 @@ pub struct TypeFns {
     pub trails: HashMap<String, TTrail>,
     /// The program prints values into strings (see `lower::out_hook`).
     pub captures: bool,
+    /// The id of every function used as a value, which its objects hold
+    /// (`{ id, captures... }`). Ids start at 1: the placeholder left where
+    /// a value was moved out of an array reads as 0, no function.
+    fn_ids: HashMap<FnRef, i64>,
 }
 
 /// Load field `k` of a record, of type `ty`.
@@ -139,7 +143,42 @@ fn payload(b: &mut FunctionBuilder, boxed: Value, piece: Ty) -> Value {
     b.load(mem_ty(piece), boxed, 8)
 }
 
+/// For a function value: a block per function of its type that captured
+/// something, entered when the object's id is that function's. Returns
+/// (function, block) pairs and the block after them; each case block must
+/// jump to it (or return).
+fn switch_fn(
+    fns: &mut TypeFns,
+    b: &mut FunctionBuilder,
+    v: Value,
+    ty: Ty,
+) -> (Vec<(FnRef, BlockId)>, BlockId) {
+    let id = b.load(MemTy::I64, v, 0);
+    let end = b.new_block("fn_end");
+    let mut cases = Vec::new();
+    for f in ty.funcs().into_iter().flatten() {
+        if f.captures.is_empty() {
+            continue;
+        }
+        let case = b.new_block("fn");
+        let next = b.new_block("fn_next");
+        let k = b.iconst(fns.fn_id(*f));
+        let is = b.icmp(ICond::Eq, id, k);
+        b.br(is, case, vec![], next, vec![]);
+        b.switch_to(next);
+        cases.push((*f, case));
+    }
+    b.jmp(end, vec![]);
+    (cases, end)
+}
+
 impl TypeFns {
+    /// The id of the function `f` in function values.
+    pub fn fn_id(&mut self, f: FnRef) -> i64 {
+        let next = self.fn_ids.len() as i64 + 1;
+        *self.fn_ids.entry(f).or_insert(next)
+    }
+
     /// Add the generated functions to the module.
     pub fn finish(self, module: &mut Module) {
         module.funcs.extend(self.funcs);
@@ -223,6 +262,21 @@ impl TypeFns {
                         fns.drop(f, x, fty);
                     }
                 }
+            } else if ty.as_kind() == Some(Kind::Func) {
+                // What the function captured. (The object of one that
+                // captured nothing is immortal: freeing it does nothing.)
+                let (cases, end) = switch_fn(fns, f, v, ty);
+                for (fr, case) in cases {
+                    f.switch_to(case);
+                    for (j, &c) in fr.captures.iter().enumerate() {
+                        if c.needs_drop() {
+                            let x = load_field(f, v, 1 + j, c);
+                            fns.drop(f, x, c);
+                        }
+                    }
+                    f.jmp(end, vec![]);
+                }
+                f.switch_to(end);
             } else if let Some(elem) = ty.elem().filter(|e| e.needs_drop()) {
                 for_each(f, v, |f, i| {
                     let e = load_elem(f, v, i, elem);
@@ -281,6 +335,24 @@ impl TypeFns {
                         store_field(f, copy, k, fty, x);
                     }
                     f.ret(Some(copy));
+                } else if ty.as_kind() == Some(Kind::Func) {
+                    // A new object with copies of what the function
+                    // captured; one that captured nothing is shared.
+                    let (cases, end) = switch_fn(fns, f, v, ty);
+                    for (fr, case) in cases {
+                        f.switch_to(case);
+                        let copy = new_record(f, 1 + fr.captures.len());
+                        let id = f.load(MemTy::I64, v, 0);
+                        store_field(f, copy, 0, Ty::INT, id);
+                        for (j, &c) in fr.captures.iter().enumerate() {
+                            let x = load_field(f, v, 1 + j, c);
+                            let x = fns.clone(f, x, c);
+                            store_field(f, copy, 1 + j, c, x);
+                        }
+                        f.ret(Some(copy));
+                    }
+                    f.switch_to(end);
+                    f.ret(Some(v));
                 } else {
                     let elem = ty.elem().unwrap_or(Ty::NEVER);
                     let len = f.load(MemTy::I64, v, 0);
@@ -334,6 +406,12 @@ impl TypeFns {
                             f.jmp(end, vec![]);
                         }
                         f.switch_to(end);
+                    } else if ty.as_kind() == Some(Kind::Func) {
+                        // A function does not follow Show: its trail's name.
+                        for byte in "Function".bytes() {
+                            let c = f.iconst(byte as i64);
+                            f.call("rt.out_byte", vec![c], None);
+                        }
                     } else if let Some(trail) = ty.trail() {
                         let t = &fns.trails[trail];
                         let textualize = t.fields.iter().position(|(n, _)| n == "textualize");
@@ -424,6 +502,12 @@ impl TypeFns {
                 // `typeck` rejects comparing values of trails (until Compare
                 // exists); the same value is equal to itself.
                 let same = f.icmp(ICond::Eq, x, y);
+                f.ret(Some(same));
+            } else if ty.as_kind() == Some(Kind::Func) {
+                // (`typeck` rejects comparing functions.) The same function.
+                let ix = f.load(MemTy::I64, x, 0);
+                let iy = f.load(MemTy::I64, y, 0);
+                let same = f.icmp(ICond::Eq, ix, iy);
                 f.ret(Some(same));
             } else {
                 let elem = ty.elem().unwrap_or(Ty::NEVER);

@@ -1,0 +1,35 @@
+# Calls without arguments, `f()`: of lambdas without parameters (`\ -> ...`), of
+# named functions without parameters, and of plain values (which give themselves).
+# Typed fields take lambdas whose trails were declared (`adder`, `inc`).
+double x :: Int -> Int = x * 2
+inc :: Int -> Int = \x -> x + 1
+adder n :: Int -> (Int -> Int) = \x -> x + n
+banner = echo "banner"
+a = 5
+handler = \ -> echo "handler"
+
+trail Button:
+    name :: String
+    on_click :: Int -> Int
+    on_press :: Function
+
+main =
+    hello = \ -> echo "hello"
+    hello()
+    banner()
+    banner
+    handler()
+    echo a()
+    k = 3
+    echo k()
+    echo inc 1
+    b1 = Button {name = "x", on_click = double, on_press = \ -> echo "pressed"}
+    b2 = Button {name = "y", on_click = adder 10, on_press = hello}
+    b3 = Button {name = "z", on_click = inc, on_press = \ -> echo "z"}
+    loop b in @[b1, b2, b3]:
+        echo b.on_click 5
+        b.on_press()
+    echo (\ -> 7)()
+    echo [f() | f in [\ -> 1, \ -> 2]]
+    done = false
+    echo (!done)

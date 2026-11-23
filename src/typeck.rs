@@ -40,10 +40,15 @@ use std::collections::HashMap;
 use crate::ast::BinOp;
 use crate::ast::IntrinsicRet;
 use crate::diag::{Diagnostic, ErrorKind, Span};
-use crate::hir::{FieldDefault, FuncId, HClause, HExpr, HExprKind, HPattern, HStmt, Hir, Native};
-use crate::types::{Kind, Ty};
+use crate::hir::{
+    FieldDefault, FnSig, FuncId, HClause, HExpr, HExprKind, HPattern, HStmt, Hir, Native,
+};
+use crate::types::{FnRef, Kind, Ty};
 
 pub type InstId = usize;
+
+/// How deeply function types may nest (see `Ty::depth`).
+const MAX_FN_DEPTH: usize = 32;
 
 #[derive(Debug)]
 pub struct Tir {
@@ -88,6 +93,10 @@ pub struct TFunc {
     /// A `native` function: the runtime function that gives it. The body
     /// is empty.
     pub native: Option<Native>,
+    /// A lambda: how many of its first parameters are captured values.
+    pub captures: Option<usize>,
+    /// Where it is defined (its name, or the whole lambda), for messages.
+    pub span: Span,
 }
 
 impl TFunc {
@@ -225,7 +234,8 @@ impl TExpr {
     /// characters of a string, which are new strings anyway.
     pub fn is_borrowed(&self) -> bool {
         match &self.kind {
-            TExprKind::Local(_) | TExprKind::Str(_) => true,
+            // (A hole's value is the `CallValue`'s, which drops it.)
+            TExprKind::Local(_) | TExprKind::Str(_) | TExprKind::Hole(_) => true,
             TExprKind::Index(a, _) => gives_element_itself(a.ty),
             // A field is like an element: itself, unless it is a number.
             TExprKind::Field(..) => !self.ty.is_copy(),
@@ -357,6 +367,26 @@ pub enum TExprKind {
     /// `x.textualize` for an embedded value (`[1, 2].textualize` is
     /// `"[1, 2]"`): what `echo` would print, as a new string.
     Textualize(Box<TExpr>),
+    /// A function as a value: the function `fref`, which lambdas give the
+    /// values they capture (moved into the value, in order).
+    FuncValue {
+        fref: FnRef,
+        captures: Vec<TExpr>,
+    },
+    /// A call of a function value, `f x`: `callee` is only read, and the
+    /// arguments are evaluated once. The value's id says which case runs;
+    /// each case is the call of one function its type may be, written with
+    /// `Hole`s: `Hole(k)` is argument `k`, and after the arguments come the
+    /// values that function captured, read from the value.
+    CallValue {
+        callee: Box<TExpr>,
+        args: Vec<TExpr>,
+        /// Which arguments every function the call may reach borrows.
+        borrowed: Vec<bool>,
+        cases: Vec<ValueCase>,
+    },
+    /// A value already evaluated by the `CallValue` around it (see there).
+    Hole(usize),
     /// Change representation from the inner expression's type to `ty`.
     /// If `ty` does not contain the inner type, this is a runtime type check.
     ///
@@ -366,6 +396,14 @@ pub enum TExprKind {
     /// result is `int|string`, say), the machine code must box or unbox it.
     /// Making that an explicit node keeps lowering simple.
     Convert(Box<TExpr>),
+}
+
+/// One function a `CallValue` may reach, and its call (already converted to
+/// the call's type).
+#[derive(Debug)]
+pub struct ValueCase {
+    pub fref: FnRef,
+    pub inner: TExpr,
 }
 
 /// In a `check` on a variable of a maybe type, the arms that only run when
@@ -434,6 +472,10 @@ pub fn binop_result(op: BinOp, a: Kind, b: Kind) -> Option<Kind> {
     if a == Void || b == Void {
         return Some(Void);
     }
+    // Functions are only called.
+    if a == Func || b == Func {
+        return None;
+    }
     match op {
         // Typed with their element types, see `Checker::concat` etc., and
         // `&&` / `||` as `check`s (`Checker::logic`).
@@ -472,6 +514,9 @@ pub fn check(hir: &Hir) -> Result<Tir, Vec<Diagnostic>> {
         instances: Vec::new(),
         map: HashMap::new(),
         warnings: Vec::new(),
+        stored: HashMap::new(),
+        grew: false,
+        announced: HashMap::new(),
     };
     // Start from `main`: only code reachable from it is compiled. Calls found
     // while checking a body create new instances, which this same loop then
@@ -504,6 +549,8 @@ pub fn check(hir: &Hir) -> Result<Tir, Vec<Diagnostic>> {
             }
             i += 1;
         }
+        // Fields holding functions learned of new ones this round.
+        changed |= std::mem::take(&mut tc.grew);
         if !changed {
             if !errors.is_empty() {
                 // Report each error once (several instances can hit the same one).
@@ -534,6 +581,15 @@ struct Checker<'a> {
     /// is already being checked, instead of creating copies forever.
     map: HashMap<(FuncId, Vec<Ty>), InstId>,
     warnings: Vec<Diagnostic>,
+    /// For each field (trail, position) that holds functions: everything
+    /// stored in it so far (see `Ty::fill_funcs`).
+    stored: HashMap<(String, usize), Ty>,
+    /// `stored` or `announced` grew in this round of the fixpoint.
+    grew: bool,
+    /// For each lambda, the trails of functions declared where it went
+    /// (a function's declared result or parameter, `adder n :: Int -> (Int
+    /// -> Int)`): a field declared with one of them takes it.
+    announced: HashMap<&'static str, Vec<FnSig>>,
 }
 
 struct Ctx<'a> {
@@ -608,6 +664,16 @@ fn logic_error(op: BinOp, ty: Ty) -> String {
 /// The name of a trail to show: `food.Fruit`, without the folders.
 pub fn shown_trail(global: &str) -> String {
     global.rsplit('/').next().unwrap_or(global).to_string()
+}
+
+/// A function group as messages name it: `` `double` ``, or "a lambda".
+pub fn shown_function(group: &str) -> String {
+    let last = group.rsplit('$').next().unwrap_or(group);
+    if group.contains('$') && last.starts_with("lambda") {
+        "a lambda".to_string()
+    } else {
+        format!("`{}`", shown_trail(last))
+    }
 }
 
 fn convert(e: TExpr, to: Ty) -> TExpr {
@@ -690,6 +756,16 @@ impl<'a> Checker<'a> {
             loop_exits: Vec::new(),
         };
         let mut body = self.stmts(&mut cx, &func.body)?;
+        // A function standing alone as a statement does nothing; the last
+        // statement is the result, unless nothing uses it (`main`, or a
+        // function declared `-> Void`).
+        let result_used = id != 0 && func.ret != Some(Ty::VOID);
+        let n = body.len();
+        for (k, stmt) in body.iter().enumerate() {
+            if !(result_used && k + 1 == n) {
+                self.uncalled(stmt);
+            }
+        }
         // The value of the last statement is the result, if it is an
         // expression (a binding or a loop gives void).
         let mut result = Ty::VOID;
@@ -723,6 +799,17 @@ impl<'a> Checker<'a> {
             func.name_span,
             "the results of this function",
         )?;
+        if let Some(sig) = &func.ret_fn {
+            let name = func
+                .name
+                .rsplit('$')
+                .next()
+                .unwrap_or(&func.name)
+                .to_string();
+            self.fits_fn_sig(result, sig, func.name_span, &|| {
+                format!("`{name}` is declared to return {}", sig.text)
+            })?;
+        }
         if func.ret == Some(Ty::VOID) {
             result = Ty::VOID;
         }
@@ -943,10 +1030,13 @@ impl<'a> Checker<'a> {
             match first {
                 None => first = Some(item),
                 // Same type, ignoring void; an empty array `[]` fits any
-                // array type (`[[1], []]` is `[[int]]`).
+                // array type (`[[1], []]` is `[[int]]`). Functions are one
+                // type: an array of them may hold any of them.
                 Some(f)
                     if !item.ty.without(Ty::VOID).is_subset(f.ty.without(Ty::VOID))
-                        && !f.ty.without(Ty::VOID).is_subset(item.ty.without(Ty::VOID)) =>
+                        && !f.ty.without(Ty::VOID).is_subset(item.ty.without(Ty::VOID))
+                        && !(item.ty.without(Ty::VOID).is_subset(Ty::FUNC)
+                            && f.ty.without(Ty::VOID).is_subset(Ty::FUNC)) =>
                 {
                     return Err(err(
                         item.span,
@@ -1036,10 +1126,15 @@ impl<'a> Checker<'a> {
     /// range; void flows through.
     fn index(&mut self, a: TExpr, i: TExpr) -> Result<(TExprKind, Ty), Diagnostic> {
         if !a.ty.is_subset(Ty::ITERABLE.union(Ty::VOID)) {
+            let hint = if a.ty.contains(Kind::Record) {
+                " (a field of a trail's value is read with `.`: `t.name`)"
+            } else {
+                ""
+            };
             return Err(err(
                 a.span,
                 format!(
-                    "`!!` takes an element of an array or a string, but this is {}",
+                    "`!!` takes an element of an array or a string, but this is {}{hint}",
                     a.ty
                 ),
             ));
@@ -1300,8 +1395,79 @@ impl<'a> Checker<'a> {
             }
             (None, _) => Ty::NEVER,
         };
+        // A field declared with an open trail (`Any`, `Array`, `Function`,
+        // ...) holds what is stored in it anywhere in the program, and one
+        // holding functions every function stored in it.
+        let stored = self.stored.get(&(trail.to_string(), k)).copied();
+        let ty = if ty.is_open() {
+            stored.unwrap_or(Ty::NEVER)
+        } else if ty.has_funcs() {
+            stored.map_or(ty, |s| ty.fill_funcs(s))
+        } else {
+            ty
+        };
         tys[k] = Some(ty);
         ty
+    }
+
+    /// The function `f` may go in a field declared with the trail of a
+    /// function, `sig`: it is a function of the program declared with
+    /// exactly those trails (a lambda declares none, so it can only go in a
+    /// field declared `Function`).
+    fn declared_as(&self, f: &FnRef, sig: &FnSig) -> Result<(), String> {
+        let shown = shown_function(f.group);
+        if f.group.contains("$lambda") {
+            if self
+                .announced
+                .get(f.group)
+                .is_some_and(|sigs| sigs.iter().any(|s| s.same(sig)))
+            {
+                return Ok(());
+            }
+            return Err(format!(
+                "this is a lambda whose trails nothing declares; declare them where it is made (`adder n :: Int -> ({}) = \\x -> ...`), or put it in a field declared `Function`",
+                sig.text.trim_start_matches('(').trim_end_matches(')')
+            ));
+        }
+        let hir = self.hir;
+        let n = sig.params.len();
+        let fits = hir.groups[f.group].iter().map(|&d| &hir.funcs[d]).any(|d| {
+            d.params.len() == n
+                && d.borrowed == sig.borrowed
+                && (0..n).all(|j| match &d.bounds[j] {
+                    Some(b) => sig.params[j].trail() == Some(b.as_str()),
+                    None => d.param_tys[j] == sig.params[j],
+                })
+                && match (&d.ret_bound, &sig.ret_bound) {
+                    (Some(a), Some(b)) => a == b,
+                    (None, None) => d.ret == Some(sig.ret),
+                    _ => false,
+                }
+        });
+        if fits {
+            return Ok(());
+        }
+        // As a definition writes it: the borrowing is on its parameters.
+        let written = sig
+            .text
+            .trim_start_matches('(')
+            .trim_end_matches(')')
+            .replace('@', "");
+        let borrows: Vec<String> = (0..n)
+            .filter(|&k| sig.borrowed[k])
+            .map(|k| (k + 1).to_string())
+            .collect();
+        let borrowing = if borrows.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " that borrows (`@`) its parameter {}",
+                borrows.join(" and ")
+            )
+        };
+        Err(format!(
+            "this is {shown}, which has no definition declared `:: {written}`{borrowing}"
+        ))
     }
 
     /// Every value of `ty` follows the trail `bound`: a trail of the
@@ -1366,6 +1532,24 @@ impl<'a> Checker<'a> {
         seen: &mut Vec<&'static str>,
     ) -> Result<(), Diagnostic> {
         let hir = self.hir;
+        // A function value is copied with what it captured.
+        for f in ty.funcs().into_iter().flatten() {
+            for &c in f.captures {
+                self.copyable(c, span, seen).map_err(|_| {
+                    err(
+                        span,
+                        format!("`copy` would copy what this function captured, but that is {c}, which does not follow Copy"),
+                    )
+                })?;
+            }
+        }
+        if let Some(e) = ty.elem() {
+            for f in e.funcs().into_iter().flatten() {
+                for &c in f.captures {
+                    self.copyable(c, span, seen)?;
+                }
+            }
+        }
         for t in ty.trails() {
             if seen.contains(&t) {
                 continue;
@@ -1442,6 +1626,49 @@ impl<'a> Checker<'a> {
             HExprKind::Void => (TExprKind::Void, Ty::VOID),
             HExprKind::Local(l) => (TExprKind::Local(*l), cx.local_tys[*l]),
             HExprKind::Call { name, args } => return self.call(cx, name, args, span),
+            HExprKind::FuncRef(group) => {
+                let fref = FnRef::new(group, &[]);
+                (
+                    TExprKind::FuncValue {
+                        fref,
+                        captures: Vec::new(),
+                    },
+                    Ty::func(fref),
+                )
+            }
+            HExprKind::Lambda { func, captures } => {
+                let captures: Vec<TExpr> = captures
+                    .iter()
+                    .map(|c| self.expr(cx, c))
+                    .collect::<Result<_, _>>()?;
+                // A captured variable without a value yet (in an early
+                // round): the lambda is not made.
+                if captures.iter().any(|c| c.ty.is_never()) {
+                    return Ok(TExpr {
+                        kind: TExprKind::Diverge(captures),
+                        ty: Ty::NEVER,
+                        span,
+                    });
+                }
+                let tys: Vec<Ty> = captures.iter().map(|c| c.ty).collect();
+                let ty = Ty::func(FnRef::new(func, &tys));
+                if ty.depth() > MAX_FN_DEPTH {
+                    return Err(err(
+                        span,
+                        "this lambda captures a function made by itself, again and again without end (each one inside the next), so its type never ends; give the function a name instead",
+                    ));
+                }
+                (
+                    TExprKind::FuncValue {
+                        fref: FnRef::new(func, &tys),
+                        captures,
+                    },
+                    ty,
+                )
+            }
+            HExprKind::CallValue { callee, args } => {
+                return self.call_value(cx, callee, args, span);
+            }
             HExprKind::Binary {
                 op: op @ (BinOp::Concat | BinOp::Index | BinOp::ElemMul),
                 lhs,
@@ -1570,6 +1797,31 @@ impl<'a> Checker<'a> {
                         span,
                     });
                 }
+                // A field that holds a function, called: `b.on_click 5`.
+                let hir = self.hir;
+                if let Some(trail) = receiver
+                    .ty
+                    .trail()
+                    .filter(|_| receiver.ty.as_kind() == Some(Kind::Record))
+                    && hir.trails[trail].methods.iter().all(|m| &m.name != name)
+                    && let Some(k) = hir.trails[trail]
+                        .fields
+                        .iter()
+                        .position(|f| &f.name == name)
+                    && self.field_tys(trail)[k].contains(Kind::Func)
+                {
+                    let ty = self.field_tys(trail)[k];
+                    let field = TExpr {
+                        kind: TExprKind::Field(Box::new(receiver), k),
+                        ty,
+                        span: *name_span,
+                    };
+                    let targs = args
+                        .iter()
+                        .map(|a| self.expr(cx, a))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    return self.call_value_typed(field, targs, span, format!("`{name}`"));
+                }
                 let group = self.method_of(receiver.ty, name, *name_span, args.len())?;
                 let mut targs = vec![receiver];
                 for a in args {
@@ -1583,7 +1835,6 @@ impl<'a> Checker<'a> {
                 slots,
             } => {
                 let hir = self.hir;
-                let tys = self.field_tys(trail);
                 let fields = &hir.trails[trail].fields;
                 let shown = shown_trail(trail);
                 let mut checked = Vec::new();
@@ -1593,15 +1844,55 @@ impl<'a> Checker<'a> {
                         .position(|s| s == l)
                         .expect("every step fills a slot");
                     let v = self.expr(cx, v)?;
-                    let target = tys[k];
-                    // An undeclared field's type comes from its default,
-                    // which may not be known yet in an early round.
+                    // A field declared `(Int -> Int)` takes the functions
+                    // declared so.
+                    if let Some(sig) = &fields[k].fn_sig {
+                        for f in v.ty.funcs().into_iter().flatten() {
+                            self.declared_as(f, sig).map_err(|why| {
+                                err(
+                                    v.span,
+                                    format!(
+                                        "the field `{}` of `{shown}` takes only functions declared `:: {}`, but {why}",
+                                        fields[k].name,
+                                        sig.text.trim_start_matches('(').trim_end_matches(')')
+                                    ),
+                                )
+                            })?;
+                        }
+                    }
+                    // What the value must be: the declared trail (with any
+                    // function where a function is declared), or the type an
+                    // undeclared field's default gives, which may not be
+                    // known yet in an early round.
+                    let declared = fields[k].ty.filter(|d| d.is_open());
+                    let accepts = declared.unwrap_or(self.field_tys(trail)[k]).erase_funcs();
+                    let v = if v.ty.is_never() || accepts.is_never() {
+                        v
+                    } else {
+                        self.narrow(v, accepts, || {
+                            format!("the field `{}` of `{shown}` is {accepts}", fields[k].name)
+                        })?
+                    };
+                    // A field declared with an open trail, or holding
+                    // functions, holds everything stored in it (in any
+                    // value of the trail), so its type grows with what is
+                    // stored, as a function's result does.
+                    if (declared.is_some() || v.ty.has_funcs()) && !v.ty.is_never() {
+                        let key = (trail.clone(), k);
+                        let old = self.stored.get(&key).copied().unwrap_or(Ty::NEVER);
+                        let new = join(old, v.ty, v.span, &format!(
+                            "the values stored in the field `{}` of `{shown}`",
+                            fields[k].name
+                        ))?;
+                        if new != old {
+                            self.stored.insert(key, new);
+                            self.grew = true;
+                        }
+                    }
+                    let target = self.field_tys(trail)[k];
                     let v = if v.ty.is_never() || target.is_never() {
                         v
                     } else {
-                        let v = self.narrow(v, target, || {
-                            format!("the field `{}` of `{shown}` is {target}", fields[k].name)
-                        })?;
                         convert(v, target)
                     };
                     cx.local_tys[*l] = v.ty;
@@ -1618,64 +1909,7 @@ impl<'a> Checker<'a> {
             }
             HExprKind::Field(base, name, field_span) => {
                 let base = self.expr(cx, base)?;
-                if base.ty.is_never() {
-                    return Ok(TExpr {
-                        kind: TExprKind::Diverge(vec![base]),
-                        ty: Ty::NEVER,
-                        span,
-                    });
-                }
-                // The embedded values follow Show too: their `textualize` is
-                // what `echo` prints. So is that of a value that may be of
-                // several kinds (`Fruit?`, a Fruit or void), whose kind
-                // decides while the program runs.
-                if name == "textualize"
-                    && base.ty.as_kind() != Some(Kind::Record)
-                    && self.follows_bound(base.ty, "Show")
-                {
-                    return Ok(TExpr {
-                        kind: TExprKind::Textualize(Box::new(base)),
-                        ty: Ty::STR,
-                        span,
-                    });
-                }
-                // A value that may be void gives void (nothing flows through).
-                let Some(trail) = base
-                    .ty
-                    .trail()
-                    .filter(|_| base.ty.without(Ty::VOID).as_kind() == Some(Kind::Record))
-                else {
-                    return Err(err(
-                        *field_span,
-                        format!(
-                            "`.{name}` reads a field of a trail's value, but this is {}",
-                            base.ty
-                        ),
-                    ));
-                };
-                let hir = self.hir;
-                let Some(k) = hir.trails[trail]
-                    .fields
-                    .iter()
-                    .position(|f| &f.name == name)
-                else {
-                    let why = if name == "textualize" {
-                        " (it does not follow Show)"
-                    } else if hir.trails[trail].methods.iter().any(|m| &m.name == name) {
-                        " (it is a function: give it its arguments)"
-                    } else {
-                        ""
-                    };
-                    return Err(err(
-                        *field_span,
-                        format!("`{}` has no field `{name}`{why}", shown_trail(trail)),
-                    ));
-                };
-                let mut ty = self.field_tys(trail)[k];
-                if base.ty.contains(Kind::Void) && !ty.is_never() {
-                    ty = ty.union(Ty::VOID);
-                }
-                (TExprKind::Field(Box::new(base), k), ty)
+                return self.field_of(base, name, *field_span, span);
             }
             HExprKind::Binary { op, lhs, rhs } => {
                 let lhs = self.expr(cx, lhs)?;
@@ -1685,6 +1919,16 @@ impl<'a> Checker<'a> {
                 // `div` (Numeric), and `mod` when the trail gives it.
                 if !lhs.ty.trails().is_empty() || !rhs.ty.trails().is_empty() {
                     return self.trail_operator(*op, lhs, rhs, span);
+                }
+                if let Some(f) = [&lhs, &rhs].into_iter().find(|x| x.ty.holds_funcs()) {
+                    return Err(err(
+                        f.span,
+                        format!(
+                            "operator `{}` cannot be applied to functions (this is {}): a function can only be called",
+                            op.as_str(),
+                            f.ty
+                        ),
+                    ));
                 }
                 // If either side never produces a value, neither does the
                 // operation. Without this rule, round 1 of the fixpoint would
@@ -1899,6 +2143,12 @@ impl<'a> Checker<'a> {
                 for (pat, body) in arms {
                     cx.local_tys.clone_from(&start);
                     let pat = self.expr(cx, pat)?;
+                    if pat.ty.holds_funcs() {
+                        return Err(err(
+                            pat.span,
+                            "a function cannot be a pattern: functions cannot be compared",
+                        ));
+                    }
                     // `void ->` on a value that may be void is fine; a
                     // pattern that is a trail's value would need comparing.
                     // A pattern that is a value of a trail is compared with
@@ -2027,6 +2277,349 @@ impl<'a> Checker<'a> {
             }
         };
         Ok(TExpr { kind, ty, span })
+    }
+
+    /// Warn about a statement that is a function, which is not called
+    /// there and so does nothing (in loop bodies too).
+    fn uncalled(&mut self, stmt: &TStmt) {
+        match stmt {
+            TStmt::Expr(e)
+                if !e.ty.is_never() && e.ty.contains(Kind::Func) && e.ty.is_subset(Ty::FUNC) =>
+            {
+                self.warnings.push(Diagnostic::warning(
+                    e.span,
+                    "this is a function, which is not called here, so it does nothing: give it its arguments (`f x`), or call one without parameters with `()` (`f()`)",
+                ));
+            }
+            TStmt::Loop { body, .. } => {
+                for s in body {
+                    self.uncalled(s);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The arguments given to parameters of `f` declared with the trail of
+    /// a function, `(Int -> Int)`, are such functions (see `fits_fn_sig`).
+    fn check_fn_args(&mut self, f: FuncId, args: &[TExpr], name: &str) -> Result<(), Diagnostic> {
+        let hir = self.hir;
+        for (j, sig) in hir.funcs[f].fn_sigs.iter().enumerate() {
+            if let (Some(sig), Some(a)) = (sig, args.get(j)) {
+                self.fits_fn_sig(a.ty, sig, a.span, &|| {
+                    format!("argument {} of `{name}` must be {}", j + 1, sig.text)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Every function a value of type `ty` may be takes as many arguments
+    /// as `sig`, borrows those it marks `@`, and, called with values of its
+    /// parameters' trails, gives a value of its result's. (When a parameter
+    /// is itself a function, there is no value to try it with: only the
+    /// number of arguments and the borrowing are checked.)
+    fn fits_fn_sig(
+        &mut self,
+        ty: Ty,
+        sig: &FnSig,
+        span: Span,
+        what: &dyn Fn() -> String,
+    ) -> Result<(), Diagnostic> {
+        let Some(funcs) = ty.funcs() else {
+            return Ok(());
+        };
+        let hir = self.hir;
+        let n = sig.params.len();
+        for f in funcs {
+            let shown = shown_function(f.group);
+            let skip = f.captures.len();
+            let defs: Vec<&crate::hir::Func> =
+                hir.groups[f.group].iter().map(|&d| &hir.funcs[d]).collect();
+            let Some(def) = defs.iter().find(|d| d.params.len() == skip + n) else {
+                let mut takes: Vec<String> = defs
+                    .iter()
+                    .map(|d| (d.params.len() - skip).to_string())
+                    .collect();
+                takes.dedup();
+                return Err(err(
+                    span,
+                    format!(
+                        "{}, which takes {n} argument(s), but this is {shown}, which takes {}",
+                        what(),
+                        takes.join(" or ")
+                    ),
+                ));
+            };
+            if let Some(k) = (0..n).find(|&k| sig.borrowed[k] && !def.borrowed[skip + k]) {
+                return Err(err(
+                    span,
+                    format!(
+                        "{}, which borrows its argument {} (`@`), but this is {shown}, which takes it; give it a parameter with `@`",
+                        what(),
+                        k + 1
+                    ),
+                ));
+            }
+            if sig.params.iter().any(|p| p.has_funcs()) {
+                continue;
+            }
+            let mut holes: Vec<TExpr> = f
+                .captures
+                .iter()
+                .enumerate()
+                .map(|(j, &t)| TExpr {
+                    kind: TExprKind::Hole(n + j),
+                    ty: t,
+                    span,
+                })
+                .collect();
+            holes.extend(sig.params.iter().enumerate().map(|(k, &t)| TExpr {
+                kind: TExprKind::Hole(k),
+                ty: t,
+                span,
+            }));
+            let called = self.call_typed(f.group, holes, span).map_err(|e| {
+                err(
+                    span,
+                    format!(
+                        "{}, but {shown} cannot be called that way: {}",
+                        what(),
+                        e.message
+                    ),
+                )
+            })?;
+            let gives = called.ty;
+            let fits = match &sig.ret_bound {
+                Some(b) => gives.is_subset(self.accepted(b)) && self.follows_bound(gives, b),
+                None => gives.is_subset(sig.ret),
+            };
+            if !gives.is_never() && !fits {
+                return Err(err(
+                    span,
+                    format!("{}, but {shown} gives {gives} when called that way", what()),
+                ));
+            }
+        }
+        // These lambdas are now declared to be `sig` (see `announced`).
+        for f in funcs.iter().filter(|f| f.group.contains("$lambda")) {
+            let sigs = self.announced.entry(f.group).or_default();
+            if !sigs.iter().any(|s| s.same(sig)) {
+                sigs.push(sig.clone());
+                self.grew = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// `f x y`, with `f` a function value: for each function `f`'s type
+    /// may be, the call of that function with these arguments (choosing
+    /// among its definitions as a call by name does), after the values it
+    /// captured.
+    fn call_value(
+        &mut self,
+        cx: &mut Ctx,
+        callee: &HExpr,
+        args: &[HExpr],
+        span: Span,
+    ) -> Result<TExpr, Diagnostic> {
+        let callee = self.expr(cx, callee)?;
+        let args: Vec<TExpr> = args
+            .iter()
+            .map(|a| self.expr(cx, a))
+            .collect::<Result<_, _>>()?;
+        let what = match &callee.kind {
+            TExprKind::Local(l) => format!("`{}`", cx.names[*l]),
+            TExprKind::Field(..) => "this field".to_string(),
+            _ => "this".to_string(),
+        };
+        self.call_value_typed(callee, args, span, what)
+    }
+
+    /// `call_value`, with the callee and the arguments typed; `what` names
+    /// the callee in messages.
+    fn call_value_typed(
+        &mut self,
+        callee: TExpr,
+        args: Vec<TExpr>,
+        span: Span,
+        what: String,
+    ) -> Result<TExpr, Diagnostic> {
+        // `a()` on a value that is no function: the value itself (a value
+        // is a function of no arguments that always gives it).
+        if args.is_empty() && !callee.ty.contains(Kind::Func) && !callee.ty.is_never() {
+            return Ok(callee);
+        }
+        if callee.ty.is_never() || args.iter().any(|a| a.ty.is_never()) {
+            let mut all = vec![callee];
+            all.extend(args);
+            return Ok(TExpr {
+                kind: TExprKind::Diverge(all),
+                ty: Ty::NEVER,
+                span,
+            });
+        }
+        let funcs = callee.ty.funcs().filter(|_| callee.ty.is_subset(Ty::FUNC));
+        let Some(funcs) = funcs else {
+            let msg = if callee.ty.is_maybe() && callee.ty.without(Ty::VOID).is_subset(Ty::FUNC) {
+                format!(
+                    "{what} is {}, which may be void, so it cannot be called yet: handle the void case first, e.g. with a `check` that has a `void ->` arm",
+                    callee.ty
+                )
+            } else {
+                format!(
+                    "{what} is {}, not a function, so it cannot take arguments",
+                    callee.ty
+                )
+            };
+            return Err(err(callee.span, msg));
+        };
+        let hir = self.hir;
+        let n = args.len();
+        // Every function the call may reach must borrow the same
+        // arguments, as the definitions of one function do: whether an
+        // argument moves is decided before knowing which one runs.
+        let mut borrowed: Option<(Vec<bool>, String)> = None;
+        for f in funcs {
+            let shown = shown_function(f.group);
+            let defs: Vec<&crate::hir::Func> =
+                hir.groups[f.group].iter().map(|&d| &hir.funcs[d]).collect();
+            let skip = f.captures.len();
+            let Some(def) = defs.iter().find(|d| d.params.len() == skip + n) else {
+                let mut takes: Vec<usize> = defs.iter().map(|d| d.params.len() - skip).collect();
+                takes.sort();
+                takes.dedup();
+                let takes: Vec<String> = takes.iter().map(|t| t.to_string()).collect();
+                return Err(err(
+                    span,
+                    format!(
+                        "{what} is {shown}, which takes {} argument(s), but it is called with {n} here",
+                        takes.join(" or ")
+                    ),
+                ));
+            };
+            let flags = def.borrowed[skip..].to_vec();
+            match &borrowed {
+                None => borrowed = Some((flags, shown)),
+                Some((other, other_name)) if *other != flags => {
+                    return Err(err(
+                        span,
+                        format!(
+                            "{what} may be {other_name} or {shown}, which borrow (`@`) different arguments, so this call cannot tell whether its arguments move"
+                        ),
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        let borrowed = borrowed.map(|(b, _)| b).unwrap_or_default();
+        let hole = |k: usize, ty: Ty, span: Span| TExpr {
+            kind: TExprKind::Hole(k),
+            ty,
+            span,
+        };
+        let mut calls = Vec::new();
+        let mut ty = Ty::NEVER;
+        for f in funcs {
+            let mut holes: Vec<TExpr> = f
+                .captures
+                .iter()
+                .enumerate()
+                .map(|(j, &t)| hole(n + j, t, callee.span))
+                .collect();
+            holes.extend(args.iter().enumerate().map(|(k, a)| hole(k, a.ty, a.span)));
+            // Every function the value may be must take these arguments
+            // (which one it is, nothing in the program says).
+            let inner = self.call_typed(f.group, holes, span)?;
+            ty = join(ty, inner.ty, span, "the functions this call may reach")?;
+            calls.push((*f, inner));
+        }
+        let cases = calls
+            .into_iter()
+            .map(|(fref, inner)| ValueCase {
+                fref,
+                inner: convert(inner, ty),
+            })
+            .collect();
+        Ok(TExpr {
+            kind: TExprKind::CallValue {
+                callee: Box::new(callee),
+                args,
+                borrowed,
+                cases,
+            },
+            ty,
+            span,
+        })
+    }
+
+    /// The field `name` of `base` (`t.name`), or what `echo`
+    /// prints for an embedded value (`textualize`).
+    fn field_of(
+        &mut self,
+        base: TExpr,
+        name: &str,
+        field_span: Span,
+        span: Span,
+    ) -> Result<TExpr, Diagnostic> {
+        if base.ty.is_never() {
+            return Ok(TExpr {
+                kind: TExprKind::Diverge(vec![base]),
+                ty: Ty::NEVER,
+                span,
+            });
+        }
+        // The embedded values follow Show too: their `textualize` is
+        // what `echo` prints. So is that of a value that may be of
+        // several kinds (`Fruit?`, a Fruit or void), whose kind
+        // decides while the program runs.
+        if name == "textualize"
+            && base.ty.as_kind() != Some(Kind::Record)
+            && self.follows_bound(base.ty, "Show")
+        {
+            return Ok(TExpr {
+                kind: TExprKind::Textualize(Box::new(base)),
+                ty: Ty::STR,
+                span,
+            });
+        }
+        // A value that may be void gives void (nothing flows through).
+        let Some(trail) = base
+            .ty
+            .trail()
+            .filter(|_| base.ty.without(Ty::VOID).as_kind() == Some(Kind::Record))
+        else {
+            return Err(err(
+                field_span,
+                format!(
+                    "`.{name}` reads a field of a trail's value, but this is {}",
+                    base.ty
+                ),
+            ));
+        };
+        let hir = self.hir;
+        let Some(k) = hir.trails[trail].fields.iter().position(|f| f.name == name) else {
+            let why = if name == "textualize" {
+                " (it does not follow Show)"
+            } else if hir.trails[trail].methods.iter().any(|m| m.name == name) {
+                " (it is a function: give it its arguments)"
+            } else {
+                ""
+            };
+            return Err(err(
+                field_span,
+                format!("`{}` has no field `{name}`{why}", shown_trail(trail)),
+            ));
+        };
+        let mut ty = self.field_tys(trail)[k];
+        if base.ty.contains(Kind::Void) && !ty.is_never() {
+            ty = ty.union(Ty::VOID);
+        }
+        Ok(TExpr {
+            kind: TExprKind::Field(Box::new(base), k),
+            ty,
+            span,
+        })
     }
 
     fn call(
@@ -2215,6 +2808,10 @@ impl<'a> Checker<'a> {
                             ),
                         ));
                     }
+                    let t = match &f.fn_sigs.get(i) {
+                        Some(Some(sig)) => sig.text.clone(),
+                        _ => t.to_string(),
+                    };
                     return Err(err(
                         a.span,
                         format!(
@@ -2251,6 +2848,7 @@ impl<'a> Checker<'a> {
         {
             self.copyable(args[0].ty, args[0].span, &mut Vec::new())?;
         }
+        self.check_fn_args(chosen, &args, name)?;
         let param_tys = hir.funcs[chosen].param_tys.clone();
         let args: Vec<TExpr> = args
             .into_iter()
@@ -2284,6 +2882,17 @@ impl<'a> Checker<'a> {
         let mut tcases = Vec::new();
         // Each instance receives the arguments narrowed to what reaches it.
         for c in cases {
+            let receives: Vec<TExpr> = c
+                .receives
+                .iter()
+                .zip(&args)
+                .map(|(&ty, a)| TExpr {
+                    kind: TExprKind::Hole(0),
+                    ty,
+                    span: a.span,
+                })
+                .collect();
+            self.check_fn_args(c.f, &receives, name)?;
             let inst = self.instantiate(c.f, c.receives.clone());
             ty = join(
                 ty,
@@ -2371,6 +2980,8 @@ impl<'a> Checker<'a> {
                 patterns: func.patterns.clone(),
                 borrowed: func.borrowed.clone(),
                 native: func.native.clone(),
+                captures: func.captures,
+                span: func.name_span,
             });
         }
         let mut trails = HashMap::new();
@@ -2417,10 +3028,17 @@ pub fn visit_children(e: &TExpr, f: &mut impl FnMut(&TExpr)) {
         | TExprKind::Str(_)
         | TExprKind::Bool(_)
         | TExprKind::Void
+        | TExprKind::Hole(_)
         | TExprKind::Local(_) => {}
         TExprKind::Call { args, .. }
         | TExprKind::Dispatch { args, .. }
+        | TExprKind::FuncValue { captures: args, .. }
         | TExprKind::Diverge(args) => args.iter().for_each(f),
+        // (The cases only read the values evaluated here.)
+        TExprKind::CallValue { callee, args, .. } => {
+            f(callee);
+            args.iter().for_each(f);
+        }
         TExprKind::Binary { lhs, rhs, .. } => {
             f(lhs);
             f(rhs);
@@ -2466,6 +3084,11 @@ fn collect_calls(e: &TExpr, out: &mut Vec<InstId>) {
         TExprKind::Call { inst, .. } => out.push(*inst),
         TExprKind::Check { compares, .. } => out.extend(compares.iter().flatten()),
         TExprKind::Dispatch { cases, .. } => out.extend(cases.iter().map(|c| c.inst)),
+        TExprKind::CallValue { cases, .. } => {
+            for c in cases {
+                collect_calls(&c.inner, out);
+            }
+        }
         _ => {}
     }
     visit_children(e, &mut |c| collect_calls(c, out));
@@ -2483,7 +3106,21 @@ fn remap_calls(e: &mut TExpr, index: &HashMap<InstId, usize>) {
             }
             args.iter_mut().for_each(|a| remap_calls(a, index));
         }
-        TExprKind::Diverge(args) => args.iter_mut().for_each(|a| remap_calls(a, index)),
+        TExprKind::Diverge(args) | TExprKind::FuncValue { captures: args, .. } => {
+            args.iter_mut().for_each(|a| remap_calls(a, index))
+        }
+        TExprKind::CallValue {
+            callee,
+            args,
+            cases,
+            ..
+        } => {
+            remap_calls(callee, index);
+            args.iter_mut().for_each(|a| remap_calls(a, index));
+            for c in cases {
+                remap_calls(&mut c.inner, index);
+            }
+        }
         TExprKind::Binary { lhs, rhs, .. } => {
             remap_calls(lhs, index);
             remap_calls(rhs, index);

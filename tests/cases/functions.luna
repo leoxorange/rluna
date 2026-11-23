@@ -1,0 +1,74 @@
+double x = x * 2
+inc x = x + 1
+shout s = s + "!"
+apply f x = f x
+compose f g = \x -> f (g x)
+make_adder n = \x -> x + n
+fold f acc a = check a:
+    [] -> acc;
+    else -> fold f (f acc (head a)) (tail a)
+keep p a = [x | x in a, p x]
+pick n = check n > 0:
+    true -> double;
+    false -> inc
+greeter greeting = \name -> greeting + ", " + name
+count_calls f n = [f i | i in [0..n]]
+
+main =
+    # composing, returning closures
+    h = compose double inc
+    echo h 5
+    add3 = make_adder 3
+    echo add3 4
+    echo (compose add3 double) 10
+    # folding with a lambda and with named functions
+    echo fold (\a b -> a + b) 0 [1, 2, 3, 4]
+    echo fold (\a b -> a * b) 1 [1, 2, 3, 4]
+    echo keep (\x -> x % 2 == 0) [1, 2, 3, 4, 5, 6]
+    # a value that may be one of two functions
+    f = pick 1
+    g = pick 0
+    echo f 10
+    echo g 10
+    # closures capturing strings (heap values), called many times
+    hi = greeter "hello"
+    echo hi "luna"
+    echo hi "world"
+    echo map_strs hi ["a", "b"]
+    # strings through function values
+    echo apply shout "hey"
+    # nested lambdas capturing a captured value
+    k = 7
+    outer = \x -> (\y -> x + y + k)
+    inner = outer 1
+    echo inner 2
+    # arrays of closures with captures
+    adders = [make_adder 1, make_adder 10, make_adder 100]
+    loop a in @adders:
+        echo a 1
+    echo [a 5 | a in adders]
+    # a copy of a closure
+    c = greeter "hey"
+    d = copy c
+    echo c "x"
+    echo d "y"
+    # lambdas giving void and ret inside lambdas
+    say = \s -> echo s
+    say "said"
+    sign = \n -> check n < 0:
+        true -> ret "neg";
+        false -> "pos"
+    echo sign (-3)
+    echo sign 3
+    echo count_calls (\i -> i * i) 5
+    # functions in a maybe value
+    fs = [double]
+    first = head fs
+    check first:
+        void -> echo "none";
+        else -> echo first 21
+    echo (double :? Function)
+    echo (5 :? Function)
+    echo [double, inc]
+
+map_strs f a = [f x | x in a]

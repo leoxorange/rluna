@@ -156,6 +156,7 @@ pub fn embedded_kind(name: &str) -> Option<Kind> {
         "Boolean" => Kind::Bool,
         "Void" => Kind::Void,
         "Array" => Kind::Array,
+        "Function" => Kind::Func,
         _ => return None,
     })
 }
@@ -168,6 +169,9 @@ pub struct HField {
     /// its own (`next :: Node` in `Node`) may be void: `Node?`.
     pub ty: Option<Ty>,
     pub default: FieldDefault,
+    /// Declared with the trail of a function, `(Int -> Int)`: it only takes
+    /// functions declared with exactly those trails.
+    pub fn_sig: Option<FnSig>,
 }
 
 /// What a field holds when a value does not give it.
@@ -210,6 +214,14 @@ pub struct Func {
     pub borrowed: Vec<bool>,
     /// A `native` function: who gives it. Its body is empty.
     pub native: Option<Native>,
+    /// A lambda (`\x -> ...`): how many of its first parameters are the
+    /// values it captured, which it borrows from the function value.
+    pub captures: Option<usize>,
+    /// For each parameter declared with the trail of a function, what that
+    /// function must take and give.
+    pub fn_sigs: Vec<Option<FnSig>>,
+    /// The same for the result.
+    pub ret_fn: Option<FnSig>,
 }
 
 /// Who gives a `native` function.
@@ -360,6 +372,20 @@ pub enum HExprKind {
         name_span: Span,
         args: Vec<HExpr>,
     },
+    /// A function group used as a value: `double` in `map double xs`.
+    FuncRef(String),
+    /// `\x -> ...`: the function group `func` made for it, and the values
+    /// it captures (variables, or in a function of a trail the value's
+    /// fields), which become its first parameters.
+    Lambda {
+        func: String,
+        captures: Vec<HExpr>,
+    },
+    /// A call of a function value: `f x`, with `f` a variable.
+    CallValue {
+        callee: Box<HExpr>,
+        args: Vec<HExpr>,
+    },
 }
 
 /// The embedded trails a program's trail cannot be named after.
@@ -378,6 +404,15 @@ fn resolve_ty(
 ) -> Result<Ty, Diagnostic> {
     match &ann.kind {
         ast::TypeAnnKind::Array(inner) => Ok(Ty::array(resolve_ty(inner, names, library)?)),
+        // What it takes and gives are checked where a function is given
+        // (see `FnSig`); as a type, it is any function.
+        ast::TypeAnnKind::Func { params, ret } => {
+            for (_, p) in params {
+                resolve_ty(p, names, library)?;
+            }
+            resolve_ty(ret, names, library)?;
+            Ok(Ty::FUNC)
+        }
         // A trail others follow would need its followers and void (not yet).
         ast::TypeAnnKind::Maybe(inner) => match &inner.kind {
             ast::TypeAnnKind::Name(n) if TypeName::parse(n).is_none() => Err(Diagnostic::error(
@@ -548,6 +583,7 @@ fn build_trail(
                         span: f.span,
                         ty: f.ty,
                         default: f.default.clone(),
+                        fn_sig: f.fn_sig.clone(),
                     })
                     .collect()
             }
@@ -592,6 +628,9 @@ fn build_trail(
         };
         let inherited = fields.iter().position(|g| g.name == f.name);
         let mut ty = declared;
+        let mut fn_sig =
+            f.ty.as_ref()
+                .and_then(|a| fn_sig_of(a, ann_ty, trail_name, t.file));
         let mut default = match f.default {
             Some(_) => FieldDefault::Func {
                 name: format!("{name}${}", f.name),
@@ -610,7 +649,10 @@ fn build_trail(
                         f.name, t.name
                     ),
                 )),
-                (None, was) => ty = was,
+                (None, was) => {
+                    ty = was;
+                    fn_sig = old.fn_sig.clone();
+                }
                 _ => {}
             }
             if f.default.is_none() {
@@ -622,6 +664,7 @@ fn build_trail(
             span: f.span,
             ty,
             default,
+            fn_sig,
         });
     }
     // Its own functions, each with all its definitions.
@@ -793,10 +836,16 @@ fn used_locals(e: &HExpr, out: &mut Vec<LocalId>) {
         }
         HExprKind::Block { stmts, .. } => used_locals_stmts(stmts, out),
         HExprKind::Construct { steps, .. } => steps.iter().for_each(|(_, v)| go(v)),
-        HExprKind::MethodCall { receiver, args, .. } => {
+        HExprKind::MethodCall { receiver, args, .. }
+        | HExprKind::CallValue {
+            callee: receiver,
+            args,
+        } => {
             go(receiver);
             args.iter().for_each(go);
         }
+        HExprKind::FuncRef(_) => {}
+        HExprKind::Lambda { captures, .. } => captures.iter().for_each(go),
     }
 }
 
@@ -848,6 +897,8 @@ struct Sig {
     bounds: Vec<Option<String>>,
     ret: Option<Ty>,
     ret_bound: Option<String>,
+    fn_sigs: Vec<Option<FnSig>>,
+    ret_fn: Option<FnSig>,
 }
 
 impl Sigs {
@@ -876,7 +927,57 @@ fn bound_of(
         // values that follow it.
         ast::TypeAnnKind::Name(n) if n == "Any" || n == "Iterable" => None,
         ast::TypeAnnKind::Name(n) => trail_name(n, file),
-        ast::TypeAnnKind::Array(_) | ast::TypeAnnKind::Maybe(_) => None,
+        ast::TypeAnnKind::Array(_) | ast::TypeAnnKind::Maybe(_) | ast::TypeAnnKind::Func { .. } => {
+            None
+        }
+    }
+}
+
+/// A parameter or result declared with the trail of a function,
+/// `(Int, @String -> Boolean)`: each function a value given there may be
+/// must take that many arguments, borrow those marked `@`, and give a value
+/// of `ret` when called with values of `params` (`typeck` checks it).
+#[derive(Debug, Clone)]
+pub struct FnSig {
+    pub params: Vec<Ty>,
+    pub borrowed: Vec<bool>,
+    pub ret: Ty,
+    /// The result is declared as a trail others can follow.
+    pub ret_bound: Option<String>,
+    /// As written, for messages.
+    pub text: String,
+}
+
+impl FnSig {
+    /// Both declare the same trails (however they are written).
+    pub fn same(&self, other: &FnSig) -> bool {
+        self.params == other.params
+            && self.borrowed == other.borrowed
+            && self.ret == other.ret
+            && self.ret_bound == other.ret_bound
+    }
+}
+
+/// The `FnSig` of a declared trail, if it is (or may be) a function.
+fn fn_sig_of(
+    ann: &ast::TypeAnn,
+    ann_ty: &dyn Fn(&ast::TypeAnn, usize) -> Result<Ty, Diagnostic>,
+    trail_name: &dyn Fn(&str, usize) -> Option<String>,
+    file: usize,
+) -> Option<FnSig> {
+    match &ann.kind {
+        ast::TypeAnnKind::Maybe(inner) => fn_sig_of(inner, ann_ty, trail_name, file),
+        ast::TypeAnnKind::Func { params, ret } => Some(FnSig {
+            params: params
+                .iter()
+                .map(|(_, p)| ann_ty(p, file).unwrap_or(Ty::ANY))
+                .collect(),
+            borrowed: params.iter().map(|(b, _)| *b).collect(),
+            ret: ann_ty(ret, file).unwrap_or(Ty::ANY),
+            ret_bound: bound_of(ret, trail_name, file),
+            text: ann.to_string(),
+        }),
+        _ => None,
     }
 }
 
@@ -1009,6 +1110,15 @@ pub fn resolve_files(
         let ret_ann = def.sig.as_ref().and_then(|s| s.ret.as_ref());
         let ret = ret_ann.map(&mut ann);
         let ret_bound = ret_ann.and_then(|a| bound_of(a, &trail_name, def.file));
+        let fn_sigs = match &def.sig {
+            Some(sig) if !sig.params.is_empty() => sig
+                .params
+                .iter()
+                .map(|a| fn_sig_of(a, &ann_ty, &trail_name, def.file))
+                .collect(),
+            _ => vec![None; def.params.len()],
+        };
+        let ret_fn = ret_ann.and_then(|a| fn_sig_of(a, &ann_ty, &trail_name, def.file));
         sigs.map.insert(
             def as *const ast::Def,
             Sig {
@@ -1016,6 +1126,8 @@ pub fn resolve_files(
                 bounds,
                 ret,
                 ret_bound,
+                fn_sigs,
+                ret_fn,
             },
         );
     }
@@ -1236,10 +1348,17 @@ pub fn resolve_files(
                 loop_depth: 0,
                 fixed: (0..others.len()).collect(),
                 errors: Vec::new(),
+                fn_name: format!("{name}${}", f.name),
+                lambda_count: 0,
+                lambdas: Vec::new(),
+                captures: 0,
             };
+            // (If it does not resolve, every field stays visible, so that
+            // resolving it again reports the real error.)
             let mut used = Vec::new();
-            if let Ok(e) = r.expr_in(default, field_ty) {
-                used_locals(&e, &mut used);
+            match r.expr_in(default, field_ty) {
+                Ok(e) => used_locals(&e, &mut used),
+                Err(_) => used = (0..others.len()).collect(),
             }
             let params: Vec<String> = others
                 .iter()
@@ -1260,6 +1379,9 @@ pub fn resolve_files(
 
     // Pass 2: resolve every name inside every body.
     let mut funcs = Vec::new();
+    // The functions made for lambdas, added after all the others (a
+    // definition's `FuncId` is its place among the definitions).
+    let mut lambdas: Vec<Func> = Vec::new();
     for def in &defs {
         // The parameters are the first variables.
         let params: Vec<String> = def.params.iter().map(|p| p.name.clone()).collect();
@@ -1279,6 +1401,10 @@ pub fn resolve_files(
             loop_depth: 0,
             fixed: (0..borrowed.len()).filter(|&i| borrowed[i]).collect(),
             errors: Vec::new(),
+            fn_name: def.name.clone(),
+            lambda_count: 0,
+            lambdas: Vec::new(),
+            captures: 0,
         };
         // The names a pattern gives the parts of its array are variables too.
         // (The pattern parameter's own name, such as `(x:xs)`, can never be
@@ -1298,6 +1424,7 @@ pub fn resolve_files(
             .collect();
         let body = r.body(&def.body.stmts);
         errors.append(&mut r.errors);
+        lambdas.append(&mut r.lambdas);
         let native = def.native.then(|| {
             // The runtime cannot guess types: every one is written.
             let sig = def.sig.as_ref();
@@ -1337,6 +1464,9 @@ pub fn resolve_files(
             patterns,
             borrowed,
             native,
+            captures: None,
+            fn_sigs: sigs.sig(def).fn_sigs.clone(),
+            ret_fn: sigs.sig(def).ret_fn.clone(),
         });
     }
     // Then the default functions themselves.
@@ -1366,6 +1496,10 @@ pub fn resolve_files(
                 loop_depth: 0,
                 fixed: (0..params.len()).collect(),
                 errors: Vec::new(),
+                fn_name: fname.clone(),
+                lambda_count: 0,
+                lambdas: Vec::new(),
+                captures: 0,
             };
             let body = match r.expr_in(default, field_ty) {
                 Ok(e) => vec![HStmt::Expr(e)],
@@ -1375,6 +1509,7 @@ pub fn resolve_files(
                 }
             };
             errors.append(&mut r.errors);
+            lambdas.append(&mut r.lambdas);
             let param_tys: Vec<Ty> = params
                 .iter()
                 .map(|p| {
@@ -1400,6 +1535,9 @@ pub fn resolve_files(
                 patterns: vec![None; n],
                 borrowed: vec![true; n],
                 native: None,
+                captures: None,
+                fn_sigs: vec![None; n],
+                ret_fn: None,
             });
         }
     }
@@ -1460,6 +1598,10 @@ pub fn resolve_files(
                 loop_depth: 0,
                 fixed: (0..borrowed.len()).filter(|&i| borrowed[i]).collect(),
                 errors: Vec::new(),
+                fn_name: format!("{name}${}", m.name),
+                lambda_count: 0,
+                lambdas: Vec::new(),
+                captures: 0,
             };
             let mut patterns: Vec<Option<HPattern>> = vec![None];
             for p in &m.params {
@@ -1474,6 +1616,7 @@ pub fn resolve_files(
             }
             let body = r.body(&body.stmts);
             errors.append(&mut r.errors);
+            lambdas.append(&mut r.lambdas);
             let fname = format!("{name}${}", m.name);
             groups.entry(fname.clone()).or_default().push(funcs.len());
             let mut param_tys = vec![Ty::ANY_RECORD];
@@ -1484,6 +1627,20 @@ pub fn resolve_files(
             );
             let mut all_bounds = vec![Some(name.to_string())];
             all_bounds.extend(bounds);
+            let mut fn_sigs = vec![None];
+            match &m.sig {
+                Some(sig) if !sig.params.is_empty() => fn_sigs.extend(
+                    sig.params
+                        .iter()
+                        .map(|a| fn_sig_of(a, &ann_ty, &trail_name, t.file)),
+                ),
+                _ => fn_sigs.extend(vec![None; m.params.len()]),
+            }
+            let ret_fn = m
+                .sig
+                .as_ref()
+                .and_then(|s| s.ret.as_ref())
+                .and_then(|a| fn_sig_of(a, &ann_ty, &trail_name, t.file));
             funcs.push(Func {
                 name: fname,
                 name_span: m.span,
@@ -1497,8 +1654,15 @@ pub fn resolve_files(
                 patterns,
                 borrowed,
                 native: None,
+                captures: None,
+                fn_sigs,
+                ret_fn,
             });
         }
+    }
+    for f in lambdas {
+        groups.entry(f.name.clone()).or_default().push(funcs.len());
+        funcs.push(f);
     }
 
     // A trail's own definitions of a function, then the inherited ones.
@@ -1648,6 +1812,15 @@ struct Resolver<'a> {
     /// variables of loops over `@source`. They cannot get a new value.
     fixed: Vec<LocalId>,
     errors: Vec<Diagnostic>,
+    /// The global name of the function being resolved, which names its
+    /// lambdas: `main$lambda1`, `main$lambda2`, ...
+    fn_name: String,
+    /// How many lambdas it has so far.
+    lambda_count: usize,
+    /// The functions made for its lambdas (and theirs).
+    lambdas: Vec<Func>,
+    /// In a lambda: how many of the first variables are captured values.
+    captures: usize,
 }
 
 impl<'a> Resolver<'a> {
@@ -1694,6 +1867,15 @@ impl<'a> Resolver<'a> {
                     Some(id) => id,
                     None => self.new_local(name),
                 };
+                if id < self.captures {
+                    return Err(Diagnostic::error(
+                        ErrorKind::OwnershipError,
+                        *span,
+                        format!(
+                            "`{name}` is captured by this lambda, which keeps its value (it can run again), so it cannot get a new value here; use a variable of the lambda's own"
+                        ),
+                    ));
+                }
                 if self.fixed.contains(&id) {
                     return Err(Diagnostic::error(
                         ErrorKind::OwnershipError,
@@ -1876,6 +2058,10 @@ impl<'a> Resolver<'a> {
     /// `f (g x y)`. Returns the regrouped call, or `None` if no grouping
     /// works (the arity error is reported as before); several groupings
     /// are an error asking for parentheses.
+    ///
+    /// Only if no grouping works that way, a variable among the arguments
+    /// may be a function value taking arguments after it too
+    /// (`echo add_k 1` with `add_k = \x -> x + k`), as many as fit.
     fn group_call(
         &self,
         callee: &str,
@@ -1884,11 +2070,16 @@ impl<'a> Resolver<'a> {
         arities: &[usize],
     ) -> Result<Option<ast::Expr>, Diagnostic> {
         let mut found = Vec::new();
-        for &n in arities {
-            for (end, parts) in self.take_args(args, 0, n) {
-                if end == args.len() {
-                    found.push(parts);
+        for values in [false, true] {
+            for &n in arities {
+                for (end, parts) in self.take_args(args, 0, n, values) {
+                    if end == args.len() {
+                        found.push(parts);
+                    }
                 }
+            }
+            if !found.is_empty() {
+                break;
             }
         }
         match found.len() {
@@ -1916,14 +2107,21 @@ impl<'a> Resolver<'a> {
     }
 
     /// The ways to read `n` arguments from `args[i..]`: where they end, and
-    /// the argument expressions.
-    fn take_args(&self, args: &[ast::Expr], i: usize, n: usize) -> Vec<(usize, Vec<ast::Expr>)> {
+    /// the argument expressions. With `values`, a variable may be called
+    /// too (see `group_call`).
+    fn take_args(
+        &self,
+        args: &[ast::Expr],
+        i: usize,
+        n: usize,
+        values: bool,
+    ) -> Vec<(usize, Vec<ast::Expr>)> {
         if n == 0 {
             return vec![(i, Vec::new())];
         }
         let mut ways = Vec::new();
-        for (next, first) in self.take_one(args, i) {
-            for (end, mut rest) in self.take_args(args, next, n - 1) {
+        for (next, first) in self.take_one(args, i, values) {
+            for (end, mut rest) in self.take_args(args, next, n - 1, values) {
                 rest.insert(0, first.clone());
                 ways.push((end, rest));
             }
@@ -1934,13 +2132,75 @@ impl<'a> Resolver<'a> {
     /// The ways to read one argument starting at `args[i]`: the atom
     /// itself, or, for a function name, a call taking the following
     /// arguments.
-    fn take_one(&self, args: &[ast::Expr], i: usize) -> Vec<(usize, ast::Expr)> {
+    fn take_one(&self, args: &[ast::Expr], i: usize, values: bool) -> Vec<(usize, ast::Expr)> {
         let Some(atom) = args.get(i) else {
             return Vec::new();
         };
         let ExprKind::Name(name) = &atom.kind else {
-            return vec![(i + 1, atom.clone())];
+            // `(make_adder 3)`: its value, or (see `group_call`) a call of
+            // the function it gives with some of the arguments after it.
+            let mut ways = vec![(i + 1, atom.clone())];
+            let literal = matches!(
+                atom.kind,
+                ExprKind::Int(_)
+                    | ExprKind::Float(_)
+                    | ExprKind::Str(_)
+                    | ExprKind::Bool(_)
+                    | ExprKind::Void
+                    | ExprKind::Array(_)
+                    | ExprKind::Range(..)
+                    | ExprKind::Comprehension { .. }
+                    | ExprKind::Record(_)
+            );
+            if values && !literal {
+                for k in 1..args.len() - i {
+                    for (end, parts) in self.take_args(args, i + 1, k, values) {
+                        let span = atom.span.to(parts.last().unwrap().span);
+                        ways.push((
+                            end,
+                            ast::Expr {
+                                kind: ExprKind::Apply {
+                                    callee: Box::new(atom.clone()),
+                                    args: parts,
+                                },
+                                span,
+                            },
+                        ));
+                    }
+                }
+            }
+            return ways;
         };
+        // A variable, or a field of one (`b.on_click`): its value, or (see
+        // `group_call`) a call of the function it holds with some of the
+        // arguments after it.
+        let base = name.split('.').next().unwrap_or(name);
+        if self.lookup_local(name).is_some()
+            || (name.contains('.')
+                && self.function_arities(name).is_none()
+                && (self.lookup_local(base).is_some() || self.member_has(base, false)))
+        {
+            let mut ways = vec![(i + 1, atom.clone())];
+            if values {
+                for k in 1..args.len() - i {
+                    for (end, parts) in self.take_args(args, i + 1, k, values) {
+                        let span = atom.span.to(parts.last().unwrap().span);
+                        ways.push((
+                            end,
+                            ast::Expr {
+                                kind: ExprKind::Call {
+                                    callee: name.clone(),
+                                    callee_span: atom.span,
+                                    args: parts,
+                                },
+                                span,
+                            },
+                        ));
+                    }
+                }
+            }
+            return ways;
+        }
         // `Fruit {...}`: a trail's name and the braces after it are one value.
         if let Some(
             fields @ ast::Expr {
@@ -1966,13 +2226,43 @@ impl<'a> Resolver<'a> {
             return vec![(i + 1, atom.clone())];
         };
         let mut ways = Vec::new();
-        for k in arities {
+        // A function of the program that takes arguments can also be one
+        // argument itself, as a value: `echo map double xs` is
+        // `echo (map double xs)`.
+        if !arities.contains(&0)
+            && !self.member_has(name, true)
+            && self
+                .global(name, atom.span)
+                .is_ok_and(|g| self.arities.contains_key(g.as_str()))
+        {
+            ways.push((i + 1, atom.clone()));
+        }
+        for k in arities.iter().copied() {
             if k == 0 {
                 // a function without arguments is used as a value
                 ways.push((i + 1, atom.clone()));
+                // (or, see `group_call`, the function it gives is called)
+                if values {
+                    for k in (1..args.len() - i).filter(|k| !arities.contains(k)) {
+                        for (end, parts) in self.take_args(args, i + 1, k, values) {
+                            let span = atom.span.to(parts.last().unwrap().span);
+                            ways.push((
+                                end,
+                                ast::Expr {
+                                    kind: ExprKind::Call {
+                                        callee: name.clone(),
+                                        callee_span: atom.span,
+                                        args: parts,
+                                    },
+                                    span,
+                                },
+                            ));
+                        }
+                    }
+                }
                 continue;
             }
-            for (end, parts) in self.take_args(args, i + 1, k) {
+            for (end, parts) in self.take_args(args, i + 1, k, values) {
                 let span = atom.span.to(parts.last().unwrap().span);
                 ways.push((
                     end,
@@ -2071,12 +2361,25 @@ impl<'a> Resolver<'a> {
                 callee_span,
                 args,
             } => {
-                if self.lookup_value(callee).is_some() {
-                    return Err(Diagnostic::error(
-                        ErrorKind::TypeError,
-                        *callee_span,
-                        format!("`{callee}` is a value, not a function, and cannot take arguments"),
-                    ));
+                // A variable holding a function value: `f x`. (Its arguments
+                // are as written: a variable takes no part in call chains,
+                // since how many arguments its function takes is only known
+                // once types are.)
+                if let Some(local) = self.lookup_local(callee) {
+                    let args = args
+                        .iter()
+                        .map(|a| self.expr(a))
+                        .collect::<Result<_, _>>()?;
+                    return Ok(HExpr {
+                        kind: HExprKind::CallValue {
+                            callee: Box::new(HExpr {
+                                kind: HExprKind::Local(local),
+                                span: *callee_span,
+                            }),
+                            args,
+                        },
+                        span: e.span,
+                    });
                 }
                 // More arguments than any definition takes: `echo sum xs`,
                 // `head tail a`. Group them by how many arguments each
@@ -2127,6 +2430,32 @@ impl<'a> Resolver<'a> {
                         args,
                         e.span,
                     );
+                }
+                // Inside a function of a trail: a field of the value itself
+                // that holds a function, called.
+                if self.member_has(callee, false) {
+                    let args = args
+                        .iter()
+                        .map(|a| self.expr(a))
+                        .collect::<Result<_, _>>()?;
+                    let field = HExprKind::Field(
+                        Box::new(HExpr {
+                            kind: HExprKind::Local(0),
+                            span: *callee_span,
+                        }),
+                        callee.clone(),
+                        *callee_span,
+                    );
+                    return Ok(HExpr {
+                        kind: HExprKind::CallValue {
+                            callee: Box::new(HExpr {
+                                kind: field,
+                                span: *callee_span,
+                            }),
+                            args,
+                        },
+                        span: e.span,
+                    });
                 }
                 // `t.describe 1`: a function of the value `t` (unless `t` is
                 // a linked file, whose definition `describe` this is).
@@ -2179,6 +2508,30 @@ impl<'a> Resolver<'a> {
                             ),
                         )),
                     };
+                }
+                // A global without arguments whose value is a function:
+                // `handler 4` with `handler = \x -> x * 3`.
+                if let Ok(global) = self.global(callee, *callee_span)
+                    && self
+                        .arities
+                        .get(global.as_str())
+                        .is_some_and(|a| a.contains(&0) && !a.contains(&args.len()))
+                {
+                    let value = self.global_value(callee, *callee_span)?;
+                    let args = args
+                        .iter()
+                        .map(|a| self.expr(a))
+                        .collect::<Result<_, _>>()?;
+                    return Ok(HExpr {
+                        kind: HExprKind::CallValue {
+                            callee: Box::new(HExpr {
+                                kind: value,
+                                span: *callee_span,
+                            }),
+                            args,
+                        },
+                        span: e.span,
+                    });
                 }
                 let name = self.check_callable(callee, args.len(), *callee_span)?;
                 // An argument is a value of its parameter's trail when every
@@ -2376,8 +2729,154 @@ impl<'a> Resolver<'a> {
                 let receiver = self.expr(receiver)?;
                 return self.method_call(receiver, name, *name_span, args, e.span);
             }
+            ExprKind::Lambda { params, body } => self.lambda(params, body, e.span)?,
+            ExprKind::Apply { callee, args } => HExprKind::CallValue {
+                callee: Box::new(self.expr(callee)?),
+                args: args
+                    .iter()
+                    .map(|a| self.expr(a))
+                    .collect::<Result<_, _>>()?,
+            },
         };
         Ok(HExpr { kind, span: e.span })
+    }
+
+    /// `\x y -> body`. The lambda becomes a function of its own, whose first
+    /// parameters are the variables of this function that `body` uses (its
+    /// captures, borrowed from the function value), then `x` and `y`. Which
+    /// variables it uses is found by resolving `body` with every visible
+    /// variable as a capture first, as for the defaults of fields.
+    fn lambda(
+        &mut self,
+        params: &[ast::Param],
+        body: &ast::Expr,
+        span: Span,
+    ) -> Result<HExprKind, Diagnostic> {
+        self.lambda_count += 1;
+        let name = format!("{}$lambda{}", self.fn_name, self.lambda_count);
+        // The visible variables, each name once (the innermost), unless a
+        // parameter of the lambda hides it; in a function of a trail, then
+        // the fields of the value (`None`) that no variable hides.
+        let mut visible: Vec<(String, Option<LocalId>)> = Vec::new();
+        for (n, id) in self.locals.iter().rev() {
+            if !visible.iter().any(|(m, _)| m == n) && !params.iter().any(|p| &p.name == n) {
+                visible.push((n.clone(), Some(*id)));
+            }
+        }
+        visible.reverse();
+        if let Some(trail) = &self.member {
+            for f in &self.trails[trail].fields {
+                if !visible.iter().any(|(m, _)| *m == f.name)
+                    && !params.iter().any(|p| p.name == f.name)
+                {
+                    visible.push((f.name.clone(), None));
+                }
+            }
+        }
+        // (If it does not resolve, everything stays visible, so that
+        // resolving it again reports the real error.)
+        let mut used = Vec::new();
+        match self.lambda_func(&name, &visible, params, body) {
+            (Ok(e), _) => used_locals(&e, &mut used),
+            (Err(_), _) => used = (0..visible.len()).collect(),
+        }
+        let captured: Vec<(String, Option<LocalId>)> = visible
+            .into_iter()
+            .enumerate()
+            .filter(|(k, _)| used.contains(k))
+            .map(|(_, c)| c)
+            .collect();
+        let (resolved, mut r) = self.lambda_func(&name, &captured, params, body);
+        self.errors.append(&mut r.errors);
+        let body = resolved?;
+        let n = captured.len() + params.len();
+        let mut borrowed = vec![true; captured.len()];
+        borrowed.extend(params.iter().map(|p| p.borrowed));
+        self.lambdas.append(&mut r.lambdas);
+        self.lambdas.push(Func {
+            name: name.clone(),
+            name_span: span,
+            params: r.local_names[..n].to_vec(),
+            param_tys: vec![Ty::ANY; n],
+            bounds: vec![None; n],
+            ret_bound: None,
+            ret: None,
+            body: vec![HStmt::Expr(body)],
+            local_names: r.local_names,
+            patterns: vec![None; n],
+            borrowed,
+            native: None,
+            captures: Some(captured.len()),
+            fn_sigs: vec![None; n],
+            ret_fn: None,
+        });
+        let captures = captured
+            .into_iter()
+            .map(|(field, id)| HExpr {
+                kind: match id {
+                    Some(l) => HExprKind::Local(l),
+                    // a field of the value itself, `#self`
+                    None => HExprKind::Field(
+                        Box::new(HExpr {
+                            kind: HExprKind::Local(0),
+                            span,
+                        }),
+                        field,
+                        span,
+                    ),
+                },
+                span,
+            })
+            .collect();
+        Ok(HExprKind::Lambda {
+            func: name,
+            captures,
+        })
+    }
+
+    /// Resolve the body of the lambda `name`, seeing `captures` and its
+    /// parameters as its variables; also gives the resolver, with its
+    /// errors, variables and lambdas.
+    fn lambda_func(
+        &self,
+        name: &str,
+        captures: &[(String, Option<LocalId>)],
+        params: &[ast::Param],
+        body: &ast::Expr,
+    ) -> (Result<HExpr, Diagnostic>, Resolver<'a>) {
+        let mut names: Vec<String> = captures.iter().map(|(n, _)| n.clone()).collect();
+        names.extend(params.iter().map(|p| p.name.clone()));
+        let ncap = captures.len();
+        let mut fixed: Vec<LocalId> = (0..ncap).collect();
+        fixed.extend(
+            params
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.borrowed)
+                .map(|(k, _)| ncap + k),
+        );
+        let mut r = Resolver {
+            arities: self.arities,
+            names: self.names,
+            trails: self.trails,
+            method_arities: self.method_arities,
+            group_params: self.group_params,
+            member: None,
+            default_of: None,
+            ret: None,
+            locals: names.iter().cloned().zip(0..).collect(),
+            local_names: names,
+            assigned: Vec::new(),
+            loop_depth: 0,
+            fixed,
+            errors: Vec::new(),
+            fn_name: name.to_string(),
+            lambda_count: 0,
+            lambdas: Vec::new(),
+            captures: ncap,
+        };
+        let resolved = r.expr(body);
+        (resolved, r)
     }
 
     /// Inside a function of a trail, whether `name` is one of its fields
@@ -2431,6 +2930,14 @@ impl<'a> Resolver<'a> {
                 span,
                 format!("`{name}` is a trail, not a value: make one with `{name} {{...}}`"),
             ));
+        }
+        // A function that takes arguments, named without them, is the
+        // function itself, as a value.
+        if let Ok(global) = self.global(name, span)
+            && let Some(arities) = self.arities.get(global.as_str())
+            && !arities.contains(&0)
+        {
+            return Ok(HExprKind::FuncRef(global));
         }
         Ok(HExprKind::Call {
             name: self.check_callable(name, 0, span)?,

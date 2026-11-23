@@ -40,7 +40,7 @@ use crate::lir::{
 };
 use crate::ownership::Use;
 use crate::typeck::{
-    LenTest, LoopSource, TClause, TExpr, TExprKind, TFunc, TStmt, Tir, binop_result,
+    LenTest, LoopSource, TClause, TExpr, TExprKind, TFunc, TStmt, Tir, ValueCase, binop_result,
     gives_element_itself, visit_children,
 };
 use crate::typefns::{TypeFns, load_elem, load_field, new_record, store_elem, store_field};
@@ -350,9 +350,27 @@ pub fn out_hook(captures: bool) -> lir::Function {
 struct Strings {
     map: HashMap<String, String>,
     data: Vec<Data>,
+    /// The objects of the function values that capture nothing, by id.
+    funcs: HashMap<i64, String>,
 }
 
 impl Strings {
+    /// Symbol of the object `{ id }` of the function with this id, as a
+    /// value that captures nothing: one shared object in the data,
+    /// immortal like a string literal, so it is never freed.
+    fn func_object(&mut self, id: i64) -> String {
+        if let Some(sym) = self.funcs.get(&id) {
+            return sym.clone();
+        }
+        let sym = format!("fn.{id}");
+        self.data.push(Data {
+            name: sym.clone(),
+            items: vec![DataItem::I64(IMMORTAL), DataItem::I64(id)],
+        });
+        self.funcs.insert(id, sym.clone());
+        sym
+    }
+
     /// Symbol of a constant string object with the given contents.
     ///
     /// String literals are not built at run time. Each distinct literal is
@@ -492,6 +510,9 @@ struct FnLower<'a> {
     restart: Option<BlockId>,
     /// The parameters the body gives new values.
     assigned: Vec<bool>,
+    /// The values of the `Hole`s of the `CallValue` cases being lowered,
+    /// innermost last.
+    holes: Vec<Vec<Value>>,
 }
 
 /// Where `over` and `jump` go in a loop being lowered.
@@ -586,6 +607,7 @@ impl<'a> FnLower<'a> {
             tail,
             restart,
             assigned,
+            holes: Vec::new(),
         }
     }
 
@@ -695,6 +717,11 @@ impl<'a> FnLower<'a> {
                     store_elem(&mut this.b, part, k, elem, e);
                 });
                 part
+            }
+            // The elements move: the runtime only moves 8-byte words.
+            ("arrange", Some(_)) => {
+                let order = arg(&self, 1);
+                call(&mut self, "rt.array_arrange", vec![v, order])
             }
             ("at", Some(elem)) => {
                 let n = self.b.load(MemTy::I64, v, 0);
@@ -1339,6 +1366,24 @@ impl<'a> FnLower<'a> {
         let la = self.b.load(MemTy::I64, a, 0);
         let lb = self.b.load(MemTy::I64, b, 0);
         let n = self.b.ibin(IBinOp::Add, la, lb);
+        // `a` is owned and its elements need no conversion: `b`'s go after
+        // them, in `a`'s block if it has room (see `rt.array_reserve`), so
+        // `x = x ++ [v]` in a loop does not copy `x` every time.
+        if ea == elem {
+            let r = self
+                .b
+                .call("rt.array_reserve", vec![a, n], Some(Type::I64))
+                .unwrap();
+            self.b.store(MemTy::I64, r, 0, n);
+            self.count_loop(lb, |this, i| {
+                let e = load_elem(&mut this.b, b, i, eb);
+                let e = this.convert(e, eb, elem);
+                let at = this.b.ibin(IBinOp::Add, la, i);
+                store_elem(&mut this.b, r, at, elem, e);
+            });
+            self.b.call("rt.free", vec![b], None);
+            return r;
+        }
         let r = self
             .b
             .call("rt.array_new", vec![n], Some(Type::I64))
@@ -1933,6 +1978,86 @@ impl<'a> FnLower<'a> {
                 v
             }
             TExprKind::Void => self.b.iconst(0),
+            TExprKind::Hole(k) => self
+                .holes
+                .last()
+                .expect("a hole is inside a call of a value")[*k],
+            // A function value: the object `{ id, captures... }`. One that
+            // captures nothing is the same object every time, in the data.
+            TExprKind::FuncValue { fref, captures } => {
+                let id = self.fns.fn_id(*fref);
+                if captures.is_empty() {
+                    let sym = self.strings.func_object(id);
+                    let header = self.b.addr(&sym);
+                    let header_size = self.b.iconst(8);
+                    return self.b.ibin(IBinOp::Add, header, header_size);
+                }
+                let items: Vec<_> = captures.iter().map(|c| (c, Use::Move)).collect();
+                let vals = self.operands(&items);
+                let object = new_record(&mut self.b, 1 + vals.len());
+                let idv = self.b.iconst(id);
+                store_field(&mut self.b, object, 0, Ty::INT, idv);
+                for (j, (v, c)) in vals.into_iter().zip(captures).enumerate() {
+                    store_field(&mut self.b, object, 1 + j, c.ty, v);
+                }
+                object
+            }
+            // A call of a function value: the arguments are evaluated once,
+            // then the value's id picks the function, which is called
+            // directly, like the cases of a `Dispatch`:
+            //
+            //   id is f1 --yes--> call f1 --+
+            //      |no                      |
+            //   id is f2 --yes--> call f2 --+--> call_end(result)
+            //      |no                      |
+            //   call f3 (the last one) -----+
+            TExprKind::CallValue {
+                callee,
+                args,
+                borrowed,
+                cases,
+            } => {
+                let mut operands = vec![(&**callee, Use::Borrow)];
+                operands.extend(
+                    args.iter()
+                        .zip(borrowed)
+                        .map(|(a, &b)| (a, if b { Use::Borrow } else { Use::Move })),
+                );
+                let vals = self.operands(&operands);
+                let (f, argv) = (vals[0], vals[1..].to_vec());
+                let result = match &cases[..] {
+                    [case] => self.value_case(case, f, &argv),
+                    _ => {
+                        let merge = self.b.new_block("call_end");
+                        let result = self.b.block_param(merge, repr(e.ty));
+                        let id = self.b.load(MemTy::I64, f, 0);
+                        for (i, case) in cases.iter().enumerate() {
+                            let next = self.b.new_block("next_fn");
+                            if i + 1 < cases.len() {
+                                let take = self.b.new_block("fn_case");
+                                let k = self.b.iconst(self.fns.fn_id(case.fref));
+                                let is = self.b.icmp(ICond::Eq, id, k);
+                                self.b.br(is, take, vec![], next, vec![]);
+                                self.b.switch_to(take);
+                            }
+                            let r = self.value_case(case, f, &argv);
+                            self.b.jmp(merge, vec![r]);
+                            self.b.switch_to(next);
+                        }
+                        // (after the last case, which takes every other id)
+                        self.b.unreachable();
+                        self.b.switch_to(merge);
+                        result
+                    }
+                };
+                for ((a, &b), &v) in args.iter().zip(borrowed).zip(&argv) {
+                    if b {
+                        self.drop_temp(a, v);
+                    }
+                }
+                self.drop_temp(callee, f);
+                result
+            }
             TExprKind::Ret(value) => {
                 self.ret(value.as_deref());
                 self.dummy(e.ty)
@@ -2430,6 +2555,19 @@ impl<'a> FnLower<'a> {
                 }
             }
         }
+    }
+
+    /// One case of a call of the function value `f`: the call written in
+    /// it, with the arguments `args` and the values `f` captured.
+    fn value_case(&mut self, case: &ValueCase, f: Value, args: &[Value]) -> Value {
+        let mut holes = args.to_vec();
+        for (j, &t) in case.fref.captures.iter().enumerate() {
+            holes.push(load_field(&mut self.b, f, 1 + j, t));
+        }
+        self.holes.push(holes);
+        let r = self.expr(&case.inner, Use::Move);
+        self.holes.pop();
+        r
     }
 
     // -- representation changes -------------------------------------------

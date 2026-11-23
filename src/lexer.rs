@@ -73,12 +73,16 @@ pub enum TokenKind {
     Colon,      // :
     /// `:?`: whether a value follows a trail, `"hi" :? String`.
     ColonQuestion,
-    Arrow,    // ->
-    Comma,    // ,
-    Semi,     // ;
-    At,       // @
-    Question, // ? after a trail: `String?`, a maybe type
-    Hash,     // # right after a path in a link line: `| entity#pred`
+    Arrow,     // ->
+    Comma,     // ,
+    Semi,      // ;
+    At,        // @
+    Question,  // ? after a trail: `String?`, a maybe type
+    Hash,      // # right after a path in a link line: `| entity#pred`
+    Backslash, // \ before the parameters of a lambda: `\x -> x * 2`
+    /// `()` right after a name or a closing bracket: a call without
+    /// arguments, `banner()`, `btn.on_click()`.
+    CallUnit,
     Newline,
     Eof,
 }
@@ -138,6 +142,8 @@ impl TokenKind {
             TokenKind::At => "`@`".into(),
             TokenKind::Question => "`?`".into(),
             TokenKind::Hash => "`#`".into(),
+            TokenKind::Backslash => "`\\`".into(),
+            TokenKind::CallUnit => "`()` (a call without arguments)".into(),
             TokenKind::Newline => "end of line".into(),
             TokenKind::Eof => "end of file".into(),
         }
@@ -353,6 +359,15 @@ impl<'a> Lexer<'a> {
                         (b'+', b'+') => (TokenKind::PlusPlus, 2),
                         (b'*', b'*') => (TokenKind::StarStar, 2),
                         (b'!', b'!') => (TokenKind::BangBang, 2),
+                        // `banner()`: tight after a name or a closing bracket
+                        (b'(', b')')
+                            if start > 0
+                                && (self.src[start - 1] == b'_'
+                                    || self.src[start - 1].is_ascii_alphanumeric()
+                                    || matches!(self.src[start - 1], b')' | b']' | b'}')) =>
+                        {
+                            (TokenKind::CallUnit, 2)
+                        }
                         (b'!', _) => (TokenKind::Bang, 1),
                         (b'.', b'.') => (TokenKind::DotDot, 2),
                         (b'&', b'&') => (TokenKind::AndAnd, 2),
@@ -388,6 +403,7 @@ impl<'a> Lexer<'a> {
                         (b';', _) => (TokenKind::Semi, 1),
                         (b'@', _) => (TokenKind::At, 1),
                         (b'?', _) => (TokenKind::Question, 1),
+                        (b'\\', _) => (TokenKind::Backslash, 1),
                         _ => {
                             let ch = self.text[start..].chars().next().unwrap();
                             return Err(Diagnostic::error(

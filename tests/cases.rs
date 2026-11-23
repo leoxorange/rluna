@@ -708,6 +708,148 @@ fn compile_errors() {
             "f x :: int -> string = x\nmain = f 1",
             "declared to return String",
         ),
+        // function values
+        (
+            "main =\n    x = 5\n    echo x 1",
+            "`x` is Int, not a function, so it cannot take arguments",
+        ),
+        (
+            "double x = x * 2\nmain =\n    f = double\n    echo (f 1 2)",
+            "`f` is `double`, which takes 1 argument(s), but it is called with 2 here",
+        ),
+        (
+            "double x = x * 2\nmain =\n    f = head [double]\n    echo (f 1)",
+            "`f` is Function?, which may be void, so it cannot be called yet",
+        ),
+        (
+            "double x = x * 2\nmain = echo (double == double)",
+            "operator `==` cannot be applied to functions",
+        ),
+        (
+            "double x = x * 2\nmain = echo ([double] == [double])",
+            "operator `==` cannot be applied to functions",
+        ),
+        (
+            "grow f n = check n:\n    0 -> f 1;\n    else -> grow (\\x -> f x) (n - 1)\nmain = echo grow (\\x -> x) 3",
+            "its type never ends",
+        ),
+        (
+            "main =\n    s = \"a\"\n    f = \\x -> s + x\n    echo s",
+            "`s` is used after its value was moved",
+        ),
+        (
+            "main =\n    s = \"a\"\n    f = \\x -> s\n    echo (f 1)",
+            "`s` is captured by this lambda, which keeps it",
+        ),
+        (
+            "f @s =\n    g = \\x -> s + x\n    g \"b\"\nmain = echo f \"a\"",
+            "this lambda uses `s`, which is borrowed",
+        ),
+        (
+            "main =\n    n = 1\n    f = \\x -> check x:\n        0 -> n;\n        else -> 2\n    echo f 0\n    g = \\y -> if true:\n        n = 5\n        n\n    echo g 1",
+            "`n` is captured by this lambda, which keeps its value",
+        ),
+        (
+            "main =\n    fs = [len, \\x -> 0]\n    loop f in @fs:\n        echo (f \"ab\")",
+            "which borrow (`@`) different arguments",
+        ),
+        // `!!` is for positions
+        (
+            "trail B:\n    name :: String\nmain =\n    b = B {name = \"x\"}\n    echo (b !! 0)",
+            "a field of a trail's value is read with `.`: `t.name`",
+        ),
+        // calls without arguments, and trails of values
+        (
+            "main =\n    f = \\ -> 1\n    echo f ()",
+            "`()` calls a function without arguments only right after it, with no space",
+        ),
+        (
+            "old :: -> Int = 5\nmain = echo old",
+            "the trail of a value is written without `->` before it",
+        ),
+        (
+            "bad :: Int -> Int = \\x -> \"s\"\nmain = echo bad 1",
+            "`bad` is declared to return (Int -> Int), but a lambda gives String",
+        ),
+        (
+            "main =\n    x = check 1:\n        1 -> 5;\n        else -> \\ -> 5\n    echo x()",
+            "not a function, so it cannot take arguments",
+        ),
+        // fields that hold functions
+        (
+            "trail Button:\n    on_click :: Int -> Int\nmain = echo (Button {on_click = \\x -> x}).on_click 1",
+            "takes only functions declared `:: Int -> Int`, but this is a lambda whose trails nothing declares",
+        ),
+        (
+            "loose x = x * 2\ntrail Button:\n    on_click :: Int -> Int\nmain = echo (Button {on_click = loose}).on_click 1",
+            "but this is `loose`, which has no definition declared `:: Int -> Int`",
+        ),
+        (
+            "trail T:\n    f :: String, @Int -> Boolean\nh s n :: String, Int -> Boolean = len s > n\nmain =\n    u = T {f = h}\n    echo 1",
+            "that borrows (`@`) its parameter 2",
+        ),
+        (
+            "double x :: Int -> Int = x * 2\ntrail Handler:\n    run :: Function\nmain =\n    b = Handler {run = double}\n    echo b.run \"y\"",
+            "argument 1 of `double` must be Int, but this is String",
+        ),
+        (
+            "main = echo filter (\\s -> len s > 1) [\"a\", \"bb\"]",
+            "this function takes its argument (`@` before its parameter would borrow it)",
+        ),
+        (
+            "main = echo any (\\s -> len s > 1) [\"a\", \"bb\"]",
+            "give a function that borrows its parameter instead",
+        ),
+        (
+            "main =\n    f = \\x -> x\n    echo f()",
+            "`f` is a lambda, which takes 1 argument(s), but it is called with 0 here",
+        ),
+        (
+            "trail B:\n    on :: Function\nmain =\n    b = B {on = \\x -> x}\n    b.on()",
+            "which takes 1 argument(s), but it is called with 0 here",
+        ),
+        (
+            "apply f x = f x\nmain = echo apply \\x -> x 5",
+            "a lambda here goes in parentheses",
+        ),
+        (
+            "main = echo map (\\(x:xs) -> x) [[1]]",
+            "the parameters of a lambda are names",
+        ),
+        (
+            "main =\n    loop i in [0..3]:\n        f = \\x -> over\n        echo 1",
+            "this is not inside a `loop`",
+        ),
+        // every function a field may hold must take the call's arguments
+        (
+            "double x :: Int -> Int = x * 2\nshout s = s + \"!\"\ntrail Handler:\n    run :: Function\nmain =\n    a = Handler {run = shout}\n    b = Handler {run = double}\n    echo a.run \"x\"",
+            "argument 1 of `double` must be Int, but this is String",
+        ),
+        // the trails of functions in signatures
+        (
+            "apply_int f x :: (Int -> Int), Int -> Int = f x\nmain = echo apply_int (\\x -> \"s\") 4",
+            "argument 1 of `apply_int` must be (Int -> Int), but a lambda gives String when called that way",
+        ),
+        (
+            "apply_int f x :: (Int -> Int), Int -> Int = f x\nmain = echo apply_int (\\x y -> x) 4",
+            "which takes 1 argument(s), but this is a lambda, which takes 2",
+        ),
+        (
+            "check_all p a :: (@String -> Boolean), [String] -> Boolean = all p a\nmain = echo check_all (\\s -> len s > 0) [\"a\"]",
+            "which borrows its argument 1 (`@`), but this is a lambda, which takes it",
+        ),
+        (
+            "adder n :: Int -> (Int -> Int) = \\x -> \"no\"\nmain = echo (adder 1) 2",
+            "`adder` is declared to return (Int -> Int), but a lambda gives String",
+        ),
+        (
+            "apply_int f x :: (Int -> Int), Int -> Int = f x\nmain = echo apply_int 5 4",
+            "argument 1 of `apply_int` must be (Int -> Int), but this is Int",
+        ),
+        (
+            "f g :: (Int Int) = 1\nmain = 1",
+            "`->` and the trail of the result",
+        ),
     ];
     for (src, expected) in cases {
         let file = SourceFile::new("test.luna", src);
@@ -1000,4 +1142,24 @@ fn missing_empty_pattern_warning() {
         "{:?}",
         artifacts.warnings
     );
+}
+
+/// A function standing alone as a statement is not called: a warning, also
+/// for `main`'s last line, whose value nothing uses. A function's result is
+/// not one.
+#[test]
+fn uncalled_function_warning() {
+    let warnings = |src: &str| {
+        let file = SourceFile::new("uncalled.luna", src);
+        driver::compile(Input::Luna(&file), &Options::default())
+            .unwrap_or_else(|e| panic!("{}", e.message))
+            .warnings
+    };
+    let uncalled = "is a function, which is not called here";
+    let w = warnings("main =\n    f = \\_ -> echo \"hi\"\n    f\n    echo 1");
+    assert!(w.iter().any(|w| w.contains(uncalled)), "{w:?}");
+    let w = warnings("main =\n    f = \\_ -> echo \"hi\"\n    f");
+    assert!(w.iter().any(|w| w.contains(uncalled)), "{w:?}");
+    let w = warnings("make n = \\x -> x + n\nmain =\n    f = make 1\n    echo f 2");
+    assert!(!w.iter().any(|w| w.contains(uncalled)), "{w:?}");
 }
