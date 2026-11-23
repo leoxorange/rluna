@@ -389,7 +389,7 @@ pub enum HExprKind {
 }
 
 /// The embedded trails a program's trail cannot be named after.
-fn embedded_trail(name: &str) -> bool {
+pub fn embedded_trail(name: &str) -> bool {
     TypeName::parse(name).is_some() || matches!(name, "Copy" | "Show" | "Compare" | "Self")
 }
 
@@ -2463,6 +2463,7 @@ impl<'a> Resolver<'a> {
                 // library's `std.sum`.)
                 if let Some((before, method)) = callee.rsplit_once('.')
                     && !self.arities.contains_key(callee.as_str())
+                    && !self.trails.contains_key(callee.as_str())
                 {
                     let first = before.split('.').next().unwrap();
                     let is_file = self.names.is_some_and(|n| n.files.contains_key(first))

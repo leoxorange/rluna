@@ -1,4 +1,4 @@
-# The standard library (src/std.luna), one call per function.
+# The standard library (src/std/std.luna), one call per function.
 
 main =
     echo abs (-3)

@@ -793,7 +793,8 @@ impl<'a> FnLower<'a> {
     /// A parameter with a pattern `(x:y:xs)` receives an array with at
     /// least as many elements as it names (the caller tested that). The
     /// function owns the array, so its elements are *moved* into the named
-    /// variables and the rest into a new array; the old array is freed.
+    /// variables, and the rest is the same array without them, in the same
+    /// block (`rt.array_rest`): nothing is copied.
     fn take_apart_patterns(&mut self) {
         for (p, pattern) in self.f.patterns.iter().enumerate() {
             let Some(HPattern::Cons { heads, rest }) = pattern else {
@@ -807,19 +808,13 @@ impl<'a> FnLower<'a> {
                 self.local_tys[h] = elem;
                 self.owned.locals[h] = elem.needs_drop();
             }
-            let len = self.b.load(MemTy::I64, array, 0);
+            // The rest stays where it is, in the same block: the slots of
+            // the elements moved out make room for its length and header.
             let skip = self.b.iconst(heads.len() as i64);
-            let n = self.b.ibin(IBinOp::Sub, len, skip);
             let tail = self
                 .b
-                .call("rt.array_new", vec![n], Some(Type::I64))
+                .call("rt.array_rest", vec![array, skip], Some(Type::I64))
                 .unwrap();
-            self.count_loop(n, |this, i| {
-                let at = this.b.ibin(IBinOp::Add, skip, i);
-                let e = load_elem(&mut this.b, array, at, elem);
-                store_elem(&mut this.b, tail, i, elem, e);
-            });
-            self.b.call("rt.free", vec![array], None);
             self.owned.locals[p] = false;
             self.locals[*rest] = Some(tail);
             self.local_tys[*rest] = Ty::array(elem);

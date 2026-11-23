@@ -135,7 +135,10 @@ entry:
 ;   0..7     small block of size class c, whose block size is 16 << c bytes
 ;            (16, 32, 64, ... 2048), so it holds up to (16 << c) - 8 bytes
 ;   >= 8     large block: the total number of bytes, header included
-;   < 0      immortal: never freed (constant data, such as string literals)
+;   -1       immortal: never freed (constant data, such as string literals)
+;   -1 - n   the rest of an array whose first elements were moved out (see
+;            @rt.array_rest): it lies inside a block that starts n words
+;            earlier, which freeing it frees
 ;
 ; Small blocks: freeing one pushes it onto the free list of its class, and
 ; allocating pops from that list, so a freed block is reused by the next
@@ -208,8 +211,20 @@ func @rt.free(%p: i64) {
 entry:
   %header = load i64 %p, -8
   %zero = iconst 0
-  %immortal = icmp slt %header, %zero
-  br %immortal, done, mortal
+  %special = icmp slt %header, %zero
+  br %special, not_own, mortal
+not_own:
+  %minus_one = iconst -1
+  %immortal = icmp eq %header, %minus_one
+  br %immortal, done, inside
+inside:
+  ; the rest of an array: free the block it lies in
+  %words = isub %minus_one, %header
+  %word_shift = iconst 3
+  %back = shl %words, %word_shift
+  %start = isub %p, %back
+  call void @rt.free(%start)
+  ret
 mortal:
   %live_slot = addr @rt.live
   %live = load i64 %live_slot, 0
@@ -1163,6 +1178,36 @@ bad:
   %msg = addr @rt.s_arrange
   call void @rt.fatal(%msg)
   unreachable
+}
+
+; The rest of array %a (owned) after its first %k elements, which the
+; caller has moved out (a parameter `(x:xs)`): in the same block, without
+; copying. The rest starts %k slots later; its length goes in the slot of
+; element k-1, and its header, in the slot before, says how far back the
+; block starts (counting from the block, for the rest of a rest), so that
+; freeing the rest frees the block. So a function that recurses on `xs`
+; takes its array apart in O(1) per call.
+func @rt.array_rest(%a: i64, %k: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %minus_one = iconst -1
+  %three = iconst 3
+  %len = load i64 %a, 0
+  %header = load i64 %a, -8
+  %nested = icmp slt %header, %minus_one
+  br %nested, inner(%header), have(%zero)
+inner(%h: i64):
+  %was = isub %minus_one, %h
+  jmp have(%was)
+have(%offset: i64):
+  %skip = shl %k, %three
+  %rest = iadd %a, %skip
+  %n = isub %len, %k
+  store i64 %rest, 0, %n
+  %total = iadd %offset, %k
+  %marker = isub %minus_one, %total
+  store i64 %rest, -8, %marker
+  ret %rest
 }
 
 ; How many elements the block of array %a has room for: what @rt.alloc

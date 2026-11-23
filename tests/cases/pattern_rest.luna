@@ -1,0 +1,27 @@
+# `(x:xs)` keeps the rest in the same block (no copy): rests of rests, a rest
+# kept, appended to, looped over, and a long recursion that runs in O(n).
+rest (x:xs) = xs
+rest [] = []
+pairs (a:b:xs) = [a + b] ++ pairs xs
+pairs (x:xs) = [x] ++ pairs xs
+pairs [] = []
+grow (x:xs) = xs ++ [x * 10, x * 100]
+grow [] = []
+names (n:ns) = n + "," + names ns
+names [] = ""
+main =
+    echo total [0..50000] 0
+    echo rest (rest (rest [1, 2, 3, 4, 5]))
+    echo pairs [1, 2, 3, 4, 5]
+    echo grow (grow [1, 2, 3])
+    echo names ["a", "b", "c"]
+    r = rest ["x", "y", "z"]
+    loop s in r:
+        echo s
+    echo rest [7]
+    echo len (rest (rest [1, 2]))
+    kept = rest [[1], [2, 3], [4]]
+    echo kept
+    echo sum (rest [1, 2, 3])
+total (x:xs) acc = total xs (acc + x)
+total [] acc = acc

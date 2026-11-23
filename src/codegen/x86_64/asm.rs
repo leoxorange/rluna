@@ -673,4 +673,15 @@ mod tests {
         // test rax, rax
         assert_eq!(bytes(|a| a.test(RAX, RAX)), vec![0x48, 0x85, 0xC0]);
     }
+
+    #[test]
+    fn callee_saved_registers() {
+        // mov r12, rcx / mov rbx, rax / mov qword [rbp - 16], r15
+        assert_eq!(bytes(|a| a.mov_rr(Reg(12), RCX)), vec![0x49, 0x89, 0xCC]);
+        assert_eq!(bytes(|a| a.mov_rr(Reg(3), RAX)), vec![0x48, 0x89, 0xC3]);
+        assert_eq!(
+            bytes(|a| a.store(RBP, -16, Reg(15))),
+            vec![0x4C, 0x89, 0xBD, 0xF0, 0xFF, 0xFF, 0xFF]
+        );
+    }
 }

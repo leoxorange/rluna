@@ -1,0 +1,13 @@
+# Fields declared with an open trail (`Any`, `Array`) hold what is stored in them.
+trail P:
+    n :: Int
+
+trail Box:
+    v :: Any
+    items :: Array
+
+main =
+    a = Box {v = P {n = 1}, items = [1, 2, 3]}
+    echo a.v.n
+    echo a.items
+    echo (a.items !! 1)

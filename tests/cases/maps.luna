@@ -1,0 +1,35 @@
+# Maps (std/stdd.luna): put, get, has_key, delete, keys, values, and loops over entries.
+main =
+    m = []
+    m = put m "pear" 5
+    m = put m "apple" 3
+    m = put m "fig" 1
+    echo m
+    echo get m "apple"
+    echo get m "kiwi"
+    echo has_key m "fig"
+    m = put m "apple" 10
+    echo m
+    m = delete m "fig"
+    echo m
+    echo keys m
+    echo values m
+    echo len m
+    loop e in @m:
+        echo (e.key + " -> " + e.value.textualize)
+    # counting words
+    counts = []
+    loop w in ["b", "a", "b", "c", "b", "a"]:
+        c = get counts w
+        counts = check c:
+            void -> put counts w 1;
+            else -> put counts w (c + 1)
+    echo counts
+    # big enough to take many halving steps
+    squares = []
+    loop i in [0..200]:
+        squares = put squares ((i * 37) % 200) (i * i)
+    echo len squares
+    echo get squares 0
+    echo get squares 199
+    echo get squares 200

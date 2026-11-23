@@ -1,0 +1,43 @@
+# More values alive at once than there are registers, across calls: some
+# live in registers and the rest in stack slots, and every one survives.
+id x = x
+many n =
+    a = n + 1
+    b = n + 2
+    c = n + 3
+    d = n + 4
+    e = n + 5
+    f = n + 6
+    g = n + 7
+    h = n + 8
+    i = n + 9
+    j = n + 10
+    k = n + 11
+    l = n + 12
+    m = n + 13
+    o = n + 14
+    s = id a + id b + id c + id d + id e + id f + id g
+    t = id h + id i + id j + id k + id l + id m + id o
+    [a, b, c, d, e, f, g, h, i, j, k, l, m, o, s, t]
+floats x =
+    a = x + 0.5
+    b = x + 1.5
+    c = x + 2.5
+    d = x + 3.5
+    e = x + 4.5
+    f = x + 5.5
+    g = x + 6.5
+    h = x + 7.5
+    i = x + 8.5
+    j = x + 9.5
+    s = id a + id b + id c + id d + id e
+    t = id f + id g + id h + id i + id j
+    [a, b, c, d, e, f, g, h, i, j, s, t]
+main =
+    echo many 100
+    echo floats 1.0
+    total = 0
+    loop q in [0..1000]:
+        r = many q
+        total = total + r !! 15 + r !! 0
+    echo total

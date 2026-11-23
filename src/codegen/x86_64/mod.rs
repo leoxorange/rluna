@@ -1,10 +1,12 @@
 //! x86-64 code generation from LIR (Windows x64 calling convention).
 //!
-//! This first backend is deliberately simple: every SSA value lives in its
-//! own 8-byte stack slot, and each instruction loads its operands into
-//! scratch registers, computes, and stores the result back. It produces
-//! correct code without a register allocator; LIR keeps enough information
-//! to add one later.
+//! Integer values live in the callee-saved registers rbx, rsi, rdi and
+//! r12-r15 where `regalloc` puts them, and in 8-byte stack slots otherwise
+//! (floats always: Windows asks a function to keep all 128 bits of the
+//! callee-saved xmm6-xmm15, so they are left alone). Each instruction loads
+//! its operands into scratch registers (rax, rcx, rdx, xmm0, xmm1),
+//! computes, and puts the result back where it lives: a register move
+//! instead of memory for a value in a register.
 //!
 //! Frame layout (rbp-relative, growing down):
 //!
@@ -12,7 +14,7 @@
 //!   [rbp + 16 + 8*i]   incoming stack arguments (i >= 4)
 //!   [rbp + 8]          return address
 //!   [rbp]              saved rbp
-//!   value slots, alloca regions, block-argument scratch
+//!   value slots, alloca regions, block-argument scratch, saved registers
 //!   outgoing stack arguments, then 32 bytes of shadow space at [rsp]
 //! ```
 //!
@@ -33,6 +35,7 @@ pub mod asm;
 
 use std::collections::HashMap;
 
+use crate::codegen::regalloc::{self, Allocation};
 use crate::codegen::{CodeFunc, import_symbol};
 use crate::lir::{
     FBinOp, FCond, Function, IBinOp, ICond, MemTy, Module, Op, Terminator, Type, Value,
@@ -48,17 +51,34 @@ pub fn compile_module(m: &Module) -> Vec<CodeFunc> {
 }
 
 struct Frame {
+    /// The stack slot of each value that is not in a register.
     slots: Vec<i32>,
     allocas: HashMap<Value, i32>,
     scratch: i32,
+    /// Where the callee-saved registers the function uses are saved.
+    saved: i32,
     size: i32,
 }
 
-fn layout(f: &Function) -> Frame {
+/// The registers `regalloc` hands out: callee-saved in the Windows x64
+/// convention, so calls keep them.
+const SAVED_REGS: [Reg; 7] = [
+    Reg(3),  // rbx
+    Reg(6),  // rsi
+    Reg(7),  // rdi
+    Reg(12), // r12
+    Reg(13), // r13
+    Reg(14), // r14
+    Reg(15), // r15
+];
+
+fn layout(f: &Function, alloc: &Allocation) -> Frame {
     let mut offset = 0i32;
     let mut slots = Vec::with_capacity(f.values.len());
-    for _ in &f.values {
-        offset += 8;
+    for v in 0..f.values.len() {
+        if alloc.regs[v].is_none() {
+            offset += 8;
+        }
         slots.push(-offset);
     }
     let mut allocas = HashMap::new();
@@ -85,6 +105,8 @@ fn layout(f: &Function) -> Frame {
     }
     offset += 8 * max_block_args as i32;
     let scratch = -offset;
+    offset += 8 * alloc.used_int as i32;
+    let saved = -offset;
     // Shadow space plus arguments 5, 6, ...; sized for the largest call.
     let outgoing = 32 + 8 * max_call_args.saturating_sub(4) as i32;
     // The ABI requires rsp to be 16-byte aligned at every `call`. On entry
@@ -95,12 +117,14 @@ fn layout(f: &Function) -> Frame {
         slots,
         allocas,
         scratch,
+        saved,
         size,
     }
 }
 
 struct Emitter<'a> {
     f: &'a Function,
+    alloc: Allocation,
     frame: Frame,
     a: Asm,
     labels: Vec<Label>,
@@ -108,9 +132,11 @@ struct Emitter<'a> {
 }
 
 fn compile_function(f: &Function, externs: &HashMap<&str, ()>) -> CodeFunc {
-    let frame = layout(f);
+    let alloc = regalloc::allocate(f, SAVED_REGS.len(), 0);
+    let frame = layout(f, &alloc);
     let mut e = Emitter {
         f,
+        alloc,
         frame,
         a: Asm::default(),
         labels: Vec::new(),
@@ -145,14 +171,31 @@ impl<'a> Emitter<'a> {
         self.f.value_ty(v)
     }
 
+    /// The register `v` lives in, if any (only integers get one).
+    fn home(&self, v: Value) -> Option<Reg> {
+        self.alloc.reg(v).map(|r| SAVED_REGS[r])
+    }
+
     fn ld(&mut self, r: Reg, v: Value) {
-        let s = self.slot(v);
-        self.a.load(r, RBP, s);
+        match self.home(v) {
+            Some(h) if h != r => self.a.mov_rr(r, h),
+            Some(_) => {}
+            None => {
+                let s = self.slot(v);
+                self.a.load(r, RBP, s);
+            }
+        }
     }
 
     fn st(&mut self, v: Value, r: Reg) {
-        let s = self.slot(v);
-        self.a.store(RBP, s, r);
+        match self.home(v) {
+            Some(h) if h != r => self.a.mov_rr(h, r),
+            Some(_) => {}
+            None => {
+                let s = self.slot(v);
+                self.a.store(RBP, s, r);
+            }
+        }
     }
 
     fn ldx(&mut self, x: Xmm, v: Value) {
@@ -174,6 +217,11 @@ impl<'a> Emitter<'a> {
         if self.frame.size > 0 {
             self.a.sub_rsp(self.frame.size);
         }
+        // The callee-saved registers this function uses belong to its
+        // caller: keep their values, to give back in the epilogue.
+        for (k, &r) in SAVED_REGS[..self.alloc.used_int].iter().enumerate() {
+            self.a.store(RBP, self.frame.saved + 8 * k as i32, r);
+        }
         let params = self.f.blocks[0].params.clone();
         for (i, &p) in params.iter().enumerate() {
             if i < 4 {
@@ -189,6 +237,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn epilogue(&mut self) {
+        for (k, &r) in SAVED_REGS[..self.alloc.used_int].iter().enumerate() {
+            self.a.load(r, RBP, self.frame.saved + 8 * k as i32);
+        }
         self.a.mov_rr(RSP, RBP);
         self.a.pop_rbp();
         self.a.ret();

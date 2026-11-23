@@ -122,7 +122,7 @@ and now we have array, so we have a new argument declaration.
 head (x:xs) = x
 head [] = void
 ```
-(x:xs) is a special argument pattern for matching any array with at least one element: x stands for the first element and xs stands for the rest. With a one-element array, xs is `[]`. You can also write (x:y:xs): now x still stands for the first one, y stands for the second one, and xs stands for the rest.
+(x:xs) is a special argument pattern for matching any array with at least one element: x stands for the first element and xs stands for the rest. With a one-element array, xs is `[]`. You can also write (x:y:xs): now x still stands for the first one, y stands for the second one, and xs stands for the rest. Taking an array apart copies nothing: the elements move into x and y, and xs is the rest of the same array, where it already is, so a function that goes through a long array with (x:xs) takes one step per element.
 
 head [] will match an empty array and do nothing.
 
@@ -450,7 +450,7 @@ we now have these embedded trails:
 - Void (like null in other languages)
 - Function (a function used as a value, see "functions as values")
 
-All the embedded trails that hold values follow Copy, all but Function follow Show (a function prints as `Function`), and numbers and strings follow Compare; an array follows them when its elements do. These trails are written in luna, in the standard library (`src/std.luna`): what each asks for (`trail Compare:` asks for `compare @other :: Self -> Int`), and which trails the embedded values follow (`trail Int follow Numeric, Copy:`). The embedded values themselves are machine values, which the compiler gives their functions, so ints and floats keep mixing: `1 + 0.5` is 1.5, since both are numbers.
+All the embedded trails that hold values follow Copy, all but Function follow Show (a function prints as `Function`), and numbers and strings follow Compare; an array follows them when its elements do. These trails are written in luna, in the standard library (`src/std/std.luna`): what each asks for (`trail Compare:` asks for `compare @other :: Self -> Int`), and which trails the embedded values follow (`trail Int follow Numeric, Copy:`). The embedded values themselves are machine values, which the compiler gives their functions, so ints and floats keep mixing: `1 + 0.5` is 1.5, since both are numbers.
 
 ```
 sum a b :: Numeric, Numeric -> Numeric = a + b + 5 # correct
@@ -500,7 +500,7 @@ main =
 this defines a trail Fruit, and the return type will be Fruit.
 
 - **values.** `Fruit {name = "orange"}` makes a Fruit anywhere. A bare `{...}` works only where its trail is already known: a declared return trail (`-> Fruit`, as in `buy`), a parameter declared `:: Fruit`, or a global declared `test :: Fruit = {...}`. A field without a default must be given; giving a field the trail does not have, or a value of the wrong trail, is an error. `Fruit {}` takes every default.
-- **fields.** `t.name` reads a field. Like `a !! i`, it gives the field itself, still inside `t`: you can read it, and to keep it you copy it (`copy t.name`).
+- **fields.** `t.name` reads a field. Like `a !! i`, it gives the field itself, still inside `t`: you can read it, and to keep it you copy it (`copy t.name`). A field declared with a trail that does not say what its values are, such as `Any`, `Array` or `[Any]`, holds what the program stores in it: with `v :: Any`, `Box {v = 5}` and `Box {v = Fruit {...}}` make `v` an `Int` or a `Fruit`, and `b.v.name` works. The values stored in such a field, in every `Box` of the program, must have one trail at a time (`Fruit` and `Shop` together are an error).
 - **a field with a default and a function without arguments are the same thing.** `peel :: Boolean = false` and `textualize = copy name` are both a name with a value. The value can use the other fields by name, borrowed (to keep one, it copies it: `textualize = copy name`), and is computed when the value is made, after the fields it uses; a `Fruit {...}` may give its own (`Fruit {name = "kiwi", textualize = "a kiwi"}`).
 - **follow.** `trail Apple follow Fruit:` gives Apple the fields and functions of Fruit, plus its own, and an Apple can be given wherever a parameter or a result is declared `:: Fruit`. (A field or an array declared with `Fruit` holds Fruits only, for now: see "one trail at a time".) A trail can follow several: `trail Box follow Show, Compare:`.
 - **trails as parameters.** `print any :: Show -> Void` accepts any value whose trail follows Show; the function is compiled for each trail it is used with.
@@ -587,7 +587,7 @@ main =
 ```
 
 - the trail on the right is written as in a signature: an embedded trail (`Int`, `Numeric`, `Show`, `Iterable`, ...), a trail of the program (`Fruit`, or `food.Fruit` from a linked file), an array (`[Int]`) or a maybe type (`Int?`).
-- a value follows its own trail and every trail that trail follows, as its `follow` line (or `src/std.luna`, for the embedded ones) says. An array follows `[T]` when its elements are declared as `T`s, not when they only happen to be: `[1, 2] :? [Numeric]` is true, but an array of `Int?` is not `:? [Int]`, even with no void in it.
+- a value follows its own trail and every trail that trail follows, as its `follow` line (or `src/std/std.luna`, for the embedded ones) says. An array follows `[T]` when its elements are declared as `T`s, not when they only happen to be: `[1, 2] :? [Numeric]` is true, but an array of `Int?` is not `:? [Int]`, even with no void in it.
 - the compiler knows the answer for most values. Only a value that may be of several trails, like the `Int?` above or a `check` that gives a string or a number, is tested while the program runs.
 - `:?` only reads the value, like `==`: after `s :? String`, `s` is still usable.
 - `:?` binds like `==`, and cannot be chained with it: `x + 1 :? Int` tests `x + 1`, and `x :? Int == true` needs parentheses.
@@ -643,7 +643,7 @@ a few more rules:
 
 ## chapter 2. internal values and functions
 
-since we have numeric, string and array, now we need some functions to help us do more things. They are written in luna itself, in the standard library (`src/std.luna`, see chapter 4), on top of a few primitives the compiler gives:
+since we have numeric, string and array, now we need some functions to help us do more things. They are written in luna itself, in the standard library (`src/std/std.luna`, see chapter 4), on top of a few primitives the compiler gives:
 ```
 a = [1, 2, 3]
 hi = "hello"
@@ -677,7 +677,7 @@ at gives the element at a position, like `!!`, but a position outside stops the 
 
 These functions only read what they are given (it is borrowed), and give copies: `head names` is a copy of the first name, and `names` keeps all of its own. So the elements must follow Copy. `!!` gives the element itself instead (see chapter 3).
 
-`len`, `slice`, `at` and `copy` are the few things only the machine can do with the embedded values, so the compiler gives them. `src/std.luna` declares them as `native` functions of the embedded trails, where `Self` is the type of the value and `Element` the type of its elements (a string's are strings); everything else is written in luna on top of them:
+`len`, `slice`, `at` and `copy` are the few things only the machine can do with the embedded values, so the compiler gives them. `src/std/std.luna` declares them as `native` functions of the embedded trails, where `Self` is the type of the value and `Element` the type of its elements (a string's are strings); everything else is written in luna on top of them:
 ```
 trail Array follow Show, Copy, Iterable:
     native len :: Int
@@ -788,7 +788,7 @@ main =
 
 ## chapter 4. standard library
 
-These functions are written in luna itself (`src/std.luna`) and come with every program; only the ones a program uses end up in its executable. A program that defines a function with the same name uses its own definition instead.
+These functions are written in luna itself (`src/std/std.luna`) and come with every program; only the ones a program uses end up in its executable. A program that defines a function with the same name uses its own definition instead.
 
 | function | what it gives | its array or string |
 |---|---|---|
@@ -834,6 +834,32 @@ Sorting is stable: equal elements (or equal keys) keep their order. `key` gets e
 
 The functions that compare values (`max`, `min`, `maximum`, `minimum`, `contains`, `count`, `index_of`, `remove`) work for every trail that follows Compare, the ones a program defines too: `max (Money {cents = 150}) (Money {cents = 999})`. The ones that add up numbers (`sum`, `product`, `average`, `abs`) start from 0 or 1, so they are for the embedded numbers.
 
+### maps
+
+A map gives each of its keys a value. It is written in luna (`src/std/stdd.luna`), as an array of entries kept in the order of their keys, so `[]` is the empty map:
+```
+main =
+    stock = put (put (put [] "pear" 5) "apple" 3) "fig" 1
+    echo stock # [apple: 3, fig: 1, pear: 5]
+    echo get stock "apple" # 3
+    echo get stock "kiwi" # void
+    stock = delete stock "fig"
+    loop e in @stock:
+        echo (e.key + " " + e.value.textualize)
+```
+
+| function | what it gives | its map |
+|---|---|---|
+| `put m key value` | the map with `key` holding `value`: the old entry for `key` is replaced, or a new one put where its key goes | taken |
+| `get m key` | the value `key` holds (a copy), or void if it has none | borrowed |
+| `has_key m key` | whether `m` has an entry for `key` | borrowed |
+| `delete m key` | the map without the entry for `key` | taken |
+| `keys m`, `values m` | the keys, the values (copies), in the order of the keys | borrowed |
+
+Each entry is an `Entry {key = ..., value = ...}`, a trail of the library that follows Show (`echo` prints `key: value`) and Copy. Being an array, a map has `len`, and loops and list comprehensions go through its entries. Keys are compared with `<`: numbers, strings, or values of a trail that follows Compare. Finding a key halves the entries to look at each step (O(log n)); `put` and `delete` move the entries into their new places without copying them (O(n)). A program that defines its own `Entry` uses its own, and the library keeps its one.
+
+For now, the fields of `Entry` hold everything every map of the program stores in them (see "fields" in chapter 1). Maps of numbers and strings can be mixed in one program, but a program whose maps hold values of a trail should give all its maps the same kinds of keys and values.
+
 ### input and output
 
 A program reads its input, its arguments and files, and writes files, with these functions:
@@ -877,4 +903,4 @@ main =
 ```
 `lunac sum.luna -r -- a.txt b.txt` builds it and runs it with the arguments `a.txt` and `b.txt`.
 
-`read_line`, `read_all`, `print`, `args`, `read_file`, `write_file` and `exit` reach outside the program, so the runtime gives them: `src/std.luna` declares them with `native` in front, as a signature without a body (`native read_line :: String?`). So does `concat parts`, which joins an array of strings into one, copying each once. Only the standard library can declare native functions. `lines`, `to_int` and `to_float` are written in luna, like the rest of the library.
+`read_line`, `read_all`, `print`, `args`, `read_file`, `write_file` and `exit` reach outside the program, so the runtime gives them: `src/std/std.luna` declares them with `native` in front, as a signature without a body (`native read_line :: String?`). So does `concat parts`, which joins an array of strings into one, copying each once. Only the standard library can declare native functions. `lines`, `to_int` and `to_float` are written in luna, like the rest of the library.

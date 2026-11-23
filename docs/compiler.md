@@ -51,7 +51,7 @@ the backend, the linker and the runtime's OS layer.
 |          | `src/codegen/x86_64/`   | LIR → x86-64 machine code (Windows x64 calling convention)     |
 | link     | `src/link/macho.rs`     | Mach-O writer: segments, dyld binding, ad-hoc code signature   |
 |          | `src/link/pe.rs`        | PE32+ writer: sections, import table, relocations              |
-| std      | `src/std.luna`          | the standard library, in Luna                                  |
+| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: maps)  |
 | runtime  | `src/runtime/core.lir`  | printing, strings, allocation, runtime type errors — in LIR    |
 |          | `src/runtime/<os>.lir`  | entry point, write, exit and memory for `macos` / `windows`    |
 
@@ -252,7 +252,7 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   argument and give copies, so its elements must follow Copy, and give void
   for an empty or void value. A program that defines a function with the
   same name uses its own instead.
-- **Standard library.** `src/std.luna` is written in Luna (the embedded
+- **Standard library.** `src/std/` holds it, in Luna (the embedded
   trails too, see Trails) and compiled
   together with every program (only what a program uses reaches its
   executable): `abs max min sum product average maximum minimum contains
@@ -313,7 +313,13 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   element apart (`(x:y:xs)`: at least two); `[]` matches an empty array.
   Definitions with patterns are alternatives tried top to bottom (see
   Overloads), with the length tested at run time. The function owns the
-  array, so its elements are moved into `x` and `xs` without copying. A
+  array, so its elements are moved into `x` and `xs` without copying, and
+  `xs` is the rest of the same block (`rt.array_rest`): it starts k slots
+  later, its length goes in the slot of element k-1 and an allocator
+  header in the slot before, `-1 - n`, saying that the block starts n words
+  earlier (counted from the block, for the rest of a rest), which
+  `rt.free` follows; `rt.array_room` sees no room in it, so appending to a
+  rest copies it once. A recursion over `(x:xs)` is O(1) per step. A
   group with `(x:xs)` but nothing for `[]` gets a warning: calling it with an
   empty array stops the program.
 - **`ret value`** (or bare `ret`) leaves the function early, from anywhere,
@@ -774,6 +780,42 @@ value (`filter`, `any`, ...) fails in `std.luna` when given a lambda that
 takes its parameter. `ownership` then adds a note at the program's lambda
 (`TFunc::span`): `@` before its parameter would borrow it.
 
+## Maps
+
+`src/std/stdd.luna` writes maps in Luna: a map is an array of
+`Entry {key, value}` in the order of the keys. `key_position` finds where
+a key is or goes by binary lifting (powers of two up to the length,
+largest first, since `/` gives floats), so `get` and `has_key` are
+O(log n); `put` appends the new entry and `arrange`s it into place (an
+entry it replaces is moved last and left out by `take`), and `delete` is a
+moving comprehension, so both move entries and copy none, in O(n).
+
+Three compiler changes made that possible:
+
+- **Library files.** `driver::STD` lists the files of `src/std/`, each
+  lexed at its own base offset (messages name `std.luna` or `stdd.luna`)
+  and parsed into one library program, so they see each other's names.
+- **Library trails.** Only the trails the compiler knows
+  (`hir::embedded_trail`: `Any`, `Show`, `Compare`, `Copy`, `Numeric`,
+  `Iterable` and the embedded values) are embedded, with no values of their
+  own; any other trail of the library, like `Entry`, is an ordinary trail.
+  When the main file defines a trail of the same name, the library's is
+  renamed `std.Entry`, as its functions are.
+- **Open fields.** A field declared with a trail that forgets what its
+  values are (`Ty::is_open`: a record of any trail, any array, any
+  function, here or in the elements) has as type the union of what the
+  program stores in it, collected at each `Construct` (`Checker::stored`,
+  growing with the fixpoint), so `Entry`'s `key :: Any` and `value :: Any`
+  keep their trails; values of two trails there are an error. Before, such
+  a field made the value lose its trail and the compiler crashed dropping
+  it. A field read on `void` gives `void`, as on a value that may be void
+  (`(m !! i).key` on the empty map).
+
+One `Entry` trail serves every map of a program, so its fields hold what
+all of them store: maps of numbers and strings mix (their operations test
+the kinds at run time), but maps whose values or keys are of a trail
+should not be mixed with others (see "Possible next steps").
+
 ## Value representation
 
 | Type                          | Machine representation                                  |
@@ -907,23 +949,39 @@ bits of the register, so the OS layers sign-extend or mask them.
 
 ## Code generation
 
-Both backends are intentionally simple: each SSA value has its own stack
-slot, and each instruction loads its operands into scratch registers,
-computes, and stores the result. Each uses its platform's C calling
-convention for all calls, so runtime, program and OS functions interoperate:
+Both backends allocate registers with the same linear scan
+(`codegen/regalloc.rs`): a backward liveness fixpoint over the blocks
+(block parameters are defined at entry, branch arguments used at the
+branch), one interval per value from its first to its last live point in
+emission order, then a scan by start that gives each interval a free
+register, or spills the one ending last to a stack slot. Only callee-saved
+registers are given out, so a value in one survives the many calls into
+the runtime; the prologue saves the ones a function uses and the epilogue
+restores them. Values without a register keep a stack slot, as before, and
+each instruction reads its operands from their registers (or loads them
+into scratch registers) and writes its result to its register (or a
+scratch register that is stored). Block arguments are still copied through
+a scratch area, a parallel copy. Each backend uses its platform's C
+calling convention for all calls, so runtime, program and OS functions
+interoperate:
 
 - **AArch64** (`macos-arm64`): integer arguments in x0–x7 and float
   arguments in d0–d7, counted separately, then 8-byte stack slots; frames
-  are built with x29/x30; scratch registers are x9, x10, x16, d0 and d1.
+  are built with x29/x30; scratch registers are x9, x10, x16, d0 and d1;
+  values get x19–x28 and d8–d15.
   Data addresses use `adrp` + `add`; imported functions are called through
   the GOT.
 - **x86-64** (`windows-x64`): the Windows x64 convention (rcx, rdx, r8, r9 /
   xmm0–3 by position, 32 bytes of shadow space). Data addresses are
   RIP-relative; imported functions are called through the import address
-  table.
+  table. Integer values get rbx, rsi, rdi and r12–r15; floats stay in stack
+  slots, since Windows asks a function to keep all 128 bits of the
+  callee-saved xmm6–xmm15. Instructions still compute in rax, rcx, rdx,
+  xmm0 and xmm1.
 
-The resulting code is correct but slow; a register allocator is the natural
-next step and LIR is designed to support one.
+On arm64, the benchmarks of this change run 1.3 to 3 times faster than
+with a stack slot per value (calls, integer and float loops, sorting,
+maps).
 
 `--emit=asm` writes a listing with addresses, bytes and mnemonics.
 
@@ -958,15 +1016,23 @@ assemblers.
 ## Possible next steps
 
 - checking the trails of functions inside arrays (`[(Int -> Int)]`)
+- generic trails: a trail whose fields are declared open (`Entry`) made a
+  family of types, one per kind of values stored, as functions are
+  specialized per argument types, so that each map of a program has its own
+  key and value types
+- taking apart an owned value of a trail (moving its fields out), which a
+  balanced tree would need for an O(log n) `put`
 
-- register allocation and more LIR optimizations (constant folding, inlining)
+- more LIR optimizations (constant folding, inlining), and in the
+  backends: block arguments moved register to register instead of through
+  the scratch area, x86-64 instructions that use registers directly, float
+  registers on x86-64, caller-saved registers for values that live across
+  no call
 - more of the standard library
 - lazy list comprehensions (infinite lists such as `[x | x in [0..infinite]]`)
 - tail calls between different functions (mutual recursion), and a
   borrowed argument made inside the function (it would need to be dropped
   after the call)
-- `(x:xs)` copies the rest into a new array, so a recursion over a long
-  array is quadratic; a view of the rest would make it linear
 - maybe types of a program's trails in signatures (`-> Fruit?`)
 - running the Windows I/O layer in CI: it is only linked, not run, on
   other systems

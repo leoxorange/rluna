@@ -312,6 +312,30 @@ impl Asm {
         );
     }
 
+    /// fmov dd, dn
+    pub fn fmov_dd(&mut self, dd: D, dn: D) {
+        self.emit(
+            0x1E60_4000 | (dn.0 as u32) << 5 | dd.0 as u32,
+            format!("fmov d{}, d{}", dd.0, dn.0),
+        );
+    }
+
+    /// fmov xd, dn: the bits of a double into an integer register
+    pub fn fmov_xd(&mut self, xd: X, dn: D) {
+        self.emit(
+            0x9E66_0000 | (dn.0 as u32) << 5 | xd.n(),
+            format!("fmov {}, d{}", xd.name(), dn.0),
+        );
+    }
+
+    /// fmov dd, xn: the bits of an integer register into a double
+    pub fn fmov_dx(&mut self, dd: D, xn: X) {
+        self.emit(
+            0x9E67_0000 | xn.n() << 5 | dd.0 as u32,
+            format!("fmov d{}, {}", dd.0, xn.name()),
+        );
+    }
+
     /// add rd, rn, #imm / sub rd, rn, #imm (rd and rn may be sp)
     pub fn add_imm(&mut self, rd: X, rn: X, imm: i64) {
         let (op, name, mag) = if imm >= 0 {
@@ -640,6 +664,12 @@ mod tests {
         // ldr x9, [sp, #16] ; str x9, [x29, #-8] (stur) ; ldr x9, [sp, x16]
         assert_eq!(words(|a| a.mem(Mem::LdrX, X9, SP, 16)), vec![0xF9400BE9]);
         assert_eq!(words(|a| a.mem(Mem::StrX, X9, FP, -8)), vec![0xF81F83A9]);
+        // fmov d0, d1 / fmov x9, d0 / fmov d0, x9
+        assert_eq!(words(|a| a.fmov_dd(D(0), D(1))), vec![0x1E604020]);
+        assert_eq!(words(|a| a.fmov_xd(X9, D(0))), vec![0x9E660009]);
+        assert_eq!(words(|a| a.fmov_dx(D(0), X9)), vec![0x9E670120]);
+        // mov x19, x9
+        assert_eq!(words(|a| a.mov(X(19), X9)), vec![0xAA0903F3]);
         assert_eq!(
             words(|a| a.mem(Mem::LdrX, X9, SP, 40000)),
             vec![0xD2938810, 0xF8706BE9]

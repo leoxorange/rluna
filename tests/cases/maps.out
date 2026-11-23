@@ -1,0 +1,16 @@
+[apple: 3, fig: 1, pear: 5]
+3
+void
+true
+[apple: 10, fig: 1, pear: 5]
+[apple: 10, pear: 5]
+["apple", "pear"]
+[10, 5]
+2
+apple -> 10
+pear -> 5
+[a: 2, b: 3, c: 1]
+200
+0
+729
+void

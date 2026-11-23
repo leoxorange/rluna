@@ -775,6 +775,11 @@ fn compile_errors() {
             "main =\n    x = check 1:\n        1 -> 5;\n        else -> \\ -> 5\n    echo x()",
             "not a function, so it cannot take arguments",
         ),
+        // fields declared with an open trail hold what is stored in them
+        (
+            "trail P:\n    n :: Int\ntrail Q:\n    m :: Int\ntrail Box:\n    v :: Any\nmain =\n    a = Box {v = P {n = 1}}\n    b = Box {v = Q {m = 1}}\n    echo 1",
+            "the values stored in the field `v` of `Box` give P and Q, but a value has one trail at a time",
+        ),
         // fields that hold functions
         (
             "trail Button:\n    on_click :: Int -> Int\nmain = echo (Button {on_click = \\x -> x}).on_click 1",

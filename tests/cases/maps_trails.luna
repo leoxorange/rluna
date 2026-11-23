@@ -1,0 +1,18 @@
+# Maps whose values are values of a trail, and whose keys follow Compare;
+# a program may have its own trail named `Entry`.
+trail Person follow Show, Copy:
+    name :: String
+    age :: Int
+    textualize = name + " " + age.textualize
+
+trail Entry:
+    note :: String
+
+main =
+    people = put (put [] 2 (Person {name = "bob", age = 25})) 1 (Person {name = "ann", age = 30})
+    echo people
+    loop e in @people:
+        echo e.value.name
+    echo get people 2
+    note = Entry {note = "mine"}
+    echo note.note

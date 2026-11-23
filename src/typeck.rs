@@ -1880,10 +1880,15 @@ impl<'a> Checker<'a> {
                     if (declared.is_some() || v.ty.has_funcs()) && !v.ty.is_never() {
                         let key = (trail.clone(), k);
                         let old = self.stored.get(&key).copied().unwrap_or(Ty::NEVER);
-                        let new = join(old, v.ty, v.span, &format!(
-                            "the values stored in the field `{}` of `{shown}`",
-                            fields[k].name
-                        ))?;
+                        let new = join(
+                            old,
+                            v.ty,
+                            v.span,
+                            &format!(
+                                "the values stored in the field `{}` of `{shown}`",
+                                fields[k].name
+                            ),
+                        )?;
                         if new != old {
                             self.stored.insert(key, new);
                             self.grew = true;
@@ -2580,6 +2585,18 @@ impl<'a> Checker<'a> {
             return Ok(TExpr {
                 kind: TExprKind::Textualize(Box::new(base)),
                 ty: Ty::STR,
+                span,
+            });
+        }
+        // Void gives void: nothing flows through (`(m !! i).key` on an
+        // empty array).
+        if base.ty == Ty::VOID {
+            return Ok(TExpr {
+                kind: TExprKind::Block {
+                    stmts: vec![TStmt::Expr(base)],
+                    inner: Vec::new(),
+                },
+                ty: Ty::VOID,
                 span,
             });
         }

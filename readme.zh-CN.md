@@ -122,7 +122,7 @@ chars = [c | c in "héllo"] # ["h", "é", "l", "l", "o"]：字符串是字符的
 head (x:xs) = x
 head [] = void
 ```
-(x:xs) 是一种特殊的参数模式，匹配至少有一个元素的数组：x 代表第一个元素，xs 代表剩下的部分。如果数组只有一个元素，xs 就是 `[]`。你也可以写 (x:y:xs)：x 仍然代表第一个，y 代表第二个，xs 代表剩下的部分。
+(x:xs) 是一种特殊的参数模式，匹配至少有一个元素的数组：x 代表第一个元素，xs 代表剩下的部分。如果数组只有一个元素，xs 就是 `[]`。你也可以写 (x:y:xs)：x 仍然代表第一个，y 代表第二个，xs 代表剩下的部分。拆开数组不复制任何东西：元素移动到 x 和 y 中，xs 是同一个数组剩下的部分，就在原来的位置，所以用 (x:xs) 遍历一个很长的数组的函数，每个元素只花一步。
 
 head [] 匹配空数组，什么也不做。
 
@@ -450,7 +450,7 @@ trail 描述一类值：它包含什么，以及它能做什么。luna 没有其
 - Void（类似其他语言中的 null）
 - Function（作为值使用的函数，见“函数作为值”）
 
-所有持有值的内置 trail 都遵循 Copy，除 Function 以外都遵循 Show（函数打印出来是 `Function`），数字和字符串还遵循 Compare；数组在它的元素遵循这些 trail 时也遵循它们。这些 trail 是用 luna 写在标准库（`src/std.luna`）里的：每个 trail 要求什么（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及内置的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。内置的值本身是机器值，由编译器给出它们的函数，所以整数和浮点数仍然可以混合运算：`1 + 0.5` 是 1.5，因为它们都是数字。
+所有持有值的内置 trail 都遵循 Copy，除 Function 以外都遵循 Show（函数打印出来是 `Function`），数字和字符串还遵循 Compare；数组在它的元素遵循这些 trail 时也遵循它们。这些 trail 是用 luna 写在标准库（`src/std/std.luna`）里的：每个 trail 要求什么（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及内置的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。内置的值本身是机器值，由编译器给出它们的函数，所以整数和浮点数仍然可以混合运算：`1 + 0.5` 是 1.5，因为它们都是数字。
 
 ```
 sum a b :: Numeric, Numeric -> Numeric = a + b + 5 # 正确
@@ -500,7 +500,7 @@ main =
 这定义了一个 trail Fruit，返回类型就是 Fruit。
 
 - **值。** `Fruit {name = "orange"}` 在任何地方都能创建一个 Fruit。单独的 `{...}` 只能用在它的 trail 已知的地方：声明的返回 trail（`-> Fruit`，比如 `buy`）、声明为 `:: Fruit` 的参数，或者声明为 `test :: Fruit = {...}` 的全局符号。没有默认值的字段必须给出；给出 trail 中没有的字段，或者给出 trail 不对的值，都是错误。`Fruit {}` 使用所有默认值。
-- **字段。** `t.name` 读取一个字段。和 `a !! i` 一样，它给出的是字段本身，仍然在 `t` 里面：你可以读取它，想保留它就要复制（`copy t.name`）。
+- **字段。** `t.name` 读取一个字段。和 `a !! i` 一样，它给出的是字段本身，仍然在 `t` 里面：你可以读取它，想保留它就要复制（`copy t.name`）。用不说明值是什么的 trail 声明的字段，比如 `Any`、`Array` 或 `[Any]`，持有程序存进去的东西：对于 `v :: Any`，`Box {v = 5}` 和 `Box {v = Fruit {...}}` 让 `v` 成为 `Int` 或 `Fruit`，`b.v.name` 可以使用。程序中每个 `Box` 存进这种字段的值，一次只能有一个 trail（`Fruit` 和 `Shop` 同时出现是错误）。
 - **有默认值的字段和没有参数的函数是同一回事。** `peel :: Boolean = false` 和 `textualize = copy name` 都是一个名字加一个值。这个值可以按名字使用其他字段，这些字段是借用的（想保留一个就要复制：`textualize = copy name`），并在创建值的时候、在它用到的字段之后计算；`Fruit {...}` 也可以给出它自己的（`Fruit {name = "kiwi", textualize = "a kiwi"}`）。
 - **follow。** `trail Apple follow Fruit:` 让 Apple 拥有 Fruit 的字段和函数，再加上它自己的，并且在参数或返回值声明为 `:: Fruit` 的地方都可以给出 Apple。（声明为 `Fruit` 的字段或数组目前只能装 Fruit：见“一次一种 trail”。）一个 trail 可以遵循多个 trail：`trail Box follow Show, Compare:`。
 - **trail 作为参数。** `print any :: Show -> Void` 接受任何 trail 遵循 Show 的值；这个函数会为它用到的每个 trail 分别编译一次。
@@ -587,7 +587,7 @@ main =
 ```
 
 - 右边的 trail 和签名里的写法一样：内置 trail（`Int`、`Numeric`、`Show`、`Iterable` 等）、程序定义的 trail（`Fruit`，或来自链接文件的 `food.Fruit`）、数组（`[Int]`）或者 maybe 类型（`Int?`）。
-- 一个值遵循它自己的 trail，以及这个 trail 遵循的所有 trail，正如它的 `follow` 那一行（内置的 trail 则是 `src/std.luna`）所写的。数组在它的元素被声明为 `T` 时才遵循 `[T]`，而不是恰好都是 `T` 的时候：`[1, 2] :? [Numeric]` 为 true，但一个 `Int?` 数组即使里面没有 void，也不是 `:? [Int]`。
+- 一个值遵循它自己的 trail，以及这个 trail 遵循的所有 trail，正如它的 `follow` 那一行（内置的 trail 则是 `src/std/std.luna`）所写的。数组在它的元素被声明为 `T` 时才遵循 `[T]`，而不是恰好都是 `T` 的时候：`[1, 2] :? [Numeric]` 为 true，但一个 `Int?` 数组即使里面没有 void，也不是 `:? [Int]`。
 - 对大多数值，编译器就知道答案。只有可能属于几种 trail 的值，比如上面的 `Int?`，或者一个给出字符串或数字的 `check`，才在程序运行时检测。
 - `:?` 只读取这个值，和 `==` 一样：`s :? String` 之后，`s` 仍然可以使用。
 - `:?` 的优先级和 `==` 相同，也不能和它连写：`x + 1 :? Int` 检测的是 `x + 1`，而 `x :? Int == true` 需要加括号。
@@ -643,7 +643,7 @@ echo pred 5 # 得到 4
 
 ## 第 2 章 内置值与函数
 
-有了数值、字符串和数组，我们还需要一些函数来帮助我们做更多事情。它们是用 luna 自己写的，在标准库里（`src/std.luna`，见第 4 章），建立在编译器提供的几个基本操作之上：
+有了数值、字符串和数组，我们还需要一些函数来帮助我们做更多事情。它们是用 luna 自己写的，在标准库里（`src/std/std.luna`，见第 4 章），建立在编译器提供的几个基本操作之上：
 ```
 a = [1, 2, 3]
 hi = "hello"
@@ -677,7 +677,7 @@ at 和 `!!` 一样给出某个位置上的元素，但位置超出范围时会�
 
 这些函数只读取交给它们的东西（是借用的），给出的是副本：`head names` 是第一个名字的副本，`names` 自己的元素一个不少。所以元素必须遵循 Copy。`!!` 给出的则是元素本身（见第 3 章）。
 
-`len`、`slice`、`at` 和 `copy` 是只有机器才能对内置值做的少数几件事，所以由编译器提供。`src/std.luna` 把它们声明为内置 trail 的 `native` 函数，其中 `Self` 是值本身的类型，`Element` 是它的元素的类型（字符串的元素是字符串）；其余的一切都是在它们之上用 luna 写的：
+`len`、`slice`、`at` 和 `copy` 是只有机器才能对内置值做的少数几件事，所以由编译器提供。`src/std/std.luna` 把它们声明为内置 trail 的 `native` 函数，其中 `Self` 是值本身的类型，`Element` 是它的元素的类型（字符串的元素是字符串）；其余的一切都是在它们之上用 luna 写的：
 ```
 trail Array follow Show, Copy, Iterable:
     native len :: Int
@@ -788,7 +788,7 @@ main =
 
 ## 第 4 章 标准库
 
-这些函数是用 luna 本身写的（`src/std.luna`），随每个程序一起编译；只有程序用到的函数才会进入可执行文件。如果程序定义了同名的函数，就会改用它自己的定义。
+这些函数是用 luna 本身写的（`src/std/std.luna`），随每个程序一起编译；只有程序用到的函数才会进入可执行文件。如果程序定义了同名的函数，就会改用它自己的定义。
 
 | 函数 | 结果 | 它的数组或字符串 |
 |---|---|---|
@@ -834,6 +834,32 @@ main =
 
 比较值的函数（`max`、`min`、`maximum`、`minimum`、`contains`、`count`、`index_of`、`remove`）适用于每个遵循 Compare 的 trail，包括程序自己定义的：`max (Money {cents = 150}) (Money {cents = 999})`。把数字加起来的函数（`sum`、`product`、`average`、`abs`）从 0 或 1 开始，所以它们用于内置的数字。
 
+### 映射
+
+映射（map）给它的每个键一个值。它是用 luna 写的（`src/std/stdd.luna`），是一个按键的顺序排列的条目数组，所以 `[]` 就是空映射：
+```
+main =
+    stock = put (put (put [] "pear" 5) "apple" 3) "fig" 1
+    echo stock # [apple: 3, fig: 1, pear: 5]
+    echo get stock "apple" # 3
+    echo get stock "kiwi" # void
+    stock = delete stock "fig"
+    loop e in @stock:
+        echo (e.key + " " + e.value.textualize)
+```
+
+| 函数 | 结果 | 它的映射 |
+|---|---|---|
+| `put m key value` | `key` 持有 `value` 的映射：替换 `key` 原来的条目，或者在它的键所在的位置放入新条目 | 拿走 |
+| `get m key` | `key` 持有的值（副本），没有则为 void | 借用 |
+| `has_key m key` | `m` 是否有 `key` 的条目 | 借用 |
+| `delete m key` | 去掉 `key` 的条目后的映射 | 拿走 |
+| `keys m`、`values m` | 按键的顺序排列的键、值（副本） | 借用 |
+
+每个条目都是一个 `Entry {key = ..., value = ...}`，这是库里的一个 trail，遵循 Show（`echo` 打印 `key: value`）和 Copy。映射是数组，所以它有 `len`，循环和列表推导式会遍历它的条目。键用 `<` 比较：数字、字符串，或者遵循 Compare 的 trail 的值。查找一个键时，每一步都把要看的条目减半（O(log n)）；`put` 和 `delete` 把条目移动到新位置，不复制它们（O(n)）。定义了自己的 `Entry` 的程序使用它自己的，库保留库的那个。
+
+目前，`Entry` 的字段持有程序中所有映射存进去的一切（见第 1 章的“字段”）。数字和字符串的映射可以在一个程序里混用，但如果程序的映射持有 trail 的值，它的所有映射应当使用同样种类的键和值。
+
 ### 输入与输出
 
 程序用下面这些函数读取输入、参数和文件，以及写入文件：
@@ -877,4 +903,4 @@ main =
 ```
 `lunac sum.luna -r -- a.txt b.txt` 会编译它，并带着参数 `a.txt` 和 `b.txt` 运行它。
 
-`read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接触程序之外的东西，所以由运行时提供：`src/std.luna` 在它们前面写上 `native`，只声明签名，没有函数体（`native read_line :: String?`）。`concat parts` 也是这样，它把一个字符串数组连接成一个字符串，每个字符串只复制一次。只有标准库可以声明 native 函数。`lines`、`to_int` 和 `to_float` 和库里的其他函数一样，是用 luna 写的。
+`read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接触程序之外的东西，所以由运行时提供：`src/std/std.luna` 在它们前面写上 `native`，只声明签名，没有函数体（`native read_line :: String?`）。`concat parts` 也是这样，它把一个字符串数组连接成一个字符串，每个字符串只复制一次。只有标准库可以声明 native 函数。`lines`、`to_int` 和 `to_float` 和库里的其他函数一样，是用 luna 写的。

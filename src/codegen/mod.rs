@@ -12,6 +12,7 @@
 //! a real assembler, and the selector reads like assembly language.
 
 pub mod aarch64;
+pub mod regalloc;
 pub mod x86_64;
 
 use std::fmt::Write;

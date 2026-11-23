@@ -74,10 +74,14 @@ fn render_all(sources: &Sources, diags: &[Diagnostic]) -> String {
         .join("\n")
 }
 
-/// The standard library, written in Luna. It is compiled together with
-/// every program, like the runtime; only the functions a program uses are
-/// compiled to machine code.
-pub const STD_LUNA: &str = include_str!("std.luna");
+/// The standard library, written in Luna, in the files of `src/std` (by
+/// the names messages show). It is compiled together with every program,
+/// like the runtime; only the functions a program uses are compiled to
+/// machine code. Its files are one library: each sees the others' names.
+pub const STD: &[(&str, &str)] = &[
+    ("std.luna", include_str!("std/std.luna")),
+    ("stdd.luna", include_str!("std/stdd.luna")),
+];
 
 /// Reads the files a program links: given a path below the main file's
 /// folder (`entity/try.luna`), its text, or `None` if there is no such file.
@@ -248,17 +252,34 @@ pub fn frontend_files(
         i += 1;
     }
 
-    let std = SourceFile::new("std.luna", STD_LUNA);
-    let std_base = next_base;
+    let std: Vec<(usize, SourceFile)> = STD
+        .iter()
+        .map(|(name, text)| {
+            let base = next_base;
+            next_base += text.len() + 1;
+            (base, SourceFile::new(*name, *text))
+        })
+        .collect();
     let mut all: Vec<(usize, &SourceFile)> = files.iter().map(|f| (f.base, &f.source)).collect();
-    all.push((std_base, &std));
+    all.extend(std.iter().map(|(base, f)| (*base, f)));
     let sources = Sources::new(all);
     let fail = |diags: &[Diagnostic]| CompileError {
         message: render_all(&sources, diags),
     };
-    let std_tokens = lexer::lex_at(&std.text, std_base).map_err(|d| fail(&[d]))?;
-    let mut library = parser::parse(std_tokens).map_err(|d| fail(&[d]))?;
+    // The library's files, as one program.
+    let mut library = ast::Program {
+        links: Vec::new(),
+        trails: Vec::new(),
+        defs: Vec::new(),
+    };
+    for (base, file) in &std {
+        let tokens = lexer::lex_at(&file.text, *base).map_err(|d| fail(&[d]))?;
+        let part = parser::parse(tokens).map_err(|d| fail(&[d]))?;
+        library.trails.extend(part.trails);
+        library.defs.extend(part.defs);
+    }
     intrinsics(&mut library);
+    let in_library = |span: Span| std.iter().any(|(base, _)| sources.in_file(span, *base));
     // A main file's own definition of a name replaces the library's (all
     // of its definitions of that name) for the main file. The library
     // keeps using its own: those definitions get a name no program can
@@ -275,8 +296,24 @@ pub fn frontend_files(
         .filter(|n| own.contains(n.as_str()))
         .map(|n| (n.clone(), format!("std.{n}")))
         .collect();
+    // The same for a trail: the library's own `Entry` becomes `std.Entry`
+    // when the main file defines an `Entry`.
+    let own_trails: HashSet<&str> = files[0]
+        .program
+        .trails
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    let mut global_renames = renames.clone();
+    for trail in &mut library.trails {
+        if !hir::embedded_trail(&trail.name) && own_trails.contains(trail.name.as_str()) {
+            let new = format!("std.{}", trail.name);
+            global_renames.insert(trail.name.clone(), new.clone());
+            trail.name = new;
+        }
+    }
     for def in &mut library.defs {
-        ast::rename_globals(def, &renames);
+        ast::rename_globals(def, &global_renames);
         if let Some(new) = renames.get(&def.name) {
             def.name = new.clone();
         }
@@ -306,7 +343,10 @@ pub fn frontend_files(
     program.defs.extend(library.defs);
     for mut trail in library.trails {
         trail.file = files.len();
-        trail.library = true;
+        // An embedded trail (`Show`, `Int`, ...) has no values of its own;
+        // any other trail of the library (`Entry`) is a trail like the
+        // program's.
+        trail.library = hir::embedded_trail(&trail.name);
         program.trails.push(trail);
     }
     let (hir, warnings) = hir::resolve_files(&program, &names).map_err(|ds| fail(&ds))?;
@@ -314,7 +354,7 @@ pub fn frontend_files(
     artifacts.warnings.extend(
         warnings
             .iter()
-            .filter(|w| w.span.is_none_or(|s| !sources.in_file(s, std_base)))
+            .filter(|w| w.span.is_none_or(|s| !in_library(s)))
             .map(|w| sources.render(w)),
     );
     // Each stage stops the pipeline on error: there is no point type
@@ -324,7 +364,7 @@ pub fn frontend_files(
     artifacts.warnings.extend(
         tir.warnings
             .iter()
-            .filter(|w| w.span.is_none_or(|s| !sources.in_file(s, std_base)))
+            .filter(|w| w.span.is_none_or(|s| !in_library(s)))
             .map(|w| sources.render(w)),
     );
     ownership::check(&tir).map_err(|ds| fail(&ds))?;

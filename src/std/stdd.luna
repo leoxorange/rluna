@@ -1,0 +1,81 @@
+# The second file of the standard library: maps from keys to values.
+#
+# A map is an array of entries in the order of their keys: `[]` is the
+# empty map, and `put`, `get`, `delete` ... keep the order. Written in luna,
+# on top of the first file: finding a key halves the entries to look at
+# each step (O(log n)), and `put` and `delete` move the entries into their
+# new places without copying them (O(n)). Keys are compared with `<`, so
+# they are numbers, strings, or values of a trail that follows Compare.
+# Being an array, a map has `len`, loops go through its entries (`e.key`,
+# `e.value`), and `echo` prints it: `[apple: 3, pear: 5]`.
+
+# One key and its value. The fields hold whatever the program stores in
+# them (see "functions in fields" in the readme: a field declared `Any`
+# holds what is stored in it), so a map's keys and values keep their trails.
+trail Entry follow Show, Copy:
+    key :: Any
+    value :: Any
+    textualize = text key + ": " + text value
+
+# The map `m` (taken) with `key` holding `value`: the entry already there
+# for `key` is replaced, or a new one is put where its key goes.
+put m key value :: Array, Any, Any -> Array =
+    n = len m
+    i = key_position m key
+    found = key_at m i key
+    all = m ++ [Entry {key = key, value = value}]
+    # the new entry (last, at `n`) goes to position `i`; an entry it
+    # replaces goes last, and `take` leaves it out
+    check found:
+        true -> take n (arrange all ([0..i] ++ [n] ++ [i + 1..n] ++ [i]));
+        false -> arrange all ([0..i] ++ [n] ++ [i..n])
+
+# The value `key` holds in the map `m` (a copy), or void if it has none.
+get @m @key :: Array, Any =
+    i = key_position m key
+    check key_at m i key:
+        true -> copy (m !! i).value;
+        false -> void
+
+# Whether the map `m` has an entry for `key`.
+has_key @m @key :: Array, Any -> Boolean = key_at m (key_position m key) key
+
+# The map `m` (taken) without the entry for `key`, if it has one.
+delete m @key :: Array, Any -> Array =
+    i = key_position m key
+    check key_at m i key:
+        true -> [e | j, e in m, j != i];
+        false -> m
+
+# The keys of the map `m` (copies), in order.
+keys @m :: Array -> Array = [copy e.key | e in @m]
+
+# The values of the map `m` (copies), in the order of their keys.
+values @m :: Array -> Array = [copy e.value | e in @m]
+
+# How many entries of the map `m` have a key that comes before `key`: where
+# `key` is, or would go. The positions are found by halving without
+# dividing: the steps are the powers of two up to the length, largest
+# first, and each is taken when the entry it reaches still comes before.
+key_position @m @key :: Array, Any -> Int =
+    n = len m
+    steps = [1]
+    loop round in [0..infinite]:
+        last_step = at steps (len steps - 1)
+        if last_step + last_step > n:
+            over
+        steps = steps ++ [last_step + last_step]
+    position = 0
+    loop step in reverse steps:
+        if position + step <= n && comes_before (m !! (position + step - 1)).key key:
+            position = position + step
+    position
+
+# Whether the entry at position `i` of the map `m` is the one for `key`.
+key_at @m i @key :: Array, Int, Any -> Boolean = same_key (m !! i).key key
+
+# Whether `x` (a key of an entry, which may be void past the end) is the
+# key `y`: neither comes before the other.
+same_key @x @y = check x:
+    void -> false;
+    else -> !(x < y) && !(y < x)

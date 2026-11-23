@@ -122,7 +122,7 @@ chars = [c | c in "héllo"] # ["h", "é", "l", "l", "o"]：字串是字元的序
 head (x:xs) = x
 head [] = void
 ```
-(x:xs) 是一種特殊的參數模式，比對至少有一個元素的陣列：x 代表第一個元素，xs 代表剩下的部分。如果陣列只有一個元素，xs 就是 `[]`。你也可以寫 (x:y:xs)：x 仍然代表第一個，y 代表第二個，xs 代表剩下的部分。
+(x:xs) 是一種特殊的參數模式，比對至少有一個元素的陣列：x 代表第一個元素，xs 代表剩下的部分。如果陣列只有一個元素，xs 就是 `[]`。你也可以寫 (x:y:xs)：x 仍然代表第一個，y 代表第二個，xs 代表剩下的部分。拆開陣列不複製任何東西：元素移動到 x 和 y 中，xs 是同一個陣列剩下的部分，就在原來的位置，所以用 (x:xs) 走訪一個很長的陣列的函式，每個元素只花一步。
 
 head [] 比對空陣列，什麼也不做。
 
@@ -450,7 +450,7 @@ trail 描述一類值：它包含什麼，以及它能做什麼。luna 沒有其
 - Void（類似其他語言中的 null）
 - Function（作為值使用的函式，見「函式作為值」）
 
-所有持有值的內建 trail 都遵循 Copy，除了 Function 以外都遵循 Show（函式印出來是 `Function`），數字和字串還遵循 Compare；陣列在它的元素遵循這些 trail 時也遵循它們。這些 trail 是用 luna 寫在標準函式庫（`src/std.luna`）裡的：每個 trail 要求什麼（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及內建的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。內建的值本身是機器值，由編譯器給出它們的函式，所以整數和浮點數仍然可以混合運算：`1 + 0.5` 是 1.5，因為它們都是數字。
+所有持有值的內建 trail 都遵循 Copy，除了 Function 以外都遵循 Show（函式印出來是 `Function`），數字和字串還遵循 Compare；陣列在它的元素遵循這些 trail 時也遵循它們。這些 trail 是用 luna 寫在標準函式庫（`src/std/std.luna`）裡的：每個 trail 要求什麼（`trail Compare:` 要求 `compare @other :: Self -> Int`），以及內建的值遵循哪些 trail（`trail Int follow Numeric, Copy:`）。內建的值本身是機器值，由編譯器給出它們的函式，所以整數和浮點數仍然可以混合運算：`1 + 0.5` 是 1.5，因為它們都是數字。
 
 ```
 sum a b :: Numeric, Numeric -> Numeric = a + b + 5 # 正確
@@ -500,7 +500,7 @@ main =
 這定義了一個 trail Fruit，回傳型別就是 Fruit。
 
 - **值。** `Fruit {name = "orange"}` 在任何地方都能建立一個 Fruit。單獨的 `{...}` 只能用在它的 trail 已知的地方：宣告的回傳 trail（`-> Fruit`，例如 `buy`）、宣告為 `:: Fruit` 的參數，或是宣告為 `test :: Fruit = {...}` 的全域符號。沒有預設值的欄位必須給出；給出 trail 中沒有的欄位，或是給出 trail 不對的值，都是錯誤。`Fruit {}` 使用所有預設值。
-- **欄位。** `t.name` 讀取一個欄位。和 `a !! i` 一樣，它給出的是欄位本身，仍然在 `t` 裡面：你可以讀取它，想保留它就要複製（`copy t.name`）。
+- **欄位。** `t.name` 讀取一個欄位。和 `a !! i` 一樣，它給出的是欄位本身，仍然在 `t` 裡面：你可以讀取它，想保留它就要複製（`copy t.name`）。用不說明值是什麼的 trail 宣告的欄位，例如 `Any`、`Array` 或 `[Any]`，持有程式存進去的東西：對於 `v :: Any`，`Box {v = 5}` 和 `Box {v = Fruit {...}}` 讓 `v` 成為 `Int` 或 `Fruit`，`b.v.name` 可以使用。程式中每個 `Box` 存進這種欄位的值，一次只能有一個 trail（`Fruit` 和 `Shop` 同時出現是錯誤）。
 - **有預設值的欄位和沒有參數的函式是同一回事。** `peel :: Boolean = false` 和 `textualize = copy name` 都是一個名字加上一個值。這個值可以依名字使用其他欄位，這些欄位是借用的（想保留一個就要複製：`textualize = copy name`），並在建立值的時候、在它用到的欄位之後計算；`Fruit {...}` 也可以給出它自己的（`Fruit {name = "kiwi", textualize = "a kiwi"}`）。
 - **follow。** `trail Apple follow Fruit:` 讓 Apple 擁有 Fruit 的欄位和函式，再加上它自己的，而且在參數或回傳值宣告為 `:: Fruit` 的地方都可以給出 Apple。（宣告為 `Fruit` 的欄位或陣列目前只能裝 Fruit：見「一次一種 trail」。）一個 trail 可以遵循多個 trail：`trail Box follow Show, Compare:`。
 - **trail 作為參數。** `print any :: Show -> Void` 接受任何 trail 遵循 Show 的值；這個函式會為它用到的每個 trail 各編譯一次。
@@ -587,7 +587,7 @@ main =
 ```
 
 - 右邊的 trail 和簽名裡的寫法一樣：內建 trail（`Int`、`Numeric`、`Show`、`Iterable` 等）、程式定義的 trail（`Fruit`，或來自連結檔案的 `food.Fruit`）、陣列（`[Int]`）或者 maybe 型別（`Int?`）。
-- 一個值遵循它自己的 trail，以及這個 trail 遵循的所有 trail，正如它的 `follow` 那一行（內建的 trail 則是 `src/std.luna`）所寫的。陣列在它的元素被宣告為 `T` 時才遵循 `[T]`，而不是剛好都是 `T` 的時候：`[1, 2] :? [Numeric]` 為 true，但一個 `Int?` 陣列即使裡面沒有 void，也不是 `:? [Int]`。
+- 一個值遵循它自己的 trail，以及這個 trail 遵循的所有 trail，正如它的 `follow` 那一行（內建的 trail 則是 `src/std/std.luna`）所寫的。陣列在它的元素被宣告為 `T` 時才遵循 `[T]`，而不是剛好都是 `T` 的時候：`[1, 2] :? [Numeric]` 為 true，但一個 `Int?` 陣列即使裡面沒有 void，也不是 `:? [Int]`。
 - 對大多數的值，編譯器就知道答案。只有可能屬於幾種 trail 的值，例如上面的 `Int?`，或者一個給出字串或數字的 `check`，才在程式執行時檢測。
 - `:?` 只讀取這個值，和 `==` 一樣：`s :? String` 之後，`s` 仍然可以使用。
 - `:?` 的優先順序和 `==` 相同，也不能和它連寫：`x + 1 :? Int` 檢測的是 `x + 1`，而 `x :? Int == true` 需要加括號。
@@ -643,7 +643,7 @@ echo pred 5 # 得到 4
 
 ## 第 2 章 內建值與函式
 
-有了數值、字串和陣列，我們還需要一些函式來幫我們做更多事情。它們是用 luna 自己寫的，在標準函式庫裡（`src/std.luna`，見第 4 章），建立在編譯器提供的幾個基本操作之上：
+有了數值、字串和陣列，我們還需要一些函式來幫我們做更多事情。它們是用 luna 自己寫的，在標準函式庫裡（`src/std/std.luna`，見第 4 章），建立在編譯器提供的幾個基本操作之上：
 ```
 a = [1, 2, 3]
 hi = "hello"
@@ -677,7 +677,7 @@ at 和 `!!` 一樣給出某個位置上的元素，但位置超出範圍時會�
 
 這些函式只讀取交給它們的東西（是借用的），給出的是副本：`head names` 是第一個名字的副本，`names` 自己的元素一個不少。所以元素必須遵循 Copy。`!!` 給出的則是元素本身（見第 3 章）。
 
-`len`、`slice`、`at` 和 `copy` 是只有機器才能對內建值做的少數幾件事，所以由編譯器提供。`src/std.luna` 把它們宣告為內建 trail 的 `native` 函式，其中 `Self` 是值本身的型別，`Element` 是它的元素的型別（字串的元素是字串）；其餘的一切都是在它們之上用 luna 寫的：
+`len`、`slice`、`at` 和 `copy` 是只有機器才能對內建值做的少數幾件事，所以由編譯器提供。`src/std/std.luna` 把它們宣告為內建 trail 的 `native` 函式，其中 `Self` 是值本身的型別，`Element` 是它的元素的型別（字串的元素是字串）；其餘的一切都是在它們之上用 luna 寫的：
 ```
 trail Array follow Show, Copy, Iterable:
     native len :: Int
@@ -788,7 +788,7 @@ main =
 
 ## 第 4 章 標準函式庫
 
-這些函式是用 luna 本身寫的（`src/std.luna`），會跟每個程式一起編譯；只有程式用到的函式才會進入可執行檔。如果程式定義了同名的函式，就會改用它自己的定義。
+這些函式是用 luna 本身寫的（`src/std/std.luna`），會跟每個程式一起編譯；只有程式用到的函式才會進入可執行檔。如果程式定義了同名的函式，就會改用它自己的定義。
 
 | 函式 | 結果 | 它的陣列或字串 |
 |---|---|---|
@@ -834,6 +834,32 @@ main =
 
 比較值的函式（`max`、`min`、`maximum`、`minimum`、`contains`、`count`、`index_of`、`remove`）適用於每個遵循 Compare 的 trail，包括程式自己定義的：`max (Money {cents = 150}) (Money {cents = 999})`。把數字加起來的函式（`sum`、`product`、`average`、`abs`）從 0 或 1 開始，所以它們用於內建的數字。
 
+### 映射
+
+映射（map）給它的每個鍵一個值。它是用 luna 寫的（`src/std/stdd.luna`），是一個依鍵的順序排列的項目陣列，所以 `[]` 就是空映射：
+```
+main =
+    stock = put (put (put [] "pear" 5) "apple" 3) "fig" 1
+    echo stock # [apple: 3, fig: 1, pear: 5]
+    echo get stock "apple" # 3
+    echo get stock "kiwi" # void
+    stock = delete stock "fig"
+    loop e in @stock:
+        echo (e.key + " " + e.value.textualize)
+```
+
+| 函式 | 結果 | 它的映射 |
+|---|---|---|
+| `put m key value` | `key` 持有 `value` 的映射：取代 `key` 原來的項目，或是在它的鍵所在的位置放入新項目 | 拿走 |
+| `get m key` | `key` 持有的值（副本），沒有則為 void | 借用 |
+| `has_key m key` | `m` 是否有 `key` 的項目 | 借用 |
+| `delete m key` | 去掉 `key` 的項目後的映射 | 拿走 |
+| `keys m`、`values m` | 依鍵的順序排列的鍵、值（副本） | 借用 |
+
+每個項目都是一個 `Entry {key = ..., value = ...}`，這是函式庫裡的一個 trail，遵循 Show（`echo` 印出 `key: value`）和 Copy。映射是陣列，所以它有 `len`，迴圈和列表推導式會走訪它的項目。鍵用 `<` 比較：數字、字串，或是遵循 Compare 的 trail 的值。尋找一個鍵時，每一步都把要看的項目減半（O(log n)）；`put` 和 `delete` 把項目移動到新位置，不複製它們（O(n)）。定義了自己的 `Entry` 的程式使用它自己的，函式庫保留函式庫的那個。
+
+目前，`Entry` 的欄位持有程式中所有映射存進去的一切（見第 1 章的「欄位」）。數字和字串的映射可以在一個程式裡混用，但如果程式的映射持有 trail 的值，它的所有映射應該使用同樣種類的鍵和值。
+
 ### 輸入與輸出
 
 程式用下面這些函式讀取輸入、參數和檔案，以及寫入檔案：
@@ -877,4 +903,4 @@ main =
 ```
 `lunac sum.luna -r -- a.txt b.txt` 會編譯它，並帶著參數 `a.txt` 和 `b.txt` 執行它。
 
-`read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接觸程式之外的東西，所以由執行環境提供：`src/std.luna` 在它們前面寫上 `native`，只宣告簽名，沒有函式本體（`native read_line :: String?`）。`concat parts` 也是這樣，它把一個字串陣列串接成一個字串，每個字串只複製一次。只有標準函式庫可以宣告 native 函式。`lines`、`to_int` 和 `to_float` 和函式庫裡的其他函式一樣，是用 luna 寫的。
+`read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接觸程式之外的東西，所以由執行環境提供：`src/std/std.luna` 在它們前面寫上 `native`，只宣告簽名，沒有函式本體（`native read_line :: String?`）。`concat parts` 也是這樣，它把一個字串陣列串接成一個字串，每個字串只複製一次。只有標準函式庫可以宣告 native 函式。`lines`、`to_int` 和 `to_float` 和函式庫裡的其他函式一樣，是用 luna 寫的。
