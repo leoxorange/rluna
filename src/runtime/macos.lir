@@ -197,3 +197,61 @@ entry:
   %ok = call i64 @libSystem.munmap(%p, %size)
   ret
 }
+
+; ---------------------------------------------------------------------------
+; Windows on the desktop (see gui.lir): not written for macOS yet. A
+; program that opens a window stops with a message; the drawing in
+; gui.lir is the same for every system, so only these functions are
+; missing (AppKit through the Objective-C runtime, in libobjc).
+; ---------------------------------------------------------------------------
+
+data @rt.s_no_gui = { i64 48, bytes "GuiError: windows are not supported on macOS yet" }
+
+func @rt.no_gui() {
+entry:
+  %msg = addr @rt.s_no_gui
+  call void @rt.fatal(%msg)
+  unreachable
+}
+
+func @rt.sys_window_open(%win: i64, %title: i64, %w: i64, %h: i64) -> i64 {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}
+
+func @rt.sys_window_pump(%win: i64, %timeout: i64) {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}
+
+func @rt.sys_window_present(%win: i64) {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}
+
+func @rt.sys_window_close(%win: i64) {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}
+
+func @rt.sys_text_draw(%win: i64, %x: i64, %y: i64, %s: i64, %size: i64, %color: i64) {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}
+
+func @rt.sys_text_width(%s: i64, %size: i64) -> i64 {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}
+
+func @rt.sys_clock() -> i64 {
+entry:
+  call void @rt.no_gui()
+  unreachable
+}

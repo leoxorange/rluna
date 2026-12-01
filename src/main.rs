@@ -23,6 +23,9 @@ Options:
                       asm   machine code listing    (<name>.asm)
   -r, --run         Run the program after compiling it, with the
                     arguments after `--`
+  --console         Keep the console of a program that opens windows
+                    (on Windows such a program is otherwise built
+                    without one, like other GUI programs)
   -h, --help        Show this help
   -V, --version     Show the compiler version
 ";
@@ -35,6 +38,7 @@ struct Options {
     emit_ir: bool,
     emit_asm: bool,
     run: bool,
+    console: bool,
     /// What `--run` gives the program: everything after `--`.
     program_args: Vec<String>,
 }
@@ -50,6 +54,7 @@ fn parse_args() -> Result<Option<Options>, String> {
         emit_ir: false,
         emit_asm: false,
         run: false,
+        console: false,
         program_args: Vec::new(),
     };
     while let Some(arg) = args.next() {
@@ -64,6 +69,7 @@ fn parse_args() -> Result<Option<Options>, String> {
             }
             "-o" => opts.output = Some(args.next().ok_or("`-o` needs a path")?.into()),
             "-r" | "--run" => opts.run = true,
+            "--console" => opts.console = true,
             "--" => {
                 opts.program_args = args.by_ref().collect();
                 if !opts.run {
@@ -145,6 +151,7 @@ fn run() -> Result<ExitCode, String> {
         want_asm: opts.emit_asm,
         name: &name,
         files: Some(&load),
+        console: opts.console,
     };
     let artifacts = match driver::compile(input, &compile_opts) {
         Ok(a) => a,

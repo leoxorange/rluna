@@ -43,6 +43,15 @@ entry:
   %err = call i64 @kernel32.GetStdHandle(%err_id)
   %err_slot = addr @rt.stderr
   store i64 %err_slot, 0, %err
+  ; A program of the GUI subsystem has no output handles of its own
+  ; unless whoever started it gave it some (a pipe, a file).
+  %no_handle = iconst 0
+  %no_out = icmp eq %out, %no_handle
+  br %no_out, console, stack
+console:
+  call void @rt.win_console()
+  jmp stack
+stack:
   ; The stack is reserved from `low` up to `high`.
   %low = alloca 8
   %high = alloca 8
@@ -260,5 +269,855 @@ entry:
   %zero = iconst 0
   %mem_release = iconst 32768
   %ok = call i64 @kernel32.VirtualFree(%p, %zero, %mem_release)
+  ret
+}
+
+; ---------------------------------------------------------------------------
+; Windows on the desktop (see gui.lir for what this layer gives)
+; ---------------------------------------------------------------------------
+;
+; A window is a Win32 window (user32.dll) of the class "LunaWindow". Its
+; pixels are a DIB section (gdi32.dll): a bitmap whose memory the program
+; writes directly, selected into a memory device context so that GDI can
+; draw text into the very same pixels. Showing them is one BitBlt.
+;
+; Windows calls @rt.wndproc for everything that happens to a window, from
+; inside DispatchMessageW (or from its own loop while the user moves or
+; resizes the window), and it turns those messages into events. Only the
+; runtime is called back, never the program: the program asks for the
+; next event (@rt.gui_wait), so its listeners run in its own loop.
+;
+; The fields of a window record that belong to this layer:
+;   128 HWND     136 the memory DC     144 the DIB section
+;   152 the bitmap the memory DC had at first (given back before deleting it)
+;   160 a high surrogate waiting for its low half (WM_CHAR gives UTF-16)
+;
+; Key codes: the codes gui.lir lists are Windows' virtual-key codes, so
+; they need no translation here.
+
+extern @user32.RegisterClassExW(i64) -> i64
+extern @user32.CreateWindowExW(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @user32.DefWindowProcW(i64, i64, i64, i64) -> i64
+extern @user32.ShowWindow(i64, i64) -> i64
+extern @user32.DestroyWindow(i64) -> i64
+extern @user32.PeekMessageW(i64, i64, i64, i64, i64) -> i64
+extern @user32.TranslateMessage(i64) -> i64
+extern @user32.DispatchMessageW(i64) -> i64
+extern @user32.MsgWaitForMultipleObjectsEx(i64, i64, i64, i64, i64) -> i64
+extern @user32.GetWindowLongPtrW(i64, i64) -> i64
+extern @user32.SetWindowLongPtrW(i64, i64, i64) -> i64
+extern @user32.BeginPaint(i64, i64) -> i64
+extern @user32.EndPaint(i64, i64) -> i64
+extern @user32.GetDC(i64) -> i64
+extern @user32.ReleaseDC(i64, i64) -> i64
+extern @user32.LoadCursorW(i64, i64) -> i64
+extern @user32.LoadIconW(i64, i64) -> i64
+extern @user32.AdjustWindowRectEx(i64, i64, i64, i64) -> i64
+extern @user32.GetClientRect(i64, i64) -> i64
+extern @user32.SetCapture(i64) -> i64
+extern @user32.ReleaseCapture() -> i64
+extern @user32.ScreenToClient(i64, i64) -> i64
+extern @user32.SetProcessDpiAwarenessContext(i64) -> i64
+extern @user32.GetDpiForSystem() -> i64
+extern @user32.GetDpiForWindow(i64) -> i64
+extern @user32.AdjustWindowRectExForDpi(i64, i64, i64, i64, i64) -> i64
+extern @user32.SetWindowPos(i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @gdi32.CreateCompatibleDC(i64) -> i64
+extern @gdi32.CreateDIBSection(i64, i64, i64, i64, i64, i64) -> i64
+extern @gdi32.SelectObject(i64, i64) -> i64
+extern @gdi32.DeleteObject(i64) -> i64
+extern @gdi32.DeleteDC(i64) -> i64
+extern @gdi32.BitBlt(i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @gdi32.CreateFontW(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @gdi32.SetTextColor(i64, i64) -> i64
+extern @gdi32.SetBkMode(i64, i64) -> i64
+extern @gdi32.ExtTextOutW(i64, i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @gdi32.GetTextExtentPoint32W(i64, i64, i64, i64) -> i64
+extern @gdi32.GdiFlush() -> i64
+extern @kernel32.GetModuleHandleW(i64) -> i64
+extern @kernel32.GetTickCount64() -> i64
+extern @kernel32.AttachConsole(i64) -> i64
+
+; 1 once the window class is registered
+data @rt.win_class = { i64 0 }
+; the window record CreateWindowExW is making: its first messages come
+; before it can be found through the HWND
+data @rt.win_creating = { i64 0 }
+; a device context for measuring text without a window
+data @rt.text_dc = { i64 0 }
+; fonts made so far, by size: 16 entries of { size, HFONT }
+data @rt.fonts = { zero 256 }
+; UTF-16 strings, ending with a 0
+data @rt.w_class = { bytes "L\0u\0n\0a\0W\0i\0n\0d\0o\0w\0\0\0" }
+data @rt.w_font = { bytes "S\0e\0g\0o\0e\0 \0U\0I\0\0\0" }
+data @rt.w_conout = { bytes "C\0O\0N\0O\0U\0T\0$\0\0\0" }
+
+; A program built for the GUI subsystem gets no console. Started from a
+; terminal, it writes to that terminal's console, if it can attach to it.
+func @rt.win_console() {
+entry:
+  %zero = iconst 0
+  %mask = iconst 4294967295
+  %parent = iconst 4294967295
+  %r = call i64 @kernel32.AttachConsole(%parent)
+  %ok = and %r, %mask
+  %failed = icmp eq %ok, %zero
+  br %failed, done, attached
+attached:
+  %name = addr @rt.w_conout
+  %read_write = iconst 3221225472
+  %share = iconst 3
+  %open_existing = iconst 3
+  %h = call i64 @kernel32.CreateFileW(%name, %read_write, %share, %zero, %open_existing, %zero, %zero)
+  %bad = iconst -1
+  %no = icmp eq %h, %bad
+  br %no, done, use
+use:
+  %out_slot = addr @rt.stdout
+  store i64 %out_slot, 0, %h
+  %err_slot = addr @rt.stderr
+  store i64 %err_slot, 0, %h
+  ret
+done:
+  ret
+}
+
+; The low and high 32 bits of %v, and bits 0-15 and 16-31, as signed numbers.
+func @rt.win_lo32(%v: i64) -> i64 {
+entry:
+  %thirty_two = iconst 32
+  %up = shl %v, %thirty_two
+  %r = sar %up, %thirty_two
+  ret %r
+}
+
+func @rt.win_hi32(%v: i64) -> i64 {
+entry:
+  %thirty_two = iconst 32
+  %r = sar %v, %thirty_two
+  ret %r
+}
+
+func @rt.win_lo16(%v: i64) -> i64 {
+entry:
+  %forty_eight = iconst 48
+  %up = shl %v, %forty_eight
+  %r = sar %up, %forty_eight
+  ret %r
+}
+
+func @rt.win_hi16(%v: i64) -> i64 {
+entry:
+  %thirty_two = iconst 32
+  %forty_eight = iconst 48
+  %up = shl %v, %thirty_two
+  %r = sar %up, %forty_eight
+  ret %r
+}
+
+; Two signed 32-bit numbers packed the way Windows lays out a POINT, or
+; the halves of a RECT: %lo first.
+func @rt.win_pack(%lo: i64, %hi: i64) -> i64 {
+entry:
+  %mask = iconst 4294967295
+  %thirty_two = iconst 32
+  %low = and %lo, %mask
+  %high = shl %hi, %thirty_two
+  %r = or %high, %low
+  ret %r
+}
+
+; The UTF-16 form of string %s, with a 0 after it, as a new object; the
+; number of UTF-16 units (without the 0) goes to %count.
+func @rt.wide(%s: i64, %count: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %eight = iconst 8
+  %len = load i64 %s, 0
+  %utf8 = iadd %s, %eight
+  ; a UTF-8 byte never becomes more than one UTF-16 unit, plus the 0
+  %units = iadd %len, %one
+  %size = imul %units, %two
+  %wide = call i64 @rt.alloc(%size)
+  %cp_utf8 = iconst 65001
+  %r = call i64 @kernel32.MultiByteToWideChar(%cp_utf8, %zero, %utf8, %len, %wide, %len)
+  %mask = iconst 4294967295
+  %n = and %r, %mask
+  %end_off = imul %n, %two
+  %end = iadd %wide, %end_off
+  store u8 %end, 0, %zero
+  store u8 %end, 1, %zero
+  store i64 %count, 0, %n
+  ret %wide
+}
+
+func @rt.sys_window_open(%win: i64, %title: i64, %w: i64, %h: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %mask = iconst 4294967295
+  %hinst = call i64 @kernel32.GetModuleHandleW(%zero)
+  %class = addr @rt.w_class
+  %registered_slot = addr @rt.win_class
+  %registered = load i64 %registered_slot, 0
+  %need = icmp eq %registered, %zero
+  br %need, register, create
+register:
+  ; WNDCLASSEXW: cbSize and style (0), the window procedure, hInstance,
+  ; the standard icon and arrow cursor, and the class name
+  %wc = alloca 80
+  store i64 %wc, 16, %zero
+  store i64 %wc, 48, %zero
+  store i64 %wc, 56, %zero
+  %cb_size = iconst 80
+  store i64 %wc, 0, %cb_size
+  %proc = addr @rt.wndproc
+  store i64 %wc, 8, %proc
+  store i64 %wc, 24, %hinst
+  %standard = iconst 32512
+  %icon = call i64 @user32.LoadIconW(%zero, %standard)
+  store i64 %wc, 32, %icon
+  %cursor = call i64 @user32.LoadCursorW(%zero, %standard)
+  store i64 %wc, 40, %cursor
+  store i64 %wc, 64, %class
+  store i64 %wc, 72, %icon
+  %atom = call i64 @user32.RegisterClassExW(%wc)
+  %atom_mask = iconst 65535
+  %atom16 = and %atom, %atom_mask
+  %no_class = icmp eq %atom16, %zero
+  br %no_class, fail, registered_now
+registered_now:
+  store i64 %registered_slot, 0, %one
+  ; Windows scales the pixels of a program that does not say it can draw
+  ; for every screen itself, which blurs them; this one can (see
+  ; @rt.gui_scale). -4: per monitor, version 2. Ignored if already set.
+  %per_monitor = iconst -4
+  %aware = call i64 @user32.SetProcessDpiAwarenessContext(%per_monitor)
+  jmp create
+create:
+  ; the size of the whole window whose client area is w x h
+  %rect = alloca 16
+  store i64 %rect, 0, %zero
+  %dpi_raw = call i64 @user32.GetDpiForSystem()
+  %dpi = and %dpi_raw, %mask
+  call void @rt.win_dpi(%dpi)
+  %pw = call i64 @rt.gui_up(%w)
+  %ph = call i64 @rt.gui_up(%h)
+  %corner = call i64 @rt.win_pack(%pw, %ph)
+  store i64 %rect, 8, %corner
+  %style = iconst 13565952
+  %adjusted = call i64 @user32.AdjustWindowRectExForDpi(%rect, %style, %zero, %zero, %dpi)
+  %lt = load i64 %rect, 0
+  %rb = load i64 %rect, 8
+  %left = call i64 @rt.win_lo32(%lt)
+  %top = call i64 @rt.win_hi32(%lt)
+  %right = call i64 @rt.win_lo32(%rb)
+  %bottom = call i64 @rt.win_hi32(%rb)
+  %outer_w = isub %right, %left
+  %outer_h = isub %bottom, %top
+  %creating = addr @rt.win_creating
+  store i64 %creating, 0, %win
+  %count = alloca 8
+  %wide_title = call i64 @rt.wide(%title, %count)
+  %use_default = iconst 2147483648
+  %hwnd = call i64 @user32.CreateWindowExW(%zero, %class, %wide_title, %style, %use_default, %use_default, %outer_w, %outer_h, %zero, %zero, %hinst, %zero)
+  call void @rt.free(%wide_title)
+  store i64 %creating, 0, %zero
+  %no_window = icmp eq %hwnd, %zero
+  br %no_window, fail, made
+made:
+  store i64 %win, 128, %hwnd
+  %userdata = iconst -21
+  %old = call i64 @user32.SetWindowLongPtrW(%hwnd, %userdata, %win)
+  %dc = call i64 @gdi32.CreateCompatibleDC(%zero)
+  store i64 %win, 136, %dc
+  ; the client area may differ a little from what was asked for
+  %client = alloca 16
+  %got = call i64 @user32.GetClientRect(%hwnd, %client)
+  %crb = load i64 %client, 8
+  %cw_raw = call i64 @rt.win_lo32(%crb)
+  %ch_raw = call i64 @rt.win_hi32(%crb)
+  %cw = call i64 @rt.imax(%cw_raw, %one)
+  %ch = call i64 @rt.imax(%ch_raw, %one)
+  %window_dpi_raw = call i64 @user32.GetDpiForWindow(%hwnd)
+  %window_dpi = and %window_dpi_raw, %mask
+  call void @rt.win_dpi(%window_dpi)
+  %ok = call i64 @rt.win_pixels(%win, %cw, %ch)
+  %no_pixels = icmp eq %ok, %zero
+  br %no_pixels, undo, show
+undo:
+  %destroyed = call i64 @user32.DestroyWindow(%hwnd)
+  %deleted = call i64 @gdi32.DeleteDC(%dc)
+  ret %zero
+show:
+  %sw_show = iconst 5
+  %shown = call i64 @user32.ShowWindow(%hwnd, %sw_show)
+  ret %one
+fail:
+  ret %zero
+}
+
+; Give the window new pixels, w x h: a top-down 32-bit DIB section. What
+; the old pixels showed is kept where it fits, and the rest is filled with
+; the background. 1 if it worked.
+func @rt.win_pixels(%win: i64, %w: i64, %h: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  ; BITMAPINFOHEADER: biSize 40, biWidth, biHeight (negative: top-down),
+  ; biPlanes 1, biBitCount 32, and zeros (BI_RGB, no palette)
+  %bmi = alloca 48
+  store i64 %bmi, 16, %zero
+  store i64 %bmi, 24, %zero
+  store i64 %bmi, 32, %zero
+  store i64 %bmi, 40, %zero
+  %header_size = iconst 40
+  %first = call i64 @rt.win_pack(%header_size, %w)
+  store i64 %bmi, 0, %first
+  %neg_h = isub %zero, %h
+  %planes_bits = iconst 2097153
+  %second = call i64 @rt.win_pack(%neg_h, %planes_bits)
+  store i64 %bmi, 8, %second
+  %slot = alloca 8
+  store i64 %slot, 0, %zero
+  %dc = load i64 %win, 136
+  %dib = call i64 @gdi32.CreateDIBSection(%dc, %bmi, %zero, %slot, %zero, %zero)
+  %failed = icmp eq %dib, %zero
+  br %failed, fail, made
+made:
+  %pixels = load i64 %slot, 0
+  %old_pixels = load i64 %win, 0
+  %old_w = load i64 %win, 8
+  %old_h = load i64 %win, 16
+  %rows = call i64 @rt.imin(%h, %old_h)
+  %cols = call i64 @rt.imin(%w, %old_w)
+  %row_bytes = shl %cols, %two
+  %new_stride = shl %w, %two
+  %old_stride = shl %old_w, %two
+  jmp copy(%zero)
+copy(%y: i64):
+  %more = icmp slt %y, %rows
+  br %more, copy_row, copied
+copy_row:
+  %new_off = imul %y, %new_stride
+  %dst = iadd %pixels, %new_off
+  %old_off = imul %y, %old_stride
+  %src = iadd %old_pixels, %old_off
+  call void @rt.memcpy(%dst, %src, %row_bytes)
+  %y_next = iadd %y, %one
+  jmp copy(%y_next)
+copied:
+  %previous = call i64 @gdi32.SelectObject(%dc, %dib)
+  %old_dib = load i64 %win, 144
+  %first_time = icmp eq %old_dib, %zero
+  br %first_time, keep_first, delete_old
+keep_first:
+  store i64 %win, 152, %previous
+  jmp swapped
+delete_old:
+  %deleted = call i64 @gdi32.DeleteObject(%old_dib)
+  jmp swapped
+swapped:
+  store i64 %win, 144, %dib
+  call void @rt.gui_set_pixels(%win, %pixels, %w, %h)
+  %bg = load i64 %win, 56
+  %right_w = isub %w, %cols
+  call void @rt.gui_fill_rect(%win, %cols, %zero, %right_w, %h, %bg)
+  %below_h = isub %h, %rows
+  call void @rt.gui_fill_rect(%win, %zero, %rows, %cols, %below_h, %bg)
+  ret %one
+fail:
+  ret %zero
+}
+
+; The window procedure: Windows calls it with a message for a window.
+func @rt.wndproc(%hwnd: i64, %msg_raw: i64, %wp: i64, %lp: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %three = iconst 3
+  %four = iconst 4
+  %five = iconst 5
+  %six = iconst 6
+  %seven = iconst 7
+  %eight = iconst 8
+  %nine = iconst 9
+  %mask = iconst 4294967295
+  ; the message is a UINT: the high half of its register is not defined
+  %msg = and %msg_raw, %mask
+  %userdata = iconst -21
+  %known = call i64 @user32.GetWindowLongPtrW(%hwnd, %userdata)
+  %unknown = icmp eq %known, %zero
+  br %unknown, adopt, have(%known)
+adopt:
+  %creating_slot = addr @rt.win_creating
+  %creating = load i64 %creating_slot, 0
+  %none = icmp eq %creating, %zero
+  br %none, default, attach
+attach:
+  %prev = call i64 @user32.SetWindowLongPtrW(%hwnd, %userdata, %creating)
+  store i64 %creating, 128, %hwnd
+  jmp have(%creating)
+have(%win: i64):
+  %wm_close = iconst 16
+  %is_close = icmp eq %msg, %wm_close
+  br %is_close, close, not_close
+not_close:
+  %wm_paint = iconst 15
+  %is_paint = icmp eq %msg, %wm_paint
+  br %is_paint, paint, not_paint
+not_paint:
+  %wm_erasebkgnd = iconst 20
+  %is_erase = icmp eq %msg, %wm_erasebkgnd
+  br %is_erase, erased, not_erase
+not_erase:
+  %wm_size = iconst 5
+  %is_size = icmp eq %msg, %wm_size
+  br %is_size, size, not_size
+not_size:
+  %wm_mousemove = iconst 512
+  %is_move = icmp eq %msg, %wm_mousemove
+  br %is_move, mouse_move, not_move
+not_move:
+  %wm_lbuttondown = iconst 513
+  %is_ldown = icmp eq %msg, %wm_lbuttondown
+  br %is_ldown, mouse_button(%two, %one), not_ldown
+not_ldown:
+  %wm_lbuttonup = iconst 514
+  %is_lup = icmp eq %msg, %wm_lbuttonup
+  br %is_lup, mouse_button(%three, %one), not_lup
+not_lup:
+  %wm_rbuttondown = iconst 516
+  %is_rdown = icmp eq %msg, %wm_rbuttondown
+  br %is_rdown, mouse_button(%two, %two), not_rdown
+not_rdown:
+  %wm_rbuttonup = iconst 517
+  %is_rup = icmp eq %msg, %wm_rbuttonup
+  br %is_rup, mouse_button(%three, %two), not_rup
+not_rup:
+  %wm_mbuttondown = iconst 519
+  %is_mdown = icmp eq %msg, %wm_mbuttondown
+  br %is_mdown, mouse_button(%two, %three), not_mdown
+not_mdown:
+  %wm_mbuttonup = iconst 520
+  %is_mup = icmp eq %msg, %wm_mbuttonup
+  br %is_mup, mouse_button(%three, %three), not_mup
+not_mup:
+  %wm_mousewheel = iconst 522
+  %is_wheel = icmp eq %msg, %wm_mousewheel
+  br %is_wheel, wheel, not_wheel
+not_wheel:
+  %wm_keydown = iconst 256
+  %is_keydown = icmp eq %msg, %wm_keydown
+  br %is_keydown, key_down(%zero), not_keydown
+not_keydown:
+  %wm_syskeydown = iconst 260
+  %is_syskeydown = icmp eq %msg, %wm_syskeydown
+  br %is_syskeydown, key_down(%one), not_syskeydown
+not_syskeydown:
+  %wm_keyup = iconst 257
+  %is_keyup = icmp eq %msg, %wm_keyup
+  br %is_keyup, key_up(%zero), not_keyup
+not_keyup:
+  %wm_syskeyup = iconst 261
+  %is_syskeyup = icmp eq %msg, %wm_syskeyup
+  br %is_syskeyup, key_up(%one), not_syskeyup
+not_syskeyup:
+  %wm_char = iconst 258
+  %is_char = icmp eq %msg, %wm_char
+  br %is_char, char, not_char
+not_char:
+  %wm_dpichanged = iconst 736
+  %is_dpi = icmp eq %msg, %wm_dpichanged
+  br %is_dpi, dpi_changed, default
+dpi_changed:
+  ; moved to a screen of another scale: Windows suggests the new place
+  %dpi_mask = iconst 65535
+  %new_dpi = and %wp, %dpi_mask
+  call void @rt.win_dpi(%new_dpi)
+  %suggested_lt = load i64 %lp, 0
+  %suggested_rb = load i64 %lp, 8
+  %sl = call i64 @rt.win_lo32(%suggested_lt)
+  %st = call i64 @rt.win_hi32(%suggested_lt)
+  %sr = call i64 @rt.win_lo32(%suggested_rb)
+  %sb = call i64 @rt.win_hi32(%suggested_rb)
+  %sw_now = isub %sr, %sl
+  %sh_now = isub %sb, %st
+  %no_z_no_activate = iconst 20
+  %placed = call i64 @user32.SetWindowPos(%hwnd, %zero, %sl, %st, %sw_now, %sh_now, %no_z_no_activate)
+  ; the logical size changed even if the physical one did not
+  %dpw = load i64 %win, 8
+  %dph = load i64 %win, 16
+  call void @rt.gui_push(%win, %nine, %dpw, %dph, %zero)
+  ret %zero
+close:
+  ; the program decides what closing means: it gets an event
+  call void @rt.gui_push(%win, %one, %zero, %zero, %zero)
+  ret %zero
+paint:
+  ; PAINTSTRUCT
+  %ps = alloca 72
+  %pdc = call i64 @user32.BeginPaint(%hwnd, %ps)
+  %mdc = load i64 %win, 136
+  %has_pixels = icmp ne %mdc, %zero
+  br %has_pixels, blit, end_paint
+blit:
+  %pw = load i64 %win, 8
+  %ph = load i64 %win, 16
+  %srccopy = iconst 13369376
+  %blitted = call i64 @gdi32.BitBlt(%pdc, %zero, %zero, %pw, %ph, %mdc, %zero, %zero, %srccopy)
+  jmp end_paint
+end_paint:
+  %ended = call i64 @user32.EndPaint(%hwnd, %ps)
+  ret %zero
+erased:
+  ; the pixels cover the whole client area: nothing to erase, no flicker
+  ret %one
+size:
+  %sw = and %lp, %mask
+  %sw16 = iconst 65535
+  %new_w = and %lp, %sw16
+  %sixteen = iconst 16
+  %lp_high = shr %lp, %sixteen
+  %new_h = and %lp_high, %sw16
+  %sdc = load i64 %win, 136
+  %cur_w = load i64 %win, 8
+  %cur_h = load i64 %win, 16
+  ; nothing to do while the window is being made (no pixels yet), when
+  ; it is minimized (0 x 0), or when the size did not change
+  %no_dc = icmp eq %sdc, %zero
+  %no_w = icmp eq %new_w, %zero
+  %no_h = icmp eq %new_h, %zero
+  %same_w = icmp eq %new_w, %cur_w
+  %same_h = icmp eq %new_h, %cur_h
+  %same = and %same_w, %same_h
+  %skip_a = or %no_dc, %no_w
+  %skip_b = or %no_h, %same
+  %skip = or %skip_a, %skip_b
+  br %skip, done, resize
+resize:
+  %resized = call i64 @rt.win_pixels(%win, %new_w, %new_h)
+  %failed = icmp eq %resized, %zero
+  br %failed, done, resized_event
+resized_event:
+  call void @rt.gui_push(%win, %nine, %new_w, %new_h, %zero)
+  ret %zero
+mouse_move:
+  %mx = call i64 @rt.win_lo16(%lp)
+  %my = call i64 @rt.win_hi16(%lp)
+  call void @rt.gui_push(%win, %four, %mx, %my, %zero)
+  ret %zero
+mouse_button(%kind: i64, %button: i64):
+  %bx = call i64 @rt.win_lo16(%lp)
+  %by = call i64 @rt.win_hi16(%lp)
+  call void @rt.gui_push(%win, %kind, %bx, %by, %button)
+  ; while a button is down, the window gets the mouse even outside it,
+  ; so a drag that leaves the window still ends with a mouse up
+  %is_down = icmp eq %kind, %two
+  br %is_down, capture, release
+capture:
+  %captured = call i64 @user32.SetCapture(%hwnd)
+  ret %zero
+release:
+  %released = call i64 @user32.ReleaseCapture()
+  ret %zero
+wheel:
+  %delta = call i64 @rt.win_hi16(%wp)
+  ; the wheel's position is on the screen: make it the window's
+  %sx = call i64 @rt.win_lo16(%lp)
+  %sy = call i64 @rt.win_hi16(%lp)
+  %pt = alloca 8
+  %screen = call i64 @rt.win_pack(%sx, %sy)
+  store i64 %pt, 0, %screen
+  %converted = call i64 @user32.ScreenToClient(%hwnd, %pt)
+  %client = load i64 %pt, 0
+  %cx = call i64 @rt.win_lo32(%client)
+  %cy = call i64 @rt.win_hi32(%client)
+  call void @rt.gui_push(%win, %five, %cx, %cy, %delta)
+  ret %zero
+key_down(%sys_down: i64):
+  %key_mask = iconst 255
+  %vk = and %wp, %key_mask
+  %thirty = iconst 30
+  %previous_state = shr %lp, %thirty
+  %repeat = and %previous_state, %one
+  call void @rt.gui_push(%win, %six, %vk, %repeat, %zero)
+  ; Alt and F10 combinations also go to the system (Alt+F4 closes)
+  br %sys_down, default, done
+key_up(%sys_up: i64):
+  %up_mask = iconst 255
+  %vk_up = and %wp, %up_mask
+  call void @rt.gui_push(%win, %seven, %vk_up, %zero, %zero)
+  br %sys_up, default, done
+char:
+  %unit_mask = iconst 65535
+  %unit = and %wp, %unit_mask
+  %high_first = iconst 55296
+  %low_first = iconst 56320
+  %low_end = iconst 57344
+  %below_high = icmp slt %unit, %high_first
+  br %below_high, emit(%unit), surrogate_or_not
+surrogate_or_not:
+  %is_high = icmp slt %unit, %low_first
+  br %is_high, keep_high, low_or_not
+keep_high:
+  store i64 %win, 160, %unit
+  ret %zero
+low_or_not:
+  %is_low = icmp slt %unit, %low_end
+  br %is_low, join, emit(%unit)
+join:
+  %high = load i64 %win, 160
+  store i64 %win, 160, %zero
+  %lone = icmp eq %high, %zero
+  br %lone, done, joined
+joined:
+  %ten = iconst 10
+  %high_bits = isub %high, %high_first
+  %high_part = shl %high_bits, %ten
+  %low_part = isub %unit, %low_first
+  %plane = iconst 65536
+  %sum = iadd %high_part, %low_part
+  %cp_joined = iadd %sum, %plane
+  jmp emit(%cp_joined)
+emit(%cp: i64):
+  ; control characters (Enter, Backspace, Tab, Escape) come as keys
+  %space = iconst 32
+  %del = iconst 127
+  %control = icmp slt %cp, %space
+  %is_del = icmp eq %cp, %del
+  %skip_char = or %control, %is_del
+  br %skip_char, done, text
+text:
+  call void @rt.gui_push(%win, %eight, %cp, %zero, %zero)
+  ret %zero
+default:
+  %r = call i64 @user32.DefWindowProcW(%hwnd, %msg, %wp, %lp)
+  ret %r
+done:
+  ret %zero
+}
+
+func @rt.sys_window_pump(%win: i64, %timeout: i64) {
+entry:
+  %zero = iconst 0
+  %mask = iconst 4294967295
+  ; MSG
+  %msg = alloca 48
+  %start = call i64 @kernel32.GetTickCount64()
+  jmp drain
+drain:
+  %pm_remove = iconst 1
+  %got_raw = call i64 @user32.PeekMessageW(%msg, %zero, %zero, %zero, %pm_remove)
+  %got = and %got_raw, %mask
+  %some = icmp ne %got, %zero
+  br %some, dispatch, check
+dispatch:
+  %translated = call i64 @user32.TranslateMessage(%msg)
+  %dispatched = call i64 @user32.DispatchMessageW(%msg)
+  jmp drain
+check:
+  %count = load i64 %win, 72
+  %ready = icmp sgt %count, %zero
+  br %ready, done, timing
+timing:
+  %forever = icmp slt %timeout, %zero
+  br %forever, wait(%mask), timed
+timed:
+  %now = call i64 @kernel32.GetTickCount64()
+  %spent = isub %now, %start
+  %over = icmp sge %spent, %timeout
+  br %over, done, left
+left:
+  %rest = isub %timeout, %spent
+  jmp wait(%rest)
+wait(%ms: i64):
+  ; QS_ALLINPUT, MWMO_INPUTAVAILABLE: also wake for messages already seen
+  %all_input = iconst 1279
+  %input_available = iconst 4
+  %woke = call i64 @user32.MsgWaitForMultipleObjectsEx(%zero, %zero, %ms, %all_input, %input_available)
+  jmp drain
+done:
+  ret
+}
+
+func @rt.sys_window_present(%win: i64) {
+entry:
+  %zero = iconst 0
+  %hwnd = load i64 %win, 128
+  %dc = call i64 @user32.GetDC(%hwnd)
+  %mdc = load i64 %win, 136
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  %srccopy = iconst 13369376
+  %blitted = call i64 @gdi32.BitBlt(%dc, %zero, %zero, %w, %h, %mdc, %zero, %zero, %srccopy)
+  %released = call i64 @user32.ReleaseDC(%hwnd, %dc)
+  ret
+}
+
+func @rt.sys_window_close(%win: i64) {
+entry:
+  %zero = iconst 0
+  %hwnd = load i64 %win, 128
+  %userdata = iconst -21
+  %old = call i64 @user32.SetWindowLongPtrW(%hwnd, %userdata, %zero)
+  %destroyed = call i64 @user32.DestroyWindow(%hwnd)
+  %mdc = load i64 %win, 136
+  %first = load i64 %win, 152
+  %dib = load i64 %win, 144
+  %selected = call i64 @gdi32.SelectObject(%mdc, %first)
+  %deleted_dib = call i64 @gdi32.DeleteObject(%dib)
+  %deleted_dc = call i64 @gdi32.DeleteDC(%mdc)
+  ret
+}
+
+; The font of %size pixels (Segoe UI; GDI finds other fonts for the
+; characters it lacks, such as Chinese ones), made once and kept.
+func @rt.win_font(%size: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %entry_size = iconst 16
+  %table_size = iconst 256
+  %fonts = addr @rt.fonts
+  jmp find(%zero)
+find(%off: i64):
+  %more = icmp slt %off, %table_size
+  ; all taken: the first one makes room
+  br %more, look, make(%zero)
+look:
+  %at = iadd %fonts, %off
+  %sz = load i64 %at, 0
+  %same = icmp eq %sz, %size
+  br %same, found, not_same
+found:
+  %f = load i64 %at, 8
+  ret %f
+not_same:
+  %empty = icmp eq %sz, %zero
+  br %empty, make(%off), next
+next:
+  %off_next = iadd %off, %entry_size
+  jmp find(%off_next)
+make(%slot_off: i64):
+  %slot = iadd %fonts, %slot_off
+  %old = load i64 %slot, 8
+  %had = icmp ne %old, %zero
+  br %had, drop_old, create
+drop_old:
+  %dropped = call i64 @gdi32.DeleteObject(%old)
+  jmp create
+create:
+  ; a negative height asks for characters of that height (not cells)
+  %height = isub %zero, %size
+  %normal = iconst 400
+  %default_charset = iconst 1
+  %cleartype = iconst 5
+  %face = addr @rt.w_font
+  %font = call i64 @gdi32.CreateFontW(%height, %zero, %zero, %zero, %normal, %zero, %zero, %zero, %default_charset, %zero, %zero, %cleartype, %zero, %face)
+  store i64 %slot, 0, %size
+  store i64 %slot, 8, %font
+  ret %font
+}
+
+; A COLORREF is 0x00BBGGRR.
+func @rt.win_colorref(%color: i64) -> i64 {
+entry:
+  %byte = iconst 255
+  %middle = iconst 65280
+  %sixteen = iconst 16
+  %b = and %color, %byte
+  %g = and %color, %middle
+  %r_shift = shr %color, %sixteen
+  %r = and %r_shift, %byte
+  %b_up = shl %b, %sixteen
+  %bg = or %b_up, %g
+  %bgr = or %bg, %r
+  ret %bgr
+}
+
+func @rt.sys_text_draw(%win: i64, %x: i64, %y: i64, %s: i64, %size: i64, %color: i64) {
+entry:
+  %zero = iconst 0
+  %count = alloca 8
+  %wide = call i64 @rt.wide(%s, %count)
+  %n = load i64 %count, 0
+  %dc = load i64 %win, 136
+  %font = call i64 @rt.win_font(%size)
+  %previous = call i64 @gdi32.SelectObject(%dc, %font)
+  %bgr = call i64 @rt.win_colorref(%color)
+  %old_color = call i64 @gdi32.SetTextColor(%dc, %bgr)
+  %transparent = iconst 1
+  %old_mode = call i64 @gdi32.SetBkMode(%dc, %transparent)
+  ; RECT of the clip rectangle
+  %rect = alloca 16
+  %left = load i64 %win, 24
+  %top = load i64 %win, 32
+  %right = load i64 %win, 40
+  %bottom = load i64 %win, 48
+  %lt = call i64 @rt.win_pack(%left, %top)
+  %rb = call i64 @rt.win_pack(%right, %bottom)
+  store i64 %rect, 0, %lt
+  store i64 %rect, 8, %rb
+  %eto_clipped = iconst 4
+  %drawn = call i64 @gdi32.ExtTextOutW(%dc, %x, %y, %eto_clipped, %rect, %wide, %n, %zero)
+  %restored = call i64 @gdi32.SelectObject(%dc, %previous)
+  ; GDI may still be drawing: finish before the program writes pixels
+  %flushed = call i64 @gdi32.GdiFlush()
+  call void @rt.free(%wide)
+  ret
+}
+
+func @rt.sys_text_width(%s: i64, %size: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %dc_slot = addr @rt.text_dc
+  %dc_now = load i64 %dc_slot, 0
+  %no_dc = icmp eq %dc_now, %zero
+  br %no_dc, make_dc, measure(%dc_now)
+make_dc:
+  %made = call i64 @gdi32.CreateCompatibleDC(%zero)
+  store i64 %dc_slot, 0, %made
+  jmp measure(%made)
+measure(%dc: i64):
+  %count = alloca 8
+  %wide = call i64 @rt.wide(%s, %count)
+  %n = load i64 %count, 0
+  %font = call i64 @rt.win_font(%size)
+  %previous = call i64 @gdi32.SelectObject(%dc, %font)
+  ; SIZE
+  %extent = alloca 8
+  store i64 %extent, 0, %zero
+  %ok = call i64 @gdi32.GetTextExtentPoint32W(%dc, %wide, %n, %extent)
+  %restored = call i64 @gdi32.SelectObject(%dc, %previous)
+  call void @rt.free(%wide)
+  %wh = load i64 %extent, 0
+  %w = call i64 @rt.win_lo32(%wh)
+  ret %w
+}
+
+func @rt.sys_clock() -> i64 {
+entry:
+  %t = call i64 @kernel32.GetTickCount64()
+  ret %t
+}
+
+; The scale for a screen of %dpi dots per inch (96 is 100%).
+func @rt.win_dpi(%dpi: i64) {
+entry:
+  %zero = iconst 0
+  %none = icmp eq %dpi, %zero
+  br %none, done, set
+set:
+  %hundred = iconst 100
+  %ninety_six = iconst 96
+  %scaled = imul %dpi, %hundred
+  %percent = sdiv %scaled, %ninety_six
+  call void @rt.gui_set_scale(%percent)
+  ret
+done:
   ret
 }

@@ -1,0 +1,82 @@
+# A window of its own: drawing, reading the pixels back, events. Sizes
+# are multiples of 4, so they stay the same at any screen scale. Only
+# runs where windows can open (see `runs_here` in tests/cases.rs).
+
+color_at @w x y :: Window, Int, Int -> Int = gui_pixel w.id x y
+
+main =
+    w = open_window "window_draw" 320 200
+    c = canvas_of w
+    echo c.width
+    echo c.height
+    c.fill white
+    c.rect 10 10 20 20 red
+    c.rect 40.4 10.6 20 20 blue
+    c.circle 100 100 12 green
+    c.round_rect 200 20 60 40 8 purple
+    c.frame 120 140 40 40 2 orange
+    c.line 0 190 300 190 2 black
+    present w
+    echo (color_at w 15 15 == red)
+    echo (color_at w 50 20 == blue)
+    echo (color_at w 100 100 == green)
+    echo (color_at w 230 40 == purple)
+    # the corner of a rounded rectangle is cut off
+    echo (color_at w 200 20 == white)
+    echo (color_at w 121 160 == orange)
+    echo (color_at w 140 160 == white)
+    echo (color_at w 150 190 == black)
+    echo (color_at w 5 5 == white)
+    echo (color_at w 400 5 == -1)
+
+    # a canvas inside the window: positions count from its corner, and
+    # nothing is drawn outside its clip rectangle
+    inner = Canvas {window = w.id, left = 240, top = 120, width = 40, height = 40}
+    gui_clip w.id 240 120 40 40
+    inner.fill yellow
+    inner.rect 30 30 100 100 blue
+    gui_clip_all w.id
+    echo (color_at w 250 130 == yellow)
+    echo (color_at w 275 155 == blue)
+    echo (color_at w 285 165 == white)
+
+    # text: drawn, and measured
+    c.write 10 150 "Luna 你好" 20 black
+    dark = [1 | x in [10..110], y in [150..175], color_at w x y != white]
+    echo (len dark > 20)
+    echo (measure "Hello" 20 > measure "Hi" 20)
+    echo measure "" 20
+
+    # events, as the program queues them (the system's come the same way)
+    gui_post w.id 2 15 16 1
+    gui_post w.id 4 1 1 0
+    gui_post w.id 4 2 2 0
+    gui_post w.id 3 17 18 1
+    gui_post w.id 6 65 0 0
+    gui_post w.id 6 13 1 0
+    gui_post w.id 8 20320 0 0
+    gui_post w.id 5 3 4 (-120)
+    gui_post w.id 9 640 480 0
+    gui_post w.id 1 0 0 0
+    loop i in [0..20]:
+        e = next_event w 0
+        check e.kind:
+            "mouse_down" -> echo ("down " + text e.x + " " + text e.y + " " + text e.button);
+            "mouse_up" -> echo ("up " + text e.x + " " + text e.y);
+            "mouse_move" -> echo ("move " + text e.x + " " + text e.y);
+            "key_down" -> echo ("key " + e.key + " " + text e.repeat);
+            "text" -> echo ("text " + e.typed);
+            "wheel" -> echo ("wheel " + text e.delta);
+            "resize" -> echo ("resize " + text e.width + " " + text e.height);
+            else -> echo e
+        if e.kind == "close":
+            over
+    # nothing more: after the timeout, a tick (the system may still send a
+    # mouse move, if the mouse is over the window)
+    loop i in [0..infinite]:
+        e = next_event w 5
+        if e.kind == "tick":
+            echo e
+            over
+    close_window w
+    echo "closed"

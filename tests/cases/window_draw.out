@@ -1,0 +1,29 @@
+320
+200
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+0
+down 15 16 1
+move 2 2
+up 17 18
+key a false
+key enter true
+text 你
+wheel -120
+resize 640 480
+close
+tick
+closed

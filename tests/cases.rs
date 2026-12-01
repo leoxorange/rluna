@@ -19,6 +19,13 @@ use rluna::diag::SourceFile;
 use rluna::driver::{self, Input, Options};
 use rluna::target::Target;
 
+/// Cases named `window_*` open windows, so they only run where the host
+/// can open them (`Target::gui`).
+fn runs_here(case: &Path) -> bool {
+    let name = case.file_stem().unwrap().to_string_lossy();
+    !name.starts_with("window_") || Target::host().is_some_and(Target::gui)
+}
+
 fn out_dir() -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cases");
     std::fs::create_dir_all(&dir).unwrap();
@@ -156,6 +163,7 @@ fn cases() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "luna" || e == "lir"))
+        .filter(|p| runs_here(p))
         .collect();
     files.sort();
     assert!(!files.is_empty());
@@ -1002,6 +1010,38 @@ fn all_targets_link() {
     }
 }
 
+/// A Windows program that opens windows is built for the GUI subsystem (no
+/// console window), unless asked to keep the console; the others stay
+/// console programs. A program with windows still links for every target.
+#[test]
+fn gui_subsystem() {
+    let subsystem = |exe: &[u8]| {
+        let pe = u32::from_le_bytes(exe[0x3C..0x40].try_into().unwrap()) as usize;
+        // PE signature, COFF header (20 bytes), then Subsystem at 68
+        u16::from_le_bytes(exe[pe + 24 + 68..pe + 24 + 70].try_into().unwrap())
+    };
+    let build = |src: &str, target: Target, console: bool| {
+        let file = SourceFile::new("gui.luna", src);
+        let opts = Options {
+            target,
+            console,
+            ..Options::default()
+        };
+        driver::compile(Input::Luna(&file), &opts)
+            .unwrap_or_else(|e| panic!("{target}: {}", e.message))
+            .exe
+            .unwrap()
+    };
+    let window = "main = close_window (open_window \"w\" 100 100)";
+    let windows = Target::WindowsX64;
+    assert_eq!(subsystem(&build(window, windows, false)), 2);
+    assert_eq!(subsystem(&build(window, windows, true)), 3);
+    assert_eq!(subsystem(&build("main = echo 1", windows, false)), 3);
+    for target in Target::ALL {
+        build(window, target, false);
+    }
+}
+
 /// Runtime functions a program never reaches are left out of the executable.
 #[test]
 fn unused_runtime_is_removed() {
@@ -1034,6 +1074,7 @@ fn no_leaks() {
         .filter(|p| p.extension().is_some_and(|e| e == "luna"))
         // A program stopped by a runtime error never reaches the count.
         .filter(|p| !p.with_extension("err").exists())
+        .filter(|p| runs_here(p))
         .collect();
     files.sort();
     let mut failures = Vec::new();

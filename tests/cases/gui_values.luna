@@ -1,0 +1,29 @@
+# The parts of gui.luna that need no window: colors, pixels from floats,
+# key names. Runs on every system.
+
+main =
+    echo rgb 255 0 0
+    echo rgb 1 2 3
+    echo (white == rgb 255 255 255)
+    echo (black == 0)
+    echo floor 2.7
+    echo floor (-2.5)
+    echo floor (-3.0)
+    echo floor 7
+    echo round 2.5
+    echo round 2.49
+    echo round (-2.5)
+    echo round (10 / 4)
+    echo key_name 13
+    echo key_name 65
+    echo key_name 55
+    echo key_name 37
+    echo key_name 115
+    echo key_name 250
+    echo gui_char 20320
+    echo gui_char 97
+    echo gui_char 128512
+    echo gui_char (-1)
+    e = Event {kind = "mouse_down", x = 3, y = 4, button = 1}
+    echo e
+    echo (e.x + e.y)

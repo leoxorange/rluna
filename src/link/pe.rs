@@ -36,7 +36,24 @@ struct Section {
     characteristics: u32,
 }
 
-pub fn link(module: &Module, code: &[CodeFunc], entry: &str) -> Result<Image, String> {
+/// Which kind of program Windows starts: the subsystem in the PE header.
+/// Windows reads it before any code runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Subsystem {
+    /// Started from Explorer, it gets a console window of its own; started
+    /// from a terminal, it shares the terminal's console, which waits for it.
+    Console,
+    /// No console: the program shows its own windows. A terminal that
+    /// starts it does not wait for it.
+    Gui,
+}
+
+pub fn link(
+    module: &Module,
+    code: &[CodeFunc],
+    entry: &str,
+    subsystem: Subsystem,
+) -> Result<Image, String> {
     // .text
     let mut text = Vec::new();
     let mut func_offsets = HashMap::new();
@@ -124,7 +141,7 @@ pub fn link(module: &Module, code: &[CodeFunc], entry: &str) -> Result<Image, St
         },
     ];
 
-    let bytes = write_image(&sections, entry_rva, import_dir, iat_dir);
+    let bytes = write_image(&sections, entry_rva, import_dir, iat_dir, subsystem);
     let func_addrs = func_offsets
         .into_iter()
         .map(|(k, v)| (k, IMAGE_BASE + (v + text_rva) as u64))
@@ -196,6 +213,7 @@ fn write_image(
     entry_rva: u32,
     import_dir: (u32, u32),
     iat_dir: (u32, u32),
+    subsystem: Subsystem,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     let u16le = |o: &mut Vec<u8>, v: u16| o.extend_from_slice(&v.to_le_bytes());
@@ -252,7 +270,13 @@ fn write_image(
     u32le(&mut out, image_size);
     u32le(&mut out, headers_size);
     u32le(&mut out, 0); // CheckSum
-    u16le(&mut out, 3); // Subsystem: Windows console
+    u16le(
+        &mut out,
+        match subsystem {
+            Subsystem::Gui => 2,     // IMAGE_SUBSYSTEM_WINDOWS_GUI
+            Subsystem::Console => 3, // IMAGE_SUBSYSTEM_WINDOWS_CUI
+        },
+    );
     u16le(&mut out, 0x0100 | 0x8000); // NX_COMPAT | TERMINAL_SERVER_AWARE
     u64le(&mut out, 8 * 1024 * 1024); // SizeOfStackReserve
     u64le(&mut out, 64 * 1024); // SizeOfStackCommit

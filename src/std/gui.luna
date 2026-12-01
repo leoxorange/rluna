@@ -1,0 +1,620 @@
+# The third file of the standard library: windows on the desktop.
+#
+# Luna draws every pixel of its windows itself, so a program looks and
+# works the same on every system; the runtime only asks the system for a
+# window, its events and the shapes of letters (`src/runtime/gui.lir`, and
+# the OS layer in `src/runtime/<os>.lir`). For now, windows open on
+# Windows.
+#
+# There are two ways to use it.
+#
+# `run` is the framework. The program gives a state (any value) and a view:
+# a function that borrows the state and gives the widgets to show. Widgets
+# carry listeners, functions that `run` calls when something happens to
+# them. A listener takes the state and gives the new one, and the window
+# then shows the view of the new state:
+#
+#     trail Counter:
+#         count :: Int = 0
+#
+#     view @s :: Counter -> Array = [
+#         label ("clicks: " + text s.count),
+#         button "+1" (\s -> Counter {count = s.count + 1})]
+#
+#     main = run "Counter" 400 300 (Counter {}) view
+#
+# Or a program opens a window itself (`open_window`), draws on its canvas,
+# shows it (`present`) and waits for its events (`next_event`), in a loop
+# of its own.
+
+# -- colors ------------------------------------------------------------------
+
+# A color from its red, green and blue, each 0 to 255.
+rgb r g b :: Int, Int, Int -> Int = r * 65536 + g * 256 + b
+
+black = rgb 0 0 0
+white = rgb 255 255 255
+gray = rgb 128 128 128
+red = rgb 220 38 38
+green = rgb 22 163 74
+blue = rgb 37 99 235
+yellow = rgb 234 179 8
+orange = rgb 234 88 12
+purple = rgb 147 51 234
+
+# -- numbers for pixels ------------------------------------------------------
+
+# Pixels are counted in ints; these turn a float into one.
+
+# The largest int not above `x`: `floor 2.7` is 2, `floor -2.5` is -3.
+floor x :: Int -> Int = x
+floor x :: Float -> Int = gui_floor x
+
+# The nearest int, halves up: `round 2.5` is 3.
+round x :: Int -> Int = x
+round x :: Float -> Int = gui_floor (x + 0.5)
+
+# -- what the runtime gives ---------------------------------------------------
+#
+# A window is known by a number. Drawing changes its pixels, inside its
+# clip rectangle; `gui_present` shows them. See `src/runtime/gui.lir`.
+
+native gui_floor x :: Float -> Int
+native gui_window_open @title width height :: String, Int, Int -> Int
+native gui_window_close win :: Int -> Void
+native gui_wait win timeout :: Int, Int -> [Int]
+native gui_post win kind a b c :: Int, Int, Int, Int, Int -> Void
+native gui_present win :: Int -> Void
+native gui_width win :: Int -> Int
+native gui_height win :: Int -> Int
+native gui_clip win x y w h :: Int, Int, Int, Int, Int -> Void
+native gui_clip_all win :: Int -> Void
+native gui_fill_rect win x y w h color :: Int, Int, Int, Int, Int, Int -> Void
+native gui_fill_round_rect win x y w h r color :: Int, Int, Int, Int, Int, Int, Int -> Void
+native gui_fill_circle win x y r color :: Int, Int, Int, Int, Int -> Void
+native gui_line win x0 y0 x1 y1 thickness color :: Int, Int, Int, Int, Int, Int, Int -> Void
+native gui_text win x y @s size color :: Int, Int, Int, String, Int, Int -> Void
+native gui_text_width @s size :: String, Int -> Int
+native gui_pixel win x y :: Int, Int, Int -> Int
+native gui_clock :: Int
+native gui_char code :: Int -> String
+
+# -- windows -----------------------------------------------------------------
+
+trail Window:
+    id :: Int
+
+# A new window showing a client area of `width` x `height` pixels.
+open_window @title width height :: String, Int, Int -> Window =
+    Window {id = gui_window_open title width height}
+
+close_window w :: Window -> Void = gui_window_close w.id
+
+# Shows what was drawn on the window.
+present @w :: Window -> Void = gui_present w.id
+
+# The whole window, to draw on.
+canvas_of @w :: Window -> Canvas =
+    Canvas {window = w.id, width = gui_width w.id, height = gui_height w.id}
+
+# How wide the string `s` is drawn `size` pixels high.
+measure @s size :: String, Int -> Int = gui_text_width s size
+
+# Milliseconds since some moment: the difference of two tells how much
+# time went by.
+clock :: Int = gui_clock
+
+# -- drawing -----------------------------------------------------------------
+
+# A part of a window to draw on: positions are counted from its top left
+# corner, and may be ints or floats. Colors come from `rgb`.
+trail Canvas:
+    window :: Int
+    left :: Int = 0
+    top :: Int = 0
+    width :: Int
+    height :: Int
+
+    # The whole canvas in one color.
+    fill color :: Int -> Void = gui_fill_rect window left top width height color
+
+    rect x y w h color :: Numeric, Numeric, Numeric, Numeric, Int -> Void =
+        gui_fill_rect window (left + round x) (top + round y) (round w) (round h) color
+
+    # A rectangle with corners rounded off with radius `r`.
+    round_rect x y w h r color :: Numeric, Numeric, Numeric, Numeric, Numeric, Int -> Void =
+        gui_fill_round_rect window (left + round x) (top + round y) (round w) (round h) (round r) color
+
+    # Only the edges of a rectangle, `thickness` pixels wide.
+    frame x y w h thickness color :: Numeric, Numeric, Numeric, Numeric, Int, Int -> Void =
+        x0 = left + round x
+        y0 = top + round y
+        w0 = round w
+        h0 = round h
+        gui_fill_rect window x0 y0 w0 thickness color
+        gui_fill_rect window x0 (y0 + h0 - thickness) w0 thickness color
+        gui_fill_rect window x0 y0 thickness h0 color
+        gui_fill_rect window (x0 + w0 - thickness) y0 thickness h0 color
+
+    # A filled circle around `x`, `y`.
+    circle x y r color :: Numeric, Numeric, Numeric, Int -> Void =
+        gui_fill_circle window (left + round x) (top + round y) (round r) color
+
+    line x0 y0 x1 y1 thickness color :: Numeric, Numeric, Numeric, Numeric, Int, Int -> Void =
+        gui_line window (left + round x0) (top + round y0) (left + round x1) (top + round y1) thickness color
+
+    # The string `s`, `size` pixels high, with its top left corner at `x`, `y`.
+    write x y @s size color :: Numeric, Numeric, String, Int, Int -> Void =
+        gui_text window (left + round x) (top + round y) s size color
+
+# -- events ------------------------------------------------------------------
+
+# Something that happened to a window. `kind` says what:
+#
+#   "close"        the user asked to close the window
+#   "mouse_down"   a mouse button went down at `x`, `y`: `button` 1 is the
+#   "mouse_up"     left one, 2 the right one, 3 the middle one
+#   "mouse_move"   the mouse moved to `x`, `y`
+#   "wheel"        the wheel turned at `x`, `y`: `delta` is 120 for one
+#                  notch, positive away from the user
+#   "key_down"     a key went down (`repeat`: it is held, and repeats)
+#   "key_up"       a key went up; `key` names it: "a" ... "z", "0" ...
+#                  "9", "enter", "space", "backspace", "tab", "escape",
+#                  "left", "right", "up", "down", "home", "end",
+#                  "page_up", "page_down", "insert", "delete", "shift",
+#                  "control", "alt", "f1" ... "f12"
+#   "text"         a character was typed: `typed` (with shift, in any
+#                  language)
+#   "resize"       the window is now `width` x `height`
+#   "tick"         nothing happened before the time `next_event` waits
+trail Event follow Show:
+    kind :: String
+    x :: Int = 0
+    y :: Int = 0
+    button :: Int = 0
+    key :: String = ""
+    typed :: String = ""
+    delta :: Int = 0
+    repeat :: Boolean = false
+    width :: Int = 0
+    height :: Int = 0
+    textualize = copy kind
+
+# The next event of the window, waiting for it at most `timeout`
+# milliseconds (-1: as long as it takes).
+next_event @w timeout :: Window, Int -> Event = gui_event (gui_wait w.id timeout)
+
+# The name of a key code of the runtime.
+key_name code :: Int -> String = check code:
+    8 -> "backspace";
+    9 -> "tab";
+    13 -> "enter";
+    16 -> "shift";
+    17 -> "control";
+    18 -> "alt";
+    27 -> "escape";
+    32 -> "space";
+    33 -> "page_up";
+    34 -> "page_down";
+    35 -> "end";
+    36 -> "home";
+    37 -> "left";
+    38 -> "up";
+    39 -> "right";
+    40 -> "down";
+    45 -> "insert";
+    46 -> "delete";
+    else -> gui_other_key code
+
+gui_other_key code :: Int -> String =
+    if code >= 48 && code <= 57:
+        ret gui_char code
+    if code >= 65 && code <= 90:
+        ret gui_char (code + 32)
+    if code >= 112 && code <= 123:
+        ret "f" + text (code - 111)
+    "key" + text code
+
+# An event from what the runtime gives: [kind, a, b, c].
+gui_event @e :: [Int] -> Event =
+    a = at e 1
+    b = at e 2
+    c = at e 3
+    check at e 0:
+        1 -> Event {kind = "close"};
+        2 -> Event {kind = "mouse_down", x = a, y = b, button = c};
+        3 -> Event {kind = "mouse_up", x = a, y = b, button = c};
+        4 -> Event {kind = "mouse_move", x = a, y = b};
+        5 -> Event {kind = "wheel", x = a, y = b, delta = c};
+        6 -> Event {kind = "key_down", key = key_name a, repeat = b == 1};
+        7 -> Event {kind = "key_up", key = key_name a};
+        8 -> Event {kind = "text", typed = gui_char a};
+        9 -> Event {kind = "resize", width = a, height = b};
+        else -> Event {kind = "tick"}
+
+# -- widgets -----------------------------------------------------------------
+
+# One thing in the window of `run`. Its listeners are the functions `run`
+# calls when something happens to it; each takes the state, and gives the
+# new state:
+#
+#   on_click   (state)                  a button or a checkbox was clicked,
+#                                       or Enter was pressed in an input
+#   on_text    (state, text)            the text of an input was changed
+#   on_key     (state, key)             a key went down (see Event)
+#   on_tick    (state)                  the time of `every` went by
+#   on_mouse   (state, kind, x, y)      the mouse went "down", "move"d or
+#                                       went "up" on a canvas, at x, y
+#
+# and `paint` (canvas, @state) draws a canvas. Widgets are made with the
+# functions below, not written out.
+trail Widget:
+    kind :: String
+    caption :: String = ""
+    x :: Int = -1
+    y :: Int = -1
+    width :: Int = 0
+    height :: Int = 0
+    beside :: Boolean = false
+    checked :: Boolean = false
+    size :: Int = 16
+    interval :: Int = 0
+    on_click :: Function = gui_same
+    on_text :: Function = gui_same_with
+    on_key :: Function = gui_same_with
+    on_tick :: Function = gui_same
+    on_mouse :: Function = gui_same_mouse
+    paint :: Function = gui_no_paint
+
+gui_same state = state
+gui_same_with state x = state
+gui_same_mouse state kind x y = state
+gui_no_paint c @state = void
+
+# A line of text.
+label @s :: String -> Widget = Widget {kind = "label", caption = copy s}
+
+# A line of large text.
+heading @s :: String -> Widget = Widget {kind = "label", caption = copy s, size = 24}
+
+# A button showing `s`; clicking it calls `on_click`.
+button @s on_click :: String, Function -> Widget =
+    Widget {kind = "button", caption = copy s, on_click = on_click}
+
+# A box to type a line of text in, showing `value`. Each change calls
+# `on_text` with the state and the new text: the listener keeps it in the
+# state, and the view shows it in the box again.
+input @value on_text :: String, Function -> Widget =
+    Widget {kind = "input", caption = copy value, width = 240, on_text = on_text}
+
+# An input where Enter also calls `on_enter`.
+input @value on_text on_enter :: String, Function, Function -> Widget =
+    Widget {kind = "input", caption = copy value, width = 240, on_text = on_text, on_click = on_enter}
+
+# A box that is ticked when `checked`, with `s` beside it; clicking it
+# calls `on_click`, which gives the state with the box ticked or not.
+checkbox @s checked on_click :: String, Boolean, Function -> Widget =
+    Widget {kind = "checkbox", caption = copy s, checked = checked, on_click = on_click}
+
+# A place of `width` x `height` pixels where `paint` (canvas, @state)
+# draws what it wants.
+canvas width height paint :: Int, Int, Function -> Widget =
+    Widget {kind = "canvas", width = width, height = height, paint = paint}
+
+# A canvas that also listens to the mouse: `on_mouse` (state, kind, x, y),
+# with x and y counted from the canvas.
+canvas width height paint on_mouse :: Int, Int, Function, Function -> Widget =
+    Widget {kind = "canvas", width = width, height = height, paint = paint, on_mouse = on_mouse}
+
+# Not shown: calls `listener` (state, key) for every key that goes down.
+on_key listener :: Function -> Widget = Widget {kind = "keys", on_key = listener}
+
+# Not shown: calls `listener` (state) every `ms` milliseconds.
+every ms listener :: Int, Function -> Widget =
+    Widget {kind = "timer", interval = max ms 1, on_tick = listener}
+
+# Widgets go below each other. These put one elsewhere:
+
+# `w` to the right of the widget before it.
+beside w :: Widget -> Widget =
+    x = w.x
+    y = w.y
+    width = w.width
+    height = w.height
+    gui_rebuild w x y width height true
+
+# `w` at `x`, `y` in the window.
+place x y w :: Int, Int, Widget -> Widget =
+    width = w.width
+    height = w.height
+    gui_rebuild w x y width height false
+
+# `w` with the size `width` x `height`.
+sized width height w :: Int, Int, Widget -> Widget =
+    x = w.x
+    y = w.y
+    beside = w.beside
+    gui_rebuild w x y width height beside
+
+gui_rebuild w x y width height beside :: Widget, Int, Int, Int, Int, Boolean -> Widget =
+    Widget {kind = copy w.kind, caption = copy w.caption, x = x, y = y, width = width, height = height, beside = beside, checked = w.checked, size = w.size, interval = w.interval, on_click = copy w.on_click, on_text = copy w.on_text, on_key = copy w.on_key, on_tick = copy w.on_tick, on_mouse = copy w.on_mouse, paint = copy w.paint}
+
+# -- the look ----------------------------------------------------------------
+
+gui_background = rgb 243 244 246
+gui_ink = rgb 31 41 55
+gui_border = rgb 209 213 219
+gui_accent = rgb 37 99 235
+gui_face = rgb 255 255 255
+gui_hover = rgb 239 246 255
+gui_pressed = rgb 219 234 254
+
+# How high a line of text `size` pixels high is drawn, with the room
+# above and below its letters.
+gui_line_height size :: Int -> Int = round (size * 1.34)
+
+gui_pick c a b :: Boolean, Int, Int -> Int = check c:
+    true -> a;
+    false -> b
+
+# -- the framework -----------------------------------------------------------
+
+# Opens a window titled `title`, `width` x `height` pixels, and shows the
+# widgets `view` gives for the state, starting with `state`, calling their
+# listeners as things happen, until the window is closed, or the view
+# gives no widgets (a listener can end the program that way: `[]` when the
+# state says it is done). The view borrows the state (`view @s = ...`).
+# Gives the last state.
+run @title width height state view :: String, Int, Int, Any, Function =
+    run_in (open_window title width height) state view
+
+# `run` in a window the program opened (and closes it at the end).
+run_in w state view :: Window, Any, Function =
+    win = w.id
+    focus = -1
+    hover = -1
+    pressed = -1
+    next_tick = 0
+    loop step in [0..infinite]:
+        widgets = gui_layout (view state)
+        # nothing to show: the program is done with the window
+        if len widgets == 0:
+            over
+        gui_draw win widgets state focus hover pressed
+        period = gui_period widgets
+        timeout = -1
+        if period > 0:
+            if next_tick == 0:
+                next_tick = gui_clock + period
+            timeout = max (next_tick - gui_clock) 0
+        e = gui_event (gui_wait win timeout)
+        if e.kind == "close":
+            over
+        if period > 0 && gui_clock >= next_tick:
+            state = gui_tick widgets state
+            next_tick = gui_clock + period
+        if e.kind == "mouse_move":
+            hover = gui_hit widgets e.x e.y
+            target = gui_pick (pressed >= 0) pressed hover
+            state = gui_mouse widgets target "move" e.x e.y state
+        if e.kind == "mouse_down" && e.button == 1:
+            pressed = gui_hit widgets e.x e.y
+            focus = gui_pick (gui_focusable widgets pressed) pressed (-1)
+            state = gui_mouse widgets pressed "down" e.x e.y state
+        if e.kind == "mouse_up" && e.button == 1:
+            hit = gui_hit widgets e.x e.y
+            state = gui_mouse widgets pressed "up" e.x e.y state
+            if hit == pressed && gui_clickable widgets hit:
+                state = gui_click widgets hit state
+            pressed = -1
+        if e.kind == "key_down":
+            state = gui_keys widgets e.key state
+            if e.key == "tab":
+                focus = gui_next_focus widgets focus
+            if gui_kind widgets focus == "input":
+                if e.key == "backspace":
+                    state = gui_edit widgets focus "" true state
+                if e.key == "enter":
+                    state = gui_click widgets focus state
+            if gui_clickable widgets focus && (e.key == "enter" || e.key == "space"):
+                state = gui_click widgets focus state
+        if e.kind == "text" && gui_kind widgets focus == "input":
+            state = gui_edit widgets focus e.typed false state
+    gui_window_close win
+    state
+
+# The widgets placed: below each other, or to the right of the one before
+# (`beside`), or where they were put (`place`).
+gui_layout widgets :: Array -> Array =
+    pad = 16
+    gap = 10
+    # the row being filled: where it starts, where its next widget goes,
+    # the height of its first widget, and its bottom so far
+    row_x = pad
+    row_y = pad
+    row_h = 0
+    bottom = pad - gap
+    placed = []
+    loop w in widgets:
+        width = gui_auto_width w
+        height = gui_auto_height w
+        x = w.x
+        y = w.y
+        shown = w.kind != "keys" && w.kind != "timer"
+        if shown && x < 0:
+            if w.beside:
+                # centered on the first widget of the row
+                x = row_x
+                y = row_y + max 0 (round ((row_h - height) / 2))
+            else:
+                x = pad
+                y = bottom + gap
+                row_y = y
+                row_h = height
+            row_x = x + width + gap
+            bottom = max bottom (y + height)
+        placed = placed ++ [gui_rebuild w x y width height false]
+    placed
+
+gui_auto_width @w :: Widget -> Int =
+    if w.width > 0:
+        ret w.width
+    check w.kind:
+        "label" -> measure w.caption w.size;
+        "button" -> max (measure w.caption w.size + 32) 72;
+        "checkbox" -> 26 + measure w.caption w.size;
+        else -> 0
+
+gui_auto_height @w :: Widget -> Int =
+    if w.height > 0:
+        ret w.height
+    check w.kind:
+        "label" -> gui_line_height w.size;
+        "button" -> gui_line_height w.size + 14;
+        "input" -> gui_line_height w.size + 14;
+        "checkbox" -> max (gui_line_height w.size) 22;
+        else -> 0
+
+gui_period @widgets :: Array -> Int =
+    p = 0
+    loop w in @widgets:
+        if w.interval > 0 && (p == 0 || w.interval < p):
+            p = w.interval
+    p
+
+# Which widget that listens to the mouse is at x, y: its position, or -1.
+gui_hit @widgets x y :: Array, Int, Int -> Int =
+    found = -1
+    loop i, w in @widgets:
+        listens = gui_listens w.kind
+        if listens && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height:
+            found = i
+    found
+
+gui_listens @k :: String -> Boolean = k == "button" || k == "input" || k == "checkbox" || k == "canvas"
+
+gui_kind @widgets i :: Array, Int -> String =
+    loop j, w in @widgets:
+        if j == i:
+            ret copy w.kind
+    ""
+
+gui_clickable @widgets i :: Array, Int -> Boolean =
+    k = gui_kind widgets i
+    k == "button" || k == "checkbox"
+
+gui_focusable @widgets i :: Array, Int -> Boolean =
+    k = gui_kind widgets i
+    k == "button" || k == "checkbox" || k == "input"
+
+# The focusable widget after `focus`, going round to the first.
+gui_next_focus @widgets focus :: Array, Int -> Int =
+    first = -1
+    loop i, w in @widgets:
+        if gui_focusable widgets i:
+            if first < 0:
+                first = i
+            if i > focus:
+                ret i
+    first
+
+gui_click @widgets target state =
+    loop i, w in @widgets:
+        if i == target:
+            state = w.on_click state
+    state
+
+gui_tick @widgets state =
+    loop w in @widgets:
+        if w.kind == "timer":
+            state = w.on_tick state
+    state
+
+gui_keys @widgets @key state =
+    loop w in @widgets:
+        if w.kind == "keys":
+            state = w.on_key state (copy key)
+    state
+
+# The text of input `target` with `typed` added, or its last character
+# taken away (`back`), given to its `on_text`.
+gui_edit @widgets target @typed back state =
+    loop i, w in @widgets:
+        if i == target:
+            n = len w.caption
+            changed = check back:
+                true -> slice w.caption 0 (n - 1);
+                false -> w.caption + typed
+            state = w.on_text state changed
+    state
+
+# The mouse on canvas `target`, at x, y in the window.
+gui_mouse @widgets target @kind x y state =
+    loop i, w in @widgets:
+        if i == target && w.kind == "canvas":
+            state = w.on_mouse state (copy kind) (x - w.x) (y - w.y)
+    state
+
+gui_draw win @widgets @state focus hover pressed =
+    gui_clip_all win
+    gui_fill_rect win 0 0 (gui_width win) (gui_height win) gui_background
+    loop i, w in @widgets:
+        gui_draw_widget win w state (i == focus) (i == hover) (i == pressed)
+    gui_present win
+
+gui_draw_widget win @w @state focused hovered pressed =
+    check w.kind:
+        "label" -> gui_text win w.x w.y w.caption w.size gui_ink;
+        "button" -> gui_draw_button win w focused hovered pressed;
+        "input" -> gui_draw_input win w focused;
+        "checkbox" -> gui_draw_checkbox win w focused hovered;
+        "canvas" -> gui_draw_canvas win w state;
+        else -> void
+
+gui_draw_button win @w focused hovered pressed =
+    face = gui_pick pressed gui_pressed (gui_pick hovered gui_hover gui_face)
+    edge = gui_pick (focused || hovered) gui_accent gui_border
+    gui_fill_round_rect win w.x w.y w.width w.height 6 edge
+    gui_fill_round_rect win (w.x + 1) (w.y + 1) (w.width - 2) (w.height - 2) 5 face
+    tw = measure w.caption w.size
+    tx = w.x + round ((w.width - tw) / 2)
+    ty = w.y + round ((w.height - gui_line_height w.size) / 2)
+    gui_text win tx ty w.caption w.size gui_ink
+
+gui_draw_input win @w focused =
+    edge = gui_pick focused gui_accent gui_border
+    gui_fill_round_rect win w.x w.y w.width w.height 4 edge
+    gui_fill_round_rect win (w.x + 1) (w.y + 1) (w.width - 2) (w.height - 2) 3 gui_face
+    if focused:
+        gui_fill_round_rect win (w.x + 1) (w.y + 1) (w.width - 2) (w.height - 2) 3 gui_accent
+        gui_fill_round_rect win (w.x + 2) (w.y + 2) (w.width - 4) (w.height - 4) 2 gui_face
+    gui_clip win (w.x + 2) (w.y + 2) (w.width - 4) (w.height - 4)
+    tw = measure w.caption w.size
+    # the end of a long text stays in sight
+    tx = w.x + 8
+    if focused && tw > w.width - 18:
+        tx = w.x + w.width - 10 - tw
+    ty = w.y + round ((w.height - gui_line_height w.size) / 2)
+    gui_text win tx ty w.caption w.size gui_ink
+    if focused:
+        gui_fill_rect win (tx + tw + 1) (w.y + 7) 2 (w.height - 14) gui_ink
+    gui_clip_all win
+
+gui_draw_checkbox win @w focused hovered =
+    box = 18
+    bx = w.x
+    by = w.y + round ((w.height - box) / 2)
+    edge = gui_pick (focused || hovered || w.checked) gui_accent gui_border
+    inside = gui_pick w.checked gui_accent gui_face
+    gui_fill_round_rect win bx by box box 4 edge
+    gui_fill_round_rect win (bx + 1) (by + 1) (box - 2) (box - 2) 3 inside
+    if w.checked:
+        gui_line win (bx + 4) (by + 9) (bx + 7) (by + 12) 2 gui_face
+        gui_line win (bx + 7) (by + 12) (bx + 13) (by + 5) 2 gui_face
+    ty = w.y + round ((w.height - gui_line_height w.size) / 2)
+    gui_text win (bx + box + 8) ty w.caption w.size gui_ink
+
+gui_draw_canvas win @w @state =
+    gui_clip win w.x w.y w.width w.height
+    w.paint (Canvas {window = win, left = w.x, top = w.y, width = w.width, height = w.height}) state
+    gui_clip_all win

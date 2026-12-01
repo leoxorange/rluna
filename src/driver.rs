@@ -28,7 +28,13 @@ use crate::{ast, consteval, hir, lexer, lower, ownership, parser, typeck};
 /// The OS-independent part of the runtime library, compiled into every
 /// program together with the target's OS layer.
 pub const RUNTIME_CORE_LIR: &str = include_str!("runtime/core.lir");
+/// Windows on the desktop: drawing and events, the same on every system
+/// (the OS layer gives the rest, see the file).
+pub const RUNTIME_GUI_LIR: &str = include_str!("runtime/gui.lir");
 pub const RUNTIME_ENTRY: &str = "rt.start";
+/// The OS layer's function that opens a window: a program that can reach
+/// it is a GUI program (see `Options::console`).
+pub const RUNTIME_WINDOW_OPEN: &str = "rt.sys_window_open";
 
 pub struct Options<'a> {
     pub target: Target,
@@ -40,6 +46,11 @@ pub struct Options<'a> {
     /// Reads the files the program links (see `frontend_files`); without
     /// it, a program cannot link files.
     pub files: Option<Loader<'a>>,
+    /// Keep the console of a program that opens windows. Such a program is
+    /// otherwise built for Windows' GUI subsystem, so that no console
+    /// window appears next to its own windows (it still prints to the
+    /// terminal that starts it).
+    pub console: bool,
 }
 
 impl Default for Options<'_> {
@@ -49,6 +60,7 @@ impl Default for Options<'_> {
             want_asm: false,
             name: "luna",
             files: None,
+            console: false,
         }
     }
 }
@@ -81,6 +93,7 @@ fn render_all(sources: &Sources, diags: &[Diagnostic]) -> String {
 pub const STD: &[(&str, &str)] = &[
     ("std.luna", include_str!("std/std.luna")),
     ("stdd.luna", include_str!("std/stdd.luna")),
+    ("gui.luna", include_str!("std/gui.luna")),
 ];
 
 /// Reads the files a program links: given a path below the main file's
@@ -558,6 +571,7 @@ pub fn runtime_module(target: Target) -> Module {
         lir::parse::parse_module(text).unwrap_or_else(|e| panic!("runtime {file} is invalid: {e}"))
     };
     let mut module = parse("core.lir", RUNTIME_CORE_LIR);
+    module.extend(parse("gui.lir", RUNTIME_GUI_LIR));
     module.extend(parse(target.name(), target.runtime_os_lir()));
     module
 }
@@ -580,7 +594,13 @@ pub fn backend(
     let (code, image) = match opts.target {
         Target::WindowsX64 => {
             let code = codegen::x86_64::compile_module(module);
-            let image = pe::link(module, &code, RUNTIME_ENTRY);
+            let opens_windows = module.funcs.iter().any(|f| f.name == RUNTIME_WINDOW_OPEN);
+            let subsystem = if opens_windows && !opts.console {
+                pe::Subsystem::Gui
+            } else {
+                pe::Subsystem::Console
+            };
+            let image = pe::link(module, &code, RUNTIME_ENTRY, subsystem);
             (code, image)
         }
         Target::MacosArm64 => {

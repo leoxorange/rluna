@@ -5,7 +5,7 @@
 | Target         | Machine code | Executable              | Program depends on        |
 |----------------|--------------|-------------------------|---------------------------|
 | `macos-arm64`  | AArch64      | Mach-O, ad-hoc signed   | `/usr/lib/libSystem.B.dylib` |
-| `windows-x64`  | x86-64       | PE32+ `.exe`            | `kernel32.dll`            |
+| `windows-x64`  | x86-64       | PE32+ `.exe`            | `kernel32.dll` (and `user32`, `gdi32` with windows) |
 
 It does not use LLVM or any external assembler or linker: it emits machine
 code itself and writes the executable directly. By default it compiles for
@@ -22,6 +22,7 @@ lunac hello.luna --run              # compile, then run
 lunac sum.luna -r -- a.txt          # run it with the arguments after `--`
 lunac hello.lir                     # compile an IR file directly
 lunac hello.luna --target=windows-x64   # writes hello.exe from any system
+lunac app.luna --console               # a program with windows keeps its console
 ```
 
 ## Pipeline
@@ -51,8 +52,9 @@ the backend, the linker and the runtime's OS layer.
 |          | `src/codegen/x86_64/`   | LIR → x86-64 machine code (Windows x64 calling convention)     |
 | link     | `src/link/macho.rs`     | Mach-O writer: segments, dyld binding, ad-hoc code signature   |
 |          | `src/link/pe.rs`        | PE32+ writer: sections, import table, relocations              |
-| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: maps)  |
+| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: maps, `gui.luna`: windows) |
 | runtime  | `src/runtime/core.lir`  | printing, strings, allocation, runtime type errors — in LIR    |
+|          | `src/runtime/gui.lir`   | windows: drawing, events, scaling — the same on every system   |
 |          | `src/runtime/<os>.lir`  | entry point, write, exit and memory for `macos` / `windows`    |
 
 ## Language decisions
@@ -816,6 +818,96 @@ all of them store: maps of numbers and strings mix (their operations test
 the kinds at run time), but maps whose values or keys are of a trail
 should not be mixed with others (see "Possible next steps").
 
+## Windows on the desktop
+
+`src/std/gui.luna` lets a program open windows, draw in them and react to
+the mouse and the keyboard (see `docs/gui.md` for how to use it). The aim
+is Java's "write once, run everywhere" without a garbage collector: Luna
+draws every pixel itself, so a program looks and behaves the same on every
+system, and each system only has to give a small layer.
+
+```
+program (.luna)          widgets, listeners, or its own event loop
+std/gui.luna   (Luna)    widgets, layout, focus, the event loop calling listeners
+runtime/gui.lir (LIR)    pixels: rectangles, lines, circles, clipping, scaling,
+                         the event queue                      ← every system
+runtime/<os>.lir         a window, its events, letters, a clock ← one per system
+```
+
+**The OS layer** gives seven functions (listed at the top of
+`runtime/gui.lir`): open a window with a pixel buffer, pump the system's
+messages until an event is queued, show the pixels, close, draw text into
+the pixels, measure text, and a clock. Everything else (every shape, the
+event queue, clipping, scaling) is written once in `gui.lir`. macOS has
+stubs that stop with `GuiError: windows are not supported on macOS yet`
+(`Target::gui`), so programs with windows still link for every target.
+
+**Windows.** A window is a Win32 window (`user32.dll`) whose pixels are a
+32-bit top-down DIB section (`gdi32.dll`) selected into a memory DC: the
+runtime writes the pixels directly, GDI draws text into the same memory
+(`ExtTextOutW`, ClearType, Segoe UI with GDI's font linking for Chinese and
+other scripts), and `present` is one `BitBlt`. `@rt.wndproc` is the window
+procedure: its address goes to `RegisterClassExW` (`addr @rt.wndproc`; LIR
+functions already follow the Windows x64 convention, saving the registers
+they use), and Windows calls it from inside `DispatchMessageW`. It turns
+messages into events on the window's queue and answers `WM_PAINT` and
+`WM_ERASEBKGND` itself. Only the runtime is called back, never the
+program: there are no indirect calls of Luna functions (see Function
+values), so the program asks for the next event instead (`gui_wait`), and
+its listeners run in its own loop, where the compiler sees every function
+a field can hold. `WM_CHAR` gives UTF-16: a high surrogate waits in the
+window record for its low half. The mouse is captured while a button is
+down, so a drag that leaves the window still ends with a mouse up.
+
+**Window record.** 2304 bytes from `rt.alloc`, freed by `gui_window_close`:
+the pixels, their size and the clip rectangle first (what `gui.lir` reads),
+then a background color, the queue's head and count, the OS layer's fields
+(128-255) and a ring of 64 events of `{ kind, a, b, c }`. A mouse move
+right after another replaces it, so a fast mouse cannot fill the queue.
+`gui_wait` flushes stdout before it waits, so what a listener `echo`es shows
+at once.
+
+**Scale.** Programs count in logical pixels (96 per inch). The process is
+per-monitor DPI aware (`SetProcessDpiAwarenessContext`), the OS layer sets
+`@rt.gui_scale` (percent) from the window's DPI, and `gui.lir` scales
+every coordinate on the way in (`gui_up`: each edge is scaled on its own,
+rounding down, so shapes that touch still touch) and every event on the way
+out (`gui_down`). So text is as sharp as the screen allows, and a window
+has the same size on every screen. `WM_DPICHANGED` (moved to another
+screen) sets the new scale, moves the window where Windows suggests and
+queues a resize event, since the logical size changed.
+
+**Subsystem.** A program that can reach `rt.sys_window_open` (after
+`lir::opt::remove_unreachable`) is linked for the GUI subsystem
+(`pe::Subsystem::Gui`), so Explorer opens no console next to its window;
+`--console` (`Options::console`) keeps the console. A GUI program started
+from a terminal gets no output handles, so `rt.start` attaches to the
+parent's console (`AttachConsole`, `CONOUT$`) and `echo` still prints
+there; handles given by whoever started it (a pipe, as in the tests) are
+used as they are.
+
+**The framework** (`run`) keeps the program's state, calls `view` (which
+borrows it) for the widgets, places them (`gui_layout`: below each other,
+`beside`, or `place`d), draws them all, shows them and waits for one event,
+then gives the state to the listeners the event concerns and keeps what
+they give. Hover, focus and the pressed widget are the framework's own
+variables, by position in the list. A view that gives no widgets ends
+`run`, which is how a listener ends the program. Widgets are one trail,
+`Widget`, with a `kind`, since an array holds one trail; its listener fields
+are declared `Function`, with library functions that give the state back as
+defaults.
+
+**Limits for now.**
+- A trail's fields hold every function the program stores in them, so all
+  the listeners of a program are compiled for its state: a program uses one
+  state type with `run` (generic trails would lift this, see Possible next
+  steps).
+- No transparency, no anti-aliasing of shapes (text is anti-aliased), no
+  images, no scrolling, no text cursor inside an input (typing adds at the
+  end), no live redraw while the user drags the window's edge (Windows runs
+  its own loop then).
+- Only Windows has an OS layer.
+
 ## Value representation
 
 | Type                          | Machine representation                                  |
@@ -939,6 +1031,9 @@ functions that each `<os>.lir` provides:
 | `@rt.sys_close(h) -> ok`         | `close`                 | `CloseHandle`              |
 | `@rt.sys_args() -> [string]`     | `argv` from `rt.start`  | `CommandLineToArgvW` (shell32), to UTF-8 |
 
+They also give the seven window functions `runtime/gui.lir` asks for (see
+Windows on the desktop).
+
 Stream 1 is stdout and 2 is stderr; handle 0 is stdin. On macOS all
 system calls go through libSystem, as Apple requires; there is no C
 runtime startup code. `open` is variadic in C, and Apple passes variadic
@@ -1013,6 +1108,13 @@ backend that cannot run on the host is still built and verified. The
 instruction encoders are unit-tested against bytes from the system
 assemblers.
 
+Cases named `window_*` open real windows, so they run only where the host
+can (`Target::gui`). They queue events with `gui_post` before the program
+waits, so they do not depend on the mouse or the keyboard; the system's
+own messages go through the same queue (`@rt.gui_push`). Pixels are
+read back with `gui_pixel`, in logical pixels, at sizes that every screen
+scale keeps whole.
+
 ## Possible next steps
 
 - checking the trails of functions inside arrays (`[(Int -> Int)]`)
@@ -1038,3 +1140,10 @@ assemblers.
   other systems
 - a Linux (ELF) target; most of the work is an ELF writer and a
   `runtime/linux.lir` making system calls directly
+- windows on macOS: an OS layer for `runtime/gui.lir` through AppKit, by
+  `objc_msgSend` from `libobjc` (`NSWindow`, an `NSView` showing a
+  `CGImage` of the pixels, `CoreText` for letters); and on Linux, through
+  Wayland or X11, with a font library
+- for the GUI: generic trails (one `Widget` per state type), transparency
+  and anti-aliased shapes, images, scrolling, a text cursor in inputs, more
+  widgets (sliders, lists, menus)

@@ -1,0 +1,88 @@
+# The framework of gui.luna (`run_in`), driven by events the program
+# queues before it starts: clicks, keys, typing, the mouse on a canvas, a
+# timer. Only runs where windows can open (see `runs_here` in
+# tests/cases.rs).
+
+trail Form:
+    name :: String = ""
+    sent :: [String] = []
+    agree :: Boolean = false
+    count :: Int = 0
+    keys :: [String] = []
+    marks :: [Int] = []
+
+# The widgets are placed below each other from 16, 16, 10 apart:
+#   label     y 16, 21 high (a line of 16 pixel text)
+#   input     y 47, 35 high, 240 wide
+#   checkbox  y 92, 22 high
+#   "+1"      y 124, 35 high, 72 wide (x 16); "-1" beside it at x 98
+#   canvas    y 169, 100 x 60
+view @s :: Form -> Array = [
+    label ("hello " + s.name),
+    input s.name (\s t -> Form {name = t, sent = copy s.sent, agree = s.agree, count = s.count, keys = copy s.keys, marks = copy s.marks}) (\s -> Form {name = "", sent = copy s.sent ++ [copy s.name], agree = s.agree, count = s.count, keys = copy s.keys, marks = copy s.marks}),
+    checkbox "agree" s.agree (\s -> Form {name = copy s.name, sent = copy s.sent, agree = !s.agree, count = s.count, keys = copy s.keys, marks = copy s.marks}),
+    button "+1" (\s -> Form {name = copy s.name, sent = copy s.sent, agree = s.agree, count = s.count + 1, keys = copy s.keys, marks = copy s.marks}),
+    beside (button "-1" (\s -> Form {name = copy s.name, sent = copy s.sent, agree = s.agree, count = s.count - 1, keys = copy s.keys, marks = copy s.marks})),
+    canvas 100 60 (\c @s -> c.fill white) (\s kind x y -> Form {name = copy s.name, sent = copy s.sent, agree = s.agree, count = s.count, keys = copy s.keys, marks = copy s.marks ++ [x, y]}),
+    on_key (\s key -> Form {name = copy s.name, sent = copy s.sent, agree = s.agree, count = s.count, keys = copy s.keys ++ [key], marks = copy s.marks})]
+
+click @w x y :: Window, Int, Int -> Void =
+    gui_post w.id 2 x y 1
+    gui_post w.id 3 x y 1
+
+key @w code :: Window, Int -> Void = gui_post w.id 6 code 0 0
+
+typing @w @s :: Window, String -> Void =
+    loop ch in @s:
+        gui_post w.id 8 (gui_code ch) 0 0
+
+# The code point of a character of the strings below.
+gui_code @ch :: String -> Int = check ch:
+    "L" -> 76;
+    "u" -> 117;
+    "n" -> 110;
+    "a" -> 97;
+    "x" -> 120;
+    else -> 20320
+
+counter n :: Int -> Int = n
+
+# A timer that counts to 3; then the view is empty, which ends `run`.
+ticker @n :: Int -> Array = check n >= 3:
+    true -> [];
+    false -> [label (text n), every 5 (\n -> n + 1)]
+
+main =
+    w = open_window "window_app" 400 300
+    click w 30 60
+    typing w "Luna"
+    key w 8
+    typing w "a你"
+    # Enter in the input: its on_enter sends the name and empties it
+    key w 13
+    typing w "x"
+    click w 20 100
+    click w 40 140
+    click w 40 140
+    click w 110 140
+    # a click that leaves the button before the mouse goes up is no click
+    gui_post w.id 2 40 140 1
+    gui_post w.id 3 300 140 1
+    # Tab goes from the input to the checkbox; Space ticks it
+    click w 30 60
+    key w 9
+    key w 32
+    # the canvas: positions from its corner
+    gui_post w.id 2 26 179 1
+    gui_post w.id 4 30 180 0
+    gui_post w.id 3 30 180 1
+    key w 38
+    key w 65
+    gui_post w.id 1 0 0 0
+    s = run_in w (Form {}) view
+    echo s.name
+    echo s.sent
+    echo s.agree
+    echo s.count
+    echo s.keys
+    echo s.marks

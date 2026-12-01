@@ -1,0 +1,11 @@
+# A timer (`every`) and a view that ends `run`: the state counts the
+# ticks, and at 3 the view gives no widgets, which closes the window.
+# Only runs where windows can open (see `runs_here` in tests/cases.rs).
+
+ticker @n :: Int -> Array = check n >= 3:
+    true -> [];
+    false -> [label ("ticks: " + text n), every 5 (\n -> n + 1)]
+
+main =
+    last = run "window_timer" 200 100 0 ticker
+    echo last

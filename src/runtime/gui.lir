@@ -1,0 +1,868 @@
+; Luna runtime: windows on the desktop (`src/std/gui.luna`).
+;
+; Luna draws every pixel of a window itself, so all the drawing here is the
+; same on every system, and a program looks the same everywhere. This file
+; is compiled with every program, like core.lir; only what a program uses
+; reaches its executable.
+;
+; The OS layer (<os>.lir) only gives what needs the system:
+;
+;   @rt.sys_window_open(%win, %title, %w, %h) -> i64
+;        open a window with a client area of w x h logical pixels (see
+;        @rt.gui_scale; it sets the scale with @rt.gui_set_scale first),
+;        titled with the string %title, and give it its physical pixels
+;        with @rt.gui_set_pixels: 1 if it worked, 0 if not
+;   @rt.sys_window_pump(%win, %timeout)
+;        handle the system's messages, waiting at most %timeout ms (-1:
+;        as long as it takes) until an event for %win is queued
+;   @rt.sys_window_present(%win)   show the pixels on the screen
+;   @rt.sys_window_close(%win)     close the window, free what the OS layer holds
+;   @rt.sys_text_draw(%win, %x, %y, %s, %size, %color)
+;        draw the string %s into the pixels, with its top left corner at
+;        x, y, %size pixels high, only inside the clip rectangle (all in
+;        physical pixels)
+;   @rt.sys_text_width(%s, %size) -> i64   how wide that draws %s
+;   @rt.sys_clock() -> i64         milliseconds since some fixed moment
+;
+; and turns what the user does into events with @rt.gui_push (in physical
+; pixels; the program gets logical ones).
+;
+; A window is a record of 2304 bytes, all zero at first:
+;   0    pixels: 4 bytes each (0x00RRGGBB, little endian: B, G, R, 0),
+;        row after row from the top, with no gap between rows
+;   8    width          16   height
+;   24   clip left      32   clip top
+;   40   clip right     48   clip bottom   (right and bottom excluded)
+;   56   background: what the OS layer fills new pixels with when the
+;        window grows, until the program draws them
+;   64   queue: the position of the first event     72   how many there are
+;   128 ... 255   the OS layer's own fields
+;   256  the event queue: 64 events of { kind, a, b, c }, 32 bytes each
+;
+; Event kinds, with a, b, c:
+;   0 tick        nothing happened before the timeout
+;   1 close       the user asked to close the window
+;   2 mouse down  x, y, button (1 left, 2 right, 3 middle)
+;   3 mouse up    x, y, button
+;   4 mouse move  x, y
+;   5 wheel       x, y, delta (120 for one notch, positive away from the user)
+;   6 key down    key code, 1 if the key is held and repeats
+;   7 key up      key code
+;   8 text        the Unicode code point of a typed character
+;   9 resize      width, height
+;
+; Key codes are the same on every system (the OS layer translates):
+; 8 backspace, 9 tab, 13 enter, 16 shift, 17 control, 18 alt, 27 escape,
+; 32 space, 33 page up, 34 page down, 35 end, 36 home, 37 left, 38 up,
+; 39 right, 40 down, 45 insert, 46 delete, 48-57 the digits, 65-90 the
+; letters, 112-123 F1-F12.
+
+data @rt.s_no_window = { i64 44, bytes "GuiError: the system could not open a window" }
+
+; Programs count in logical pixels, which a screen of 96 dots per inch
+; shows 1:1. A sharper screen (Windows scales them by 125%, 150%, 200%...)
+; gets more physical pixels for each, so text and shapes are drawn as
+; sharply as the screen can show them, and a window is the same size on
+; every screen. The scale in percent comes from the OS layer; the pixels
+; of a window record, its size and its clip rectangle are physical.
+data @rt.gui_scale = { i64 100 }
+
+; a / b rounded down (b > 0)
+func @rt.floor_div(%a: i64, %b: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %q = sdiv %a, %b
+  %r = srem %a, %b
+  %inexact = icmp ne %r, %zero
+  %negative = icmp slt %a, %zero
+  %down = and %inexact, %negative
+  br %down, less, keep
+less:
+  %one = iconst 1
+  %q1 = isub %q, %one
+  ret %q1
+keep:
+  ret %q
+}
+
+; Logical pixels to physical ones, and back.
+func @rt.gui_up(%v: i64) -> i64 {
+entry:
+  %slot = addr @rt.gui_scale
+  %scale = load i64 %slot, 0
+  %hundred = iconst 100
+  %scaled = imul %v, %scale
+  %r = call i64 @rt.floor_div(%scaled, %hundred)
+  ret %r
+}
+
+func @rt.gui_down(%v: i64) -> i64 {
+entry:
+  %slot = addr @rt.gui_scale
+  %scale = load i64 %slot, 0
+  %hundred = iconst 100
+  %scaled = imul %v, %hundred
+  %r = call i64 @rt.floor_div(%scaled, %scale)
+  ret %r
+}
+
+; For the OS layer: physical pixels per logical one, in percent.
+func @rt.gui_set_scale(%percent: i64) {
+entry:
+  %min = iconst 25
+  %max = iconst 1000
+  %p = call i64 @rt.clamp(%percent, %min, %max)
+  %slot = addr @rt.gui_scale
+  store i64 %slot, 0, %p
+  ret
+}
+
+func @rt.imin(%a: i64, %b: i64) -> i64 {
+entry:
+  %less = icmp slt %a, %b
+  br %less, first, second
+first:
+  ret %a
+second:
+  ret %b
+}
+
+func @rt.imax(%a: i64, %b: i64) -> i64 {
+entry:
+  %more = icmp sgt %a, %b
+  br %more, first, second
+first:
+  ret %a
+second:
+  ret %b
+}
+
+func @rt.iabs(%a: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %negative = icmp slt %a, %zero
+  br %negative, flip, keep
+flip:
+  %b = isub %zero, %a
+  ret %b
+keep:
+  ret %a
+}
+
+; -1, 0 or 1
+func @rt.isign(%a: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %negative = icmp slt %a, %zero
+  br %negative, minus, not_minus
+minus:
+  %m = iconst -1
+  ret %m
+not_minus:
+  %positive = icmp sgt %a, %zero
+  br %positive, plus, nil
+plus:
+  %p = iconst 1
+  ret %p
+nil:
+  ret %zero
+}
+
+; The largest x with x * x <= n (0 for n <= 0), by Newton's method.
+func @rt.isqrt(%n: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %tiny = icmp sle %n, %one
+  br %tiny, small, start
+small:
+  %r = call i64 @rt.imax(%n, %zero)
+  ret %r
+start:
+  %n1 = iadd %n, %one
+  %y0 = sdiv %n1, %two
+  jmp step(%n, %y0)
+step(%x: i64, %y: i64):
+  %closer = icmp slt %y, %x
+  br %closer, again, done
+again:
+  %q = sdiv %n, %y
+  %s = iadd %y, %q
+  %next = sdiv %s, %two
+  jmp step(%y, %next)
+done:
+  ret %x
+}
+
+; A new window (see above), w x h pixels, titled %title; the program stops
+; if the system cannot open one.
+func @rt.gui_window_open(%title: i64, %w_in: i64, %h_in: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %eight = iconst 8
+  %max = iconst 16384
+  %w = call i64 @rt.clamp(%w_in, %one, %max)
+  %h = call i64 @rt.clamp(%h_in, %one, %max)
+  %size = iconst 2304
+  %win = call i64 @rt.alloc(%size)
+  jmp clear(%zero)
+clear(%i: i64):
+  %more = icmp slt %i, %size
+  br %more, clear_word, cleared
+clear_word:
+  %at = iadd %win, %i
+  store i64 %at, 0, %zero
+  %next = iadd %i, %eight
+  jmp clear(%next)
+cleared:
+  %white = iconst 16777215
+  store i64 %win, 56, %white
+  %ok = call i64 @rt.sys_window_open(%win, %title, %w, %h)
+  %failed = icmp eq %ok, %zero
+  br %failed, fail, opened
+fail:
+  call void @rt.free(%win)
+  %msg = addr @rt.s_no_window
+  call void @rt.fatal(%msg)
+  unreachable
+opened:
+  ret %win
+}
+
+func @rt.gui_window_close(%win: i64) {
+entry:
+  call void @rt.sys_window_close(%win)
+  call void @rt.free(%win)
+  ret
+}
+
+; For the OS layer: the window's pixels are now %w x %h at %pixels (after
+; it opened or changed size). The clip rectangle becomes the whole window.
+func @rt.gui_set_pixels(%win: i64, %pixels: i64, %w: i64, %h: i64) {
+entry:
+  store i64 %win, 0, %pixels
+  store i64 %win, 8, %w
+  store i64 %win, 16, %h
+  call void @rt.gui_clip_all(%win)
+  ret
+}
+
+func @rt.gui_clip_all(%win: i64) {
+entry:
+  %zero = iconst 0
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  store i64 %win, 24, %zero
+  store i64 %win, 32, %zero
+  store i64 %win, 40, %w
+  store i64 %win, 48, %h
+  ret
+}
+
+; Drawing only changes the pixels inside x, y, w, h (and the window) from
+; now on.
+func @rt.gui_clip(%win: i64, %x: i64, %y: i64, %w: i64, %h: i64) {
+entry:
+  %zero = iconst 0
+  %ww = load i64 %win, 8
+  %wh = load i64 %win, 16
+  %left = call i64 @rt.gui_up(%x)
+  %top = call i64 @rt.gui_up(%y)
+  %right_l = iadd %x, %w
+  %bottom_l = iadd %y, %h
+  %right = call i64 @rt.gui_up(%right_l)
+  %bottom = call i64 @rt.gui_up(%bottom_l)
+  %x0 = call i64 @rt.clamp(%left, %zero, %ww)
+  %y0 = call i64 @rt.clamp(%top, %zero, %wh)
+  %x1 = call i64 @rt.clamp(%right, %x0, %ww)
+  %y1 = call i64 @rt.clamp(%bottom, %y0, %wh)
+  store i64 %win, 24, %x0
+  store i64 %win, 32, %y0
+  store i64 %win, 40, %x1
+  store i64 %win, 48, %y1
+  ret
+}
+
+; The size of the window, in logical pixels.
+func @rt.gui_width(%win: i64) -> i64 {
+entry:
+  %w = load i64 %win, 8
+  %l = call i64 @rt.gui_down(%w)
+  ret %l
+}
+
+func @rt.gui_height(%win: i64) -> i64 {
+entry:
+  %h = load i64 %win, 16
+  %l = call i64 @rt.gui_down(%h)
+  ret %l
+}
+
+; For the OS layer: queue an event (see above), whose positions and sizes
+; are in physical pixels; the program gets them in logical ones.
+func @rt.gui_push(%win: i64, %kind: i64, %a: i64, %b: i64, %c: i64) {
+entry:
+  %mouse_first = iconst 2
+  %mouse_last = iconst 5
+  %resize = iconst 9
+  %from = icmp sge %kind, %mouse_first
+  %to = icmp sle %kind, %mouse_last
+  %is_mouse = and %from, %to
+  %is_resize = icmp eq %kind, %resize
+  %has_position = or %is_mouse, %is_resize
+  br %has_position, convert, keep
+convert:
+  %la = call i64 @rt.gui_down(%a)
+  %lb = call i64 @rt.gui_down(%b)
+  call void @rt.gui_queue(%win, %kind, %la, %lb, %c)
+  ret
+keep:
+  call void @rt.gui_queue(%win, %kind, %a, %b, %c)
+  ret
+}
+
+; Queue an event as it is. A mouse move right after another one replaces
+; it, so a fast mouse does not fill the queue; when the queue is full, the
+; event is lost.
+func @rt.gui_queue(%win: i64, %kind: i64, %a: i64, %b: i64, %c: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %four = iconst 4
+  %five = iconst 5
+  %wrap = iconst 63
+  %capacity = iconst 64
+  %head = load i64 %win, 64
+  %count = load i64 %win, 72
+  %some = icmp sgt %count, %zero
+  %is_move = icmp eq %kind, %four
+  %both = and %some, %is_move
+  br %both, last_one, append
+last_one:
+  %end = iadd %head, %count
+  %last_raw = isub %end, %one
+  %last = and %last_raw, %wrap
+  %last_off = shl %last, %five
+  %last_ev = iadd %win, %last_off
+  %last_kind = load i64 %last_ev, 256
+  %was_move = icmp eq %last_kind, %four
+  br %was_move, write(%last_ev, %count), append
+append:
+  %full = icmp sge %count, %capacity
+  br %full, lost, slot
+slot:
+  %pos_raw = iadd %head, %count
+  %pos = and %pos_raw, %wrap
+  %off = shl %pos, %five
+  %ev = iadd %win, %off
+  %more = iadd %count, %one
+  jmp write(%ev, %more)
+write(%at: i64, %n: i64):
+  store i64 %at, 256, %kind
+  store i64 %at, 264, %a
+  store i64 %at, 272, %b
+  store i64 %at, 280, %c
+  store i64 %win, 72, %n
+  ret
+lost:
+  ret
+}
+
+; A program can queue events too (tests do, to click on things), in
+; logical pixels.
+func @rt.gui_post(%win: i64, %kind: i64, %a: i64, %b: i64, %c: i64) {
+entry:
+  call void @rt.gui_queue(%win, %kind, %a, %b, %c)
+  ret
+}
+
+; The next event of the window as a new array [kind, a, b, c], waiting at
+; most %timeout ms for one (-1: as long as it takes); a tick if none came.
+; What the program printed is shown first, as it is going to wait.
+func @rt.gui_wait(%win: i64, %timeout: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %four = iconst 4
+  %five = iconst 5
+  %wrap = iconst 63
+  %count = load i64 %win, 72
+  %empty = icmp eq %count, %zero
+  br %empty, pump, take
+pump:
+  call void @rt.flush()
+  call void @rt.sys_window_pump(%win, %timeout)
+  %count_now = load i64 %win, 72
+  %still = icmp eq %count_now, %zero
+  br %still, tick, take
+tick:
+  %t = call i64 @rt.array_new(%four)
+  store i64 %t, 8, %zero
+  store i64 %t, 16, %zero
+  store i64 %t, 24, %zero
+  store i64 %t, 32, %zero
+  ret %t
+take:
+  %head = load i64 %win, 64
+  %off = shl %head, %five
+  %ev = iadd %win, %off
+  %kind = load i64 %ev, 256
+  %a = load i64 %ev, 264
+  %b = load i64 %ev, 272
+  %c = load i64 %ev, 280
+  %e = call i64 @rt.array_new(%four)
+  store i64 %e, 8, %kind
+  store i64 %e, 16, %a
+  store i64 %e, 24, %b
+  store i64 %e, 32, %c
+  %head_raw = iadd %head, %one
+  %head_next = and %head_raw, %wrap
+  store i64 %win, 64, %head_next
+  %left_count = load i64 %win, 72
+  %left = isub %left_count, %one
+  store i64 %win, 72, %left
+  ret %e
+}
+
+func @rt.gui_present(%win: i64) {
+entry:
+  call void @rt.sys_window_present(%win)
+  ret
+}
+
+; One pixel at %p: 4 bytes B, G, R, 0.
+func @rt.gui_px(%p: i64, %color: i64) {
+entry:
+  %zero = iconst 0
+  %eight = iconst 8
+  %sixteen = iconst 16
+  store u8 %p, 0, %color
+  %g = shr %color, %eight
+  store u8 %p, 1, %g
+  %r = shr %color, %sixteen
+  store u8 %p, 2, %r
+  store u8 %p, 3, %zero
+  ret
+}
+
+; Fill the rectangle x, y, w, h (in logical pixels) with %color
+; (0xRRGGBB). Its edges are scaled one by one, so rectangles that touch
+; still touch on the screen.
+func @rt.gui_fill_rect(%win: i64, %x: i64, %y: i64, %w: i64, %h: i64, %color: i64) {
+entry:
+  %x0 = call i64 @rt.gui_up(%x)
+  %y0 = call i64 @rt.gui_up(%y)
+  %right = iadd %x, %w
+  %bottom = iadd %y, %h
+  %x1 = call i64 @rt.gui_up(%right)
+  %y1 = call i64 @rt.gui_up(%bottom)
+  %pw = isub %x1, %x0
+  %ph = isub %y1, %y0
+  call void @rt.gui_fill_phys(%win, %x0, %y0, %pw, %ph, %color)
+  ret
+}
+
+; Fill the rectangle x, y, w, h in physical pixels (its part inside the
+; clip rectangle) with %color. Two pixels are written at a time.
+func @rt.gui_fill_phys(%win: i64, %x: i64, %y: i64, %w: i64, %h: i64, %color: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %four = iconst 4
+  %eight = iconst 8
+  %thirty_two = iconst 32
+  %rgb = iconst 16777215
+  %c = and %color, %rgb
+  %c_high = shl %c, %thirty_two
+  %pair = or %c, %c_high
+  %cx0 = load i64 %win, 24
+  %cy0 = load i64 %win, 32
+  %cx1 = load i64 %win, 40
+  %cy1 = load i64 %win, 48
+  %x0 = call i64 @rt.imax(%x, %cx0)
+  %y0 = call i64 @rt.imax(%y, %cy0)
+  %right = iadd %x, %w
+  %bottom = iadd %y, %h
+  %x1 = call i64 @rt.imin(%right, %cx1)
+  %y1 = call i64 @rt.imin(%bottom, %cy1)
+  %no_w = icmp sge %x0, %x1
+  %no_h = icmp sge %y0, %y1
+  %nothing = or %no_w, %no_h
+  br %nothing, done, start
+start:
+  %pixels = load i64 %win, 0
+  %width = load i64 %win, 8
+  %stride = shl %width, %two
+  %n = isub %x1, %x0
+  %x_off = shl %x0, %two
+  %span = shl %n, %two
+  jmp row(%y0)
+row(%y_at: i64):
+  %more_rows = icmp slt %y_at, %y1
+  br %more_rows, row_start, done
+row_start:
+  %row_off = imul %y_at, %stride
+  %row_p = iadd %pixels, %row_off
+  %p0 = iadd %row_p, %x_off
+  %end = iadd %p0, %span
+  %misaligned = and %p0, %four
+  %odd = icmp ne %misaligned, %zero
+  br %odd, lead, pairs(%p0)
+lead:
+  call void @rt.gui_px(%p0, %c)
+  %p1 = iadd %p0, %four
+  jmp pairs(%p1)
+pairs(%p: i64):
+  %after = iadd %p, %eight
+  %fits = icmp sle %after, %end
+  br %fits, pair_store, tail
+pair_store:
+  store i64 %p, 0, %pair
+  jmp pairs(%after)
+tail:
+  %one_left = icmp slt %p, %end
+  br %one_left, trail_px, next_row
+trail_px:
+  call void @rt.gui_px(%p, %c)
+  jmp next_row
+next_row:
+  %y_next = iadd %y_at, %one
+  jmp row(%y_next)
+done:
+  ret
+}
+
+; The color of the pixel at x, y, or -1 outside the window.
+func @rt.gui_pixel(%win: i64, %lx: i64, %ly: i64) -> i64 {
+entry:
+  %x = call i64 @rt.gui_up(%lx)
+  %y = call i64 @rt.gui_up(%ly)
+  %zero = iconst 0
+  %two = iconst 2
+  %eight = iconst 8
+  %sixteen = iconst 16
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  %x_low = icmp slt %x, %zero
+  %y_low = icmp slt %y, %zero
+  %x_high = icmp sge %x, %w
+  %y_high = icmp sge %y, %h
+  %out_x = or %x_low, %x_high
+  %out_y = or %y_low, %y_high
+  %out = or %out_x, %out_y
+  br %out, outside, inside
+outside:
+  %none = iconst -1
+  ret %none
+inside:
+  %pixels = load i64 %win, 0
+  %row = imul %y, %w
+  %index = iadd %row, %x
+  %off = shl %index, %two
+  %p = iadd %pixels, %off
+  %b = load u8 %p, 0
+  %g = load u8 %p, 1
+  %r = load u8 %p, 2
+  %g_shift = shl %g, %eight
+  %r_shift = shl %r, %sixteen
+  %gb = or %g_shift, %b
+  %rgb = or %r_shift, %gb
+  ret %rgb
+}
+
+; A line from x0, y0 to x1, y1 (Bresenham's algorithm), %thickness pixels
+; wide (a square of that size at every point).
+func @rt.gui_line(%win: i64, %lx0: i64, %ly0: i64, %lx1: i64, %ly1: i64, %thickness_l: i64, %color: i64) {
+entry:
+  %x0 = call i64 @rt.gui_up(%lx0)
+  %y0 = call i64 @rt.gui_up(%ly0)
+  %x1 = call i64 @rt.gui_up(%lx1)
+  %y1 = call i64 @rt.gui_up(%ly1)
+  %thickness = call i64 @rt.gui_up(%thickness_l)
+  %zero = iconst 0
+  %one = iconst 1
+  %dx_raw = isub %x1, %x0
+  %dx = call i64 @rt.iabs(%dx_raw)
+  %sx = call i64 @rt.isign(%dx_raw)
+  %dy_raw = isub %y1, %y0
+  %dy_abs = call i64 @rt.iabs(%dy_raw)
+  %dy = isub %zero, %dy_abs
+  %sy = call i64 @rt.isign(%dy_raw)
+  %err0 = iadd %dx, %dy
+  %t = call i64 @rt.imax(%thickness, %one)
+  %half = sar %t, %one
+  jmp plot(%x0, %y0, %err0)
+plot(%x: i64, %y: i64, %err: i64):
+  %px = isub %x, %half
+  %py = isub %y, %half
+  call void @rt.gui_fill_phys(%win, %px, %py, %t, %t, %color)
+  %at_x = icmp eq %x, %x1
+  %at_y = icmp eq %y, %y1
+  %at_end = and %at_x, %at_y
+  br %at_end, done, step
+step:
+  %e2 = shl %err, %one
+  %want_x = icmp sge %e2, %dy
+  %not_at_x = icmp ne %x, %x1
+  %move_x = and %want_x, %not_at_x
+  br %move_x, step_x, after_x(%x, %err)
+step_x:
+  %err_x = iadd %err, %dy
+  %nx = iadd %x, %sx
+  jmp after_x(%nx, %err_x)
+after_x(%xa: i64, %erra: i64):
+  %want_y = icmp sle %e2, %dx
+  %not_at_y = icmp ne %y, %y1
+  %move_y = and %want_y, %not_at_y
+  br %move_y, step_y, plot(%xa, %y, %erra)
+step_y:
+  %err_y = iadd %erra, %dx
+  %ny = iadd %y, %sy
+  jmp plot(%xa, %ny, %err_y)
+done:
+  ret
+}
+
+; A filled circle around cx, cy with radius r, one row at a time.
+func @rt.gui_fill_circle(%win: i64, %lcx: i64, %lcy: i64, %lr: i64, %color: i64) {
+entry:
+  %cx = call i64 @rt.gui_up(%lcx)
+  %cy = call i64 @rt.gui_up(%lcy)
+  %r = call i64 @rt.gui_up(%lr)
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %negative = icmp slt %r, %zero
+  br %negative, done, start
+start:
+  %rr = imul %r, %r
+  ; r * r + r rounds off the four flat points at the ends
+  %reach = iadd %rr, %r
+  %top = isub %zero, %r
+  jmp row(%top)
+row(%dy: i64):
+  %more = icmp sle %dy, %r
+  br %more, fill, done
+fill:
+  %dy2 = imul %dy, %dy
+  %left = isub %reach, %dy2
+  %half = call i64 @rt.isqrt(%left)
+  %x = isub %cx, %half
+  %y = iadd %cy, %dy
+  %twice = imul %half, %two
+  %w = iadd %twice, %one
+  call void @rt.gui_fill_phys(%win, %x, %y, %w, %one, %color)
+  %next = iadd %dy, %one
+  jmp row(%next)
+done:
+  ret
+}
+
+; A filled rectangle whose corners are rounded with radius r.
+func @rt.gui_fill_round_rect(%win: i64, %lx: i64, %ly: i64, %lw: i64, %lh: i64, %lr: i64, %color: i64) {
+entry:
+  %x = call i64 @rt.gui_up(%lx)
+  %y = call i64 @rt.gui_up(%ly)
+  %l_right = iadd %lx, %lw
+  %l_bottom = iadd %ly, %lh
+  %right = call i64 @rt.gui_up(%l_right)
+  %bottom_edge = call i64 @rt.gui_up(%l_bottom)
+  %w = isub %right, %x
+  %h = isub %bottom_edge, %y
+  %r_in = call i64 @rt.gui_up(%lr)
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %no_w = icmp sle %w, %zero
+  %no_h = icmp sle %h, %zero
+  %nothing = or %no_w, %no_h
+  br %nothing, done, start
+start:
+  %short = call i64 @rt.imin(%w, %h)
+  %most = sdiv %short, %two
+  %r = call i64 @rt.clamp(%r_in, %zero, %most)
+  %r2 = imul %r, %two
+  %middle_y = iadd %y, %r
+  %middle_h = isub %h, %r2
+  call void @rt.gui_fill_phys(%win, %x, %middle_y, %w, %middle_h, %color)
+  %rr4 = imul %r2, %r2
+  %bottom = iadd %y, %h
+  %last = isub %bottom, %one
+  jmp corner_row(%zero)
+corner_row(%i: i64):
+  %more = icmp slt %i, %r
+  br %more, fill, done
+fill:
+  ; how far the row reaches into the corner's circle, whose center is
+  ; half a pixel inside: counted in half pixels
+  %i2 = imul %i, %two
+  %d_raw = isub %r2, %i2
+  %d = isub %d_raw, %one
+  %d2 = imul %d, %d
+  %inside = isub %rr4, %d2
+  %s = call i64 @rt.isqrt(%inside)
+  %s1 = iadd %s, %one
+  %reach = sar %s1, %one
+  %inset = isub %r, %reach
+  %row_x = iadd %x, %inset
+  %inset2 = imul %inset, %two
+  %row_w = isub %w, %inset2
+  %top_y = iadd %y, %i
+  call void @rt.gui_fill_phys(%win, %row_x, %top_y, %row_w, %one, %color)
+  %bottom_y = isub %last, %i
+  call void @rt.gui_fill_phys(%win, %row_x, %bottom_y, %row_w, %one, %color)
+  %next = iadd %i, %one
+  jmp corner_row(%next)
+done:
+  ret
+}
+
+func @rt.gui_text(%win: i64, %lx: i64, %ly: i64, %s: i64, %size: i64, %color: i64) {
+entry:
+  %one = iconst 1
+  %max = iconst 1000
+  %x = call i64 @rt.gui_up(%lx)
+  %y = call i64 @rt.gui_up(%ly)
+  %physical = call i64 @rt.gui_up(%size)
+  %sz = call i64 @rt.clamp(%physical, %one, %max)
+  %rgb = iconst 16777215
+  %c = and %color, %rgb
+  call void @rt.sys_text_draw(%win, %x, %y, %s, %sz, %c)
+  ret
+}
+
+func @rt.gui_text_width(%s: i64, %size: i64) -> i64 {
+entry:
+  %one = iconst 1
+  %max = iconst 1000
+  %physical = call i64 @rt.gui_up(%size)
+  %sz = call i64 @rt.clamp(%physical, %one, %max)
+  %pw = call i64 @rt.sys_text_width(%s, %sz)
+  ; rounded up, so the text fits in the room it asks for
+  %scale_slot = addr @rt.gui_scale
+  %scale = load i64 %scale_slot, 0
+  %hundred = iconst 100
+  %scaled = imul %pw, %hundred
+  %up = iadd %scaled, %scale
+  %up1 = isub %up, %one
+  %w = call i64 @rt.floor_div(%up1, %scale)
+  ret %w
+}
+
+func @rt.gui_clock() -> i64 {
+entry:
+  %t = call i64 @rt.sys_clock()
+  ret %t
+}
+
+; The character with the Unicode code point %cp, as a new string (UTF-8);
+; a number that is no code point gives U+FFFD, the replacement character.
+func @rt.gui_char(%cp_in: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %six = iconst 6
+  %eight = iconst 8
+  %twelve = iconst 12
+  %eighteen = iconst 18
+  %low6 = iconst 63
+  %cont = iconst 128
+  %max = iconst 1114111
+  %bad_high = icmp sgt %cp_in, %max
+  %bad_low = icmp slt %cp_in, %zero
+  %bad = or %bad_high, %bad_low
+  br %bad, replaced, given
+replaced:
+  %fffd = iconst 65533
+  jmp encode(%fffd)
+given:
+  jmp encode(%cp_in)
+encode(%cp: i64):
+  %lim1 = iconst 128
+  %one_byte = icmp slt %cp, %lim1
+  br %one_byte, b1, not1
+b1:
+  %n1 = iconst 1
+  %size1 = iconst 9
+  %s1 = call i64 @rt.alloc(%size1)
+  store i64 %s1, 0, %n1
+  store u8 %s1, 8, %cp
+  ret %s1
+not1:
+  %lim2 = iconst 2048
+  %two_bytes = icmp slt %cp, %lim2
+  br %two_bytes, b2, not2
+b2:
+  %n2 = iconst 2
+  %size2 = iconst 10
+  %s2 = call i64 @rt.alloc(%size2)
+  store i64 %s2, 0, %n2
+  %lead2_bits = shr %cp, %six
+  %lead2_mark = iconst 192
+  %lead2 = or %lead2_bits, %lead2_mark
+  store u8 %s2, 8, %lead2
+  %t2_bits = and %cp, %low6
+  %t2 = or %t2_bits, %cont
+  store u8 %s2, 9, %t2
+  ret %s2
+not2:
+  %lim3 = iconst 65536
+  %three_bytes = icmp slt %cp, %lim3
+  br %three_bytes, b3, b4
+b3:
+  %n3 = iconst 3
+  %size3 = iconst 11
+  %s3 = call i64 @rt.alloc(%size3)
+  store i64 %s3, 0, %n3
+  %lead3_bits = shr %cp, %twelve
+  %lead3_mark = iconst 224
+  %lead3 = or %lead3_bits, %lead3_mark
+  store u8 %s3, 8, %lead3
+  %m3_shift = shr %cp, %six
+  %m3_bits = and %m3_shift, %low6
+  %m3 = or %m3_bits, %cont
+  store u8 %s3, 9, %m3
+  %t3_bits = and %cp, %low6
+  %t3 = or %t3_bits, %cont
+  store u8 %s3, 10, %t3
+  ret %s3
+b4:
+  %n4 = iconst 4
+  %size4 = iconst 12
+  %s4 = call i64 @rt.alloc(%size4)
+  store i64 %s4, 0, %n4
+  %lead4_bits = shr %cp, %eighteen
+  %lead4_mark = iconst 240
+  %lead4 = or %lead4_bits, %lead4_mark
+  store u8 %s4, 8, %lead4
+  %a4_shift = shr %cp, %twelve
+  %a4_bits = and %a4_shift, %low6
+  %a4 = or %a4_bits, %cont
+  store u8 %s4, 9, %a4
+  %b4_shift = shr %cp, %six
+  %b4_bits = and %b4_shift, %low6
+  %b4v = or %b4_bits, %cont
+  store u8 %s4, 10, %b4v
+  %t4_bits = and %cp, %low6
+  %t4 = or %t4_bits, %cont
+  store u8 %s4, 11, %t4
+  ret %s4
+}
+
+; The largest int not above %x (floats far outside the ints give what
+; the machine gives).
+func @rt.gui_floor(%x: f64) -> i64 {
+entry:
+  %t = fptosi %x
+  %back = sitofp %t
+  %above = fcmp gt %back, %x
+  br %above, down, keep
+down:
+  %one = iconst 1
+  %d = isub %t, %one
+  ret %d
+keep:
+  ret %t
+}
