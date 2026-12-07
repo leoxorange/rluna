@@ -324,8 +324,9 @@ keep:
 }
 
 ; Queue an event as it is. A mouse move right after another one replaces
-; it, so a fast mouse does not fill the queue; when the queue is full, the
-; event is lost.
+; it, so a fast mouse does not fill the queue, and so does a resize after
+; a resize (dragging the edge of a window gives many); when the queue is
+; full, the event is lost.
 func @rt.gui_queue(%win: i64, %kind: i64, %a: i64, %b: i64, %c: i64) {
 entry:
   %zero = iconst 0
@@ -337,8 +338,11 @@ entry:
   %head = load i64 %win, 64
   %count = load i64 %win, 72
   %some = icmp sgt %count, %zero
+  %nine = iconst 9
   %is_move = icmp eq %kind, %four
-  %both = and %some, %is_move
+  %is_resize = icmp eq %kind, %nine
+  %replaces = or %is_move, %is_resize
+  %both = and %some, %replaces
   br %both, last_one, append
 last_one:
   %end = iadd %head, %count
@@ -347,8 +351,8 @@ last_one:
   %last_off = shl %last, %five
   %last_ev = iadd %win, %last_off
   %last_kind = load i64 %last_ev, 256
-  %was_move = icmp eq %last_kind, %four
-  br %was_move, write(%last_ev, %count), append
+  %same_kind = icmp eq %last_kind, %kind
+  br %same_kind, write(%last_ev, %count), append
 append:
   %full = icmp sge %count, %capacity
   br %full, lost, slot

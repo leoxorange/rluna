@@ -4,7 +4,7 @@
 
 | Target         | Machine code | Executable              | Program depends on        |
 |----------------|--------------|-------------------------|---------------------------|
-| `macos-arm64`  | AArch64      | Mach-O, ad-hoc signed   | `/usr/lib/libSystem.B.dylib` |
+| `macos-arm64`  | AArch64      | Mach-O, ad-hoc signed   | `/usr/lib/libSystem.B.dylib` (and `libobjc`, AppKit, Metal, QuartzCore, CoreText, CoreGraphics, CoreFoundation with windows) |
 | `windows-x64`  | x86-64       | PE32+ `.exe`            | `kernel32.dll` (and `user32`, `gdi32` with windows) |
 
 It does not use LLVM or any external assembler or linker: it emits machine
@@ -838,9 +838,8 @@ runtime/<os>.lir         a window, its events, letters, a clock ← one per syst
 `runtime/gui.lir`): open a window with a pixel buffer, pump the system's
 messages until an event is queued, show the pixels, close, draw text into
 the pixels, measure text, and a clock. Everything else (every shape, the
-event queue, clipping, scaling) is written once in `gui.lir`. macOS has
-stubs that stop with `GuiError: windows are not supported on macOS yet`
-(`Target::gui`), so programs with windows still link for every target.
+event queue, clipping, scaling) is written once in `gui.lir`. Every target
+has one (`Target::gui`).
 
 **Windows.** A window is a Win32 window (`user32.dll`) whose pixels are a
 32-bit top-down DIB section (`gdi32.dll`) selected into a memory DC: the
@@ -858,6 +857,61 @@ its listeners run in its own loop, where the compiler sees every function
 a field can hold. `WM_CHAR` gives UTF-16: a high surrogate waits in the
 window record for its low half. The mouse is captured while a button is
 down, so a drag that leaves the window still ends with a mouse up.
+
+**macOS.** A window is an `NSWindow` (AppKit) whose content view hosts a
+`CAMetalLayer`. Its pixels are a Metal buffer in shared memory
+(`MTLResourceStorageModeShared`: on Apple silicon the CPU and the GPU use
+the same memory), which the runtime writes directly; CoreText draws text
+into the same memory through a `CGBitmapContext` over it (BGRX, sRGB: the
+layout of the Windows DIB), with the system font and CoreText's font
+fallback for Chinese and other scripts. `present` encodes one blit from the
+buffer to the layer's next drawable texture (`framebufferOnly` is off),
+presents it and waits for the command buffer, so the program cannot change
+pixels the GPU is still reading. The layer is sRGB, opaque, and anchored at
+the top left (`kCAGravityTopLeft`), so while the user drags the window's
+edge it is not stretched.
+
+AppKit is reached through the Objective-C runtime: `objc_getClass`,
+`sel_registerName`, and `objc_msgSend`, which jumps to the method with the
+arguments where it found them, so it must be called with each method's C
+signature. Each signature is an extern of its own importing the same symbol
+(`extern @libobjc.objc_msgSend as @objc.send_rect(...)`, see LIR). An
+`NSRect` argument is four doubles, which the convention passes in d0-d3,
+exactly like four `f64` arguments; a struct of more than 16 bytes
+(`MTLSize`, `MTLOrigin`) is passed by address. A method that *returns* an
+`NSPoint` or `NSRect` (in d0-d3) is asked through key-value coding instead
+(`valueForKey:` boxes the struct in an `NSValue`, `getValue:size:` copies
+it out), since a LIR call takes back one register. Framework variables
+(`NSApp`, `kCTFontAttributeName`, `kCAGravityTopLeft`...) are externs whose
+address is taken: `addr` of an import is its GOT slot.
+
+The program asks for events, so there is no `[NSApp run]`:
+`sys_window_pump` takes the application's events itself
+(`nextEventMatchingMask:untilDate:inMode:dequeue:`, each in an autorelease
+pool of its own), turns the window's mouse and keys into events, and hands
+the others, and the mouse events, to `sendEvent:`, which moves and resizes
+the window. The window's key events are not handed on (AppKit would beep
+for keys no view takes). What AppKit only tells a window's delegate comes
+as calls into the runtime: `rt.mac_setup` makes a class at run time
+(`objc_allocateClassPair`, `LunaWindowDelegate`) whose methods are LIR
+functions (`addr @rt.mac_should_close`; LIR functions follow the C
+convention), as on Windows the window procedure is. `windowShouldClose:`
+queues a close event and says NO, so the program decides;
+`windowDidResize:` and `windowDidChangeBackingProperties:` give the window
+new pixels and queue a resize. Each delegate keeps its window record in 8
+extra bytes (`class_createInstance`, `object_getIndexedIvars`).
+
+The program is an ordinary executable, not an application bundle;
+`setActivationPolicy:` makes it a regular application (Dock icon, key
+window). The scale is the window's `backingScaleFactor` (200% on Retina
+screens; a point is a logical pixel). Mouse positions come in points from
+the bottom left of the content; a press on the title bar is no mouse down,
+and a mouse up only follows a press inside (field 176), as Windows' mouse
+capture does. Key codes are translated from the Mac's (which name places on
+the keyboard) by a table, the letters by the keyboard's layout; typed text
+is the event's `characters`, UTF-16 joined into code points. Command-Q and
+Command-W queue a close event. Input methods (`NSTextInputClient`) are not
+supported yet.
 
 **Window record.** 2304 bytes from `rt.alloc`, freed by `gui_window_close`:
 the pixels, their size and the clip rectangle first (what `gui.lir` reads),
@@ -906,7 +960,7 @@ defaults.
   images, no scrolling, no text cursor inside an input (typing adds at the
   end), no live redraw while the user drags the window's edge (Windows runs
   its own loop then).
-- Only Windows has an OS layer.
+- On macOS, no input methods (composing Chinese or Japanese) in a window.
 
 ## Value representation
 
@@ -1004,7 +1058,18 @@ Instructions:
 `extern @library.Name` declares an imported function: `@libSystem.write`
 imports `_write` from `/usr/lib/libSystem.B.dylib` on macOS, and
 `@kernel32.WriteFile` imports `WriteFile` from `kernel32.dll` on Windows.
-Every module is checked by
+A library whose name starts with a capital is a macOS framework
+(`@Metal.MTLCreateSystemDefaultDevice`). A C function called with several
+signatures, as `objc_msgSend` is, is imported once per signature under
+names of its own, like Haskell's `foreign import ccall "objc_msgSend"
+sendRect :: ...` or Rust's `#[link_name]`:
+
+```
+extern @libobjc.objc_msgSend as @objc.send_f(i64, i64, f64) -> i64
+```
+
+`addr` of an import gives the slot that holds its address (the GOT on
+macOS), so an imported variable is two loads away. Every module is checked by
 `lir::verify` before code generation. `lir::opt` currently runs dead code
 elimination inside each function and, once the program and runtime are
 combined, removes every function, data object and import that `rt.start`
@@ -1087,7 +1152,12 @@ code), `__DATA` (data objects and the GOT) and `__LINKEDIT` (bind opcodes,
 symbol table, code signature). The image is position-independent and needs
 no rebasing: code reaches everything PC-relatively and the data holds no
 pointers. dyld fills the GOT from `LC_DYLD_INFO_ONLY` bind opcodes and jumps
-to `rt.start` through `LC_MAIN`. Apple silicon only runs signed code, so the
+to `rt.start` through `LC_MAIN`. Libraries are loaded by their install
+names: `/usr/lib/libobjc.A.dylib`, and a framework such as
+`/System/Library/Frameworks/Metal.framework/Versions/A/Metal` (version C
+for AppKit and Foundation), which dyld finds in its shared cache. Only the
+libraries of imports the program reaches are loaded, so a program without
+windows depends on libSystem alone. Apple silicon only runs signed code, so the
 file ends with an ad-hoc signature (SHA-256 of every 4 KiB page, as `ld`
 writes it); `codesign -v` accepts it. Because macOS caches signatures per
 file, `lunac` replaces an existing output file instead of rewriting it in
@@ -1115,6 +1185,11 @@ own messages go through the same queue (`@rt.gui_push`). Pixels are
 read back with `gui_pixel`, in logical pixels, at sizes that every screen
 scale keeps whole.
 
+Cases named `macos_*` test the macOS OS layer and run only on macOS.
+`macos_window_events.lir` posts real `NSEvent`s (mouse, keys, Command-W) to
+its own application and resizes its window, so the way from AppKit's events
+to the window's is tested without the user's mouse or keyboard.
+
 ## Possible next steps
 
 - checking the trails of functions inside arrays (`[(Int -> Int)]`)
@@ -1140,10 +1215,9 @@ scale keeps whole.
   other systems
 - a Linux (ELF) target; most of the work is an ELF writer and a
   `runtime/linux.lir` making system calls directly
-- windows on macOS: an OS layer for `runtime/gui.lir` through AppKit, by
-  `objc_msgSend` from `libobjc` (`NSWindow`, an `NSView` showing a
-  `CGImage` of the pixels, `CoreText` for letters); and on Linux, through
-  Wayland or X11, with a font library
+- windows on Linux, through Wayland or X11, with a font library; input
+  methods on macOS (a content view of a class made at run time that
+  follows `NSTextInputClient`)
 - for the GUI: generic trails (one `Widget` per state type), transparency
   and anti-aliased shapes, images, scrolling, a text cursor in inputs, more
   widgets (sliders, lists, menus)

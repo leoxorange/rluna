@@ -904,3 +904,19 @@ main =
 `lunac sum.luna -r -- a.txt b.txt` 会编译它，并带着参数 `a.txt` 和 `b.txt` 运行它。
 
 `read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接触程序之外的东西，所以由运行时提供：`src/std/std.luna` 在它们前面写上 `native`，只声明签名，没有函数体（`native read_line :: String?`）。`concat parts` 也是这样，它把一个字符串数组连接成一个字符串，每个字符串只复制一次。只有标准库可以声明 native 函数。`lines`、`to_int` 和 `to_float` 和库里的其他函数一样，是用 luna 写的。
+
+### 窗口
+
+程序可以打开窗口、在里面绘图，并响应鼠标和键盘，用的是 `src/std/gui.luna` 里的函数（见 `docs/gui.md`）。每个像素都由 Luna 自己绘制，所以程序在每个系统上看起来都一样：在 macOS 上，窗口是一个 AppKit 窗口，它的像素通过 Metal 显示到屏幕上；在 Windows 上，它是一个 Win32 窗口。
+```
+trail Counter:
+    count :: Int = 0
+
+view @s :: Counter -> Array = [
+    label ("clicks: " + text s.count),
+    button "+1" (\s -> Counter {count = s.count + 1})]
+
+main =
+    last = run "Counter" 400 300 (Counter {}) view
+    echo last.count
+```

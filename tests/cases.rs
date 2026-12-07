@@ -20,9 +20,13 @@ use rluna::driver::{self, Input, Options};
 use rluna::target::Target;
 
 /// Cases named `window_*` open windows, so they only run where the host
-/// can open them (`Target::gui`).
+/// can open them (`Target::gui`). Cases named `macos_*` test the macOS OS
+/// layer itself, so they only run on macOS.
 fn runs_here(case: &Path) -> bool {
     let name = case.file_stem().unwrap().to_string_lossy();
+    if name.starts_with("macos_") {
+        return Target::host() == Some(Target::MacosArm64);
+    }
     !name.starts_with("window_") || Target::host().is_some_and(Target::gui)
 }
 

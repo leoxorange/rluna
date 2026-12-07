@@ -904,3 +904,19 @@ main =
 `lunac sum.luna -r -- a.txt b.txt` builds it and runs it with the arguments `a.txt` and `b.txt`.
 
 `read_line`, `read_all`, `print`, `args`, `read_file`, `write_file` and `exit` reach outside the program, so the runtime gives them: `src/std/std.luna` declares them with `native` in front, as a signature without a body (`native read_line :: String?`). So does `concat parts`, which joins an array of strings into one, copying each once. Only the standard library can declare native functions. `lines`, `to_int` and `to_float` are written in luna, like the rest of the library.
+
+### windows
+
+A program can open windows, draw in them and react to the mouse and the keyboard, with the functions of `src/std/gui.luna` (see `docs/gui.md`). Luna draws every pixel itself, so a program looks the same on every system: on macOS a window is an AppKit window whose pixels go to the screen through Metal, and on Windows it is a Win32 window.
+```
+trail Counter:
+    count :: Int = 0
+
+view @s :: Counter -> Array = [
+    label ("clicks: " + text s.count),
+    button "+1" (\s -> Counter {count = s.count + 1})]
+
+main =
+    last = run "Counter" 400 300 (Counter {}) view
+    echo last.count
+```

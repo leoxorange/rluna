@@ -224,27 +224,42 @@ impl Function {
 /// An imported function. `name` has the form `library.Function`, for example
 /// `kernel32.WriteFile` imports `WriteFile` from `kernel32.dll` and
 /// `libSystem.write` imports `write` from `libSystem.dylib`.
+///
+/// One C function sometimes has to be called with several signatures:
+/// `objc_msgSend` takes whatever arguments the method it sends to takes.
+/// Then each signature is an extern of its own name, importing the same
+/// symbol (`import`), written
+/// `extern @libobjc.objc_msgSend as @objc.send_f(i64, i64, f64)`. Haskell
+/// does the same with `foreign import ccall "objc_msgSend" sendF :: ...`.
 #[derive(Debug, Clone)]
 pub struct Extern {
     pub name: String,
+    /// `library.Function` imported, if it is not `name`.
+    pub import: Option<String>,
     pub params: Vec<Type>,
     pub ret: Option<Type>,
 }
 
 impl Extern {
+    /// `library.Function` this extern imports.
+    pub fn imported(&self) -> &str {
+        self.import.as_deref().unwrap_or(&self.name)
+    }
+
     /// The library name without its file extension.
     pub fn library(&self) -> &str {
-        self.name
+        self.imported()
             .rsplit_once('.')
             .map(|(lib, _)| lib)
             .unwrap_or("kernel32")
     }
 
     pub fn import_name(&self) -> &str {
-        self.name
+        let imported = self.imported();
+        imported
             .rsplit_once('.')
             .map(|(_, f)| f)
-            .unwrap_or(&self.name)
+            .unwrap_or(imported)
     }
 }
 

@@ -45,12 +45,12 @@ impl Target {
     }
 
     /// Whether programs for this target can open windows (`std/gui.luna`):
-    /// its OS layer gives the functions `runtime/gui.lir` asks for. On the
-    /// others, opening a window stops the program with a `GuiError`.
+    /// its OS layer gives the functions `runtime/gui.lir` asks for (Win32
+    /// and GDI on Windows, AppKit, Metal and CoreText on macOS). A target
+    /// without them would stop such a program with a `GuiError`.
     pub fn gui(self) -> bool {
         match self {
-            Target::WindowsX64 => true,
-            Target::MacosArm64 => false,
+            Target::WindowsX64 | Target::MacosArm64 => true,
         }
     }
 

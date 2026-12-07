@@ -1,0 +1,177 @@
+; The macOS window layer (runtime/macos.lir) turning AppKit's events into
+; the window's events: the program posts real NSEvents to its own
+; application ([NSApp postEvent:atStart:]), which go the way the mouse and
+; the keyboard's do: through @rt.sys_window_pump, @rt.mac_event and
+; AppKit's sendEvent:. First the window is made bigger, as dragging its
+; edge does, which its delegate answers. Each event the program gets
+; prints one line,
+; `kind a b c` (see gui.lir); mouse moves are left out, since the real
+; mouse may move over the window meanwhile. Only runs on macOS (see
+; `runs_here` in tests/cases.rs).
+
+; [NSEvent mouseEventWithType:location:modifierFlags:timestamp:
+;  windowNumber:context:eventNumber:clickCount:pressure:]
+extern @libobjc.objc_msgSend as @test.mouse_event(i64, i64, i64, f64, f64, i64, f64, i64, i64, i64, i64, f64) -> i64
+; [NSEvent keyEventWithType:location:modifierFlags:timestamp:windowNumber:
+;  context:characters:charactersIgnoringModifiers:isARepeat:keyCode:]: the
+; last two share the first stack slot, where Apple packs them (the BOOL at
+; byte 0, the unsigned short at byte 2)
+extern @libobjc.objc_msgSend as @test.key_event(i64, i64, i64, f64, f64, i64, f64, i64, i64, i64, i64, i64) -> i64
+
+data @title = { i64 -1, i64 6, bytes "events" }
+data @space = { i64 -1, i64 1, bytes " " }
+data @c_NSEvent = { bytes "NSEvent\0" }
+data @s_mouse = { bytes "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:\0" }
+data @s_key = { bytes "keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:\0" }
+data @s_windowNumber = { bytes "windowNumber\0" }
+data @s_postEvent = { bytes "postEvent:atStart:\0" }
+data @s_setContentSize = { bytes "setContentSize:\0" }
+data @t_a = { bytes "a\0" }
+data @t_w = { bytes "w\0" }
+data @t_return = { bytes "\r\0" }
+; 你 in UTF-8
+data @t_ni = { bytes "\xe4\xbd\xa0\0" }
+
+; Post a mouse event of NSEventType %type at x, y (points from the bottom
+; left corner of the content, which is 150 high).
+func @mouse(%win: i64, %type: i64, %x: i64, %y: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %class_name = addr @c_NSEvent
+  %class = call i64 @rt.mac_class(%class_name)
+  %name = addr @s_mouse
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %window = load i64 %win, 128
+  %number_name = addr @s_windowNumber
+  %number = call i64 @rt.mac_send(%window, %number_name)
+  %fx = sitofp %x
+  %fy = sitofp %y
+  %f_zero = fconst 0.0
+  %ev = call i64 @test.mouse_event(%class, %sel, %type, %fx, %fy, %zero, %f_zero, %number, %zero, %zero, %one, %f_zero)
+  call void @post(%ev)
+  ret
+}
+
+; Post a key event (10 down, 11 up) of the Mac key code %code, typing the
+; C string %chars, with the modifier flags %flags.
+func @key(%win: i64, %type: i64, %code: i64, %chars: i64, %flags: i64) {
+entry:
+  %zero = iconst 0
+  %sixteen = iconst 16
+  %class_name = addr @c_NSEvent
+  %class = call i64 @rt.mac_class(%class_name)
+  %name = addr @s_key
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %window = load i64 %win, 128
+  %number_name = addr @s_windowNumber
+  %number = call i64 @rt.mac_send(%window, %number_name)
+  %s = call i64 @rt.mac_nsstring(%chars)
+  %f_zero = fconst 0.0
+  %packed = shl %code, %sixteen
+  %ev = call i64 @test.key_event(%class, %sel, %type, %f_zero, %f_zero, %flags, %f_zero, %number, %zero, %s, %s, %packed)
+  call void @post(%ev)
+  ret
+}
+
+func @post(%ev: i64) {
+entry:
+  %zero = iconst 0
+  %app = call i64 @rt.mac_app()
+  %name = addr @s_postEvent
+  %r = call i64 @rt.mac_send2(%app, %name, %ev, %zero)
+  ret
+}
+
+func @luna.main() {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %ten = iconst 10
+  %eleven = iconst 11
+  %title_obj = addr @title
+  %eight = iconst 8
+  %title = iadd %title_obj, %eight
+  %w = iconst 200
+  %h = iconst 100
+  %win = call i64 @rt.gui_window_open(%title, %w, %h)
+  %pool = call i64 @libobjc.objc_autoreleasePoolPush()
+
+  ; made bigger: the delegate gives it new pixels, and a resize event
+  %window = load i64 %win, 128
+  %set_size_name = addr @s_setContentSize
+  %set_size = call i64 @libobjc.sel_registerName(%set_size_name)
+  %new_w = fconst 300.0
+  %new_h = fconst 150.0
+  %resized = call i64 @objc.send_ff(%window, %set_size, %new_w, %new_h)
+  %logical_w = call i64 @rt.gui_width(%win)
+  %logical_h = call i64 @rt.gui_height(%win)
+  call void @rt.print_int(%logical_w)
+  call void @rt.print_newline()
+  call void @rt.print_int(%logical_h)
+  call void @rt.print_newline()
+
+  ; a click at 10, 10 from the top left corner of the content
+  %x10 = iconst 10
+  %y140 = iconst 140
+  call void @mouse(%win, %one, %x10, %y140)
+  call void @mouse(%win, %two, %x10, %y140)
+  ; a right button pressed inside, let go above the window: still a mouse up
+  %three = iconst 3
+  %four = iconst 4
+  %x150 = iconst 150
+  %y170 = iconst 170
+  call void @mouse(%win, %three, %x150, %y140)
+  call void @mouse(%win, %four, %x150, %y170)
+  ; a click on the title bar is none (away from its buttons on the left)
+  %y160 = iconst 160
+  call void @mouse(%win, %one, %x150, %y160)
+  call void @mouse(%win, %two, %x150, %y160)
+
+  ; A goes down (key 65, text "a") and up; Enter (13) types no text; a
+  ; key with no code (as from an input method) types 你
+  %t_a = addr @t_a
+  call void @key(%win, %ten, %zero, %t_a, %zero)
+  call void @key(%win, %eleven, %zero, %t_a, %zero)
+  %return = iconst 36
+  %t_return = addr @t_return
+  call void @key(%win, %ten, %return, %t_return, %zero)
+  %no_code = iconst 200
+  %t_ni = addr @t_ni
+  call void @key(%win, %ten, %no_code, %t_ni, %zero)
+  ; Command-W asks to close
+  %w_code = iconst 13
+  %t_w = addr @t_w
+  %command = iconst 1048576
+  call void @key(%win, %ten, %w_code, %t_w, %command)
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  jmp next
+next:
+  %timeout = iconst 2000
+  %e = call i64 @rt.gui_wait(%win, %timeout)
+  %kind = load i64 %e, 8
+  %a = load i64 %e, 16
+  %b = load i64 %e, 24
+  %c = load i64 %e, 32
+  call void @rt.free(%e)
+  %is_move = icmp eq %kind, %four
+  br %is_move, next, show
+show:
+  %space_obj = addr @space
+  %space = iadd %space_obj, %eight
+  call void @rt.print_int(%kind)
+  call void @rt.print_str(%space)
+  call void @rt.print_int(%a)
+  call void @rt.print_str(%space)
+  call void @rt.print_int(%b)
+  call void @rt.print_str(%space)
+  call void @rt.print_int(%c)
+  call void @rt.print_newline()
+  ; until the close, or a tick if an event never came
+  %more = icmp sgt %kind, %one
+  br %more, next, done
+done:
+  call void @rt.gui_window_close(%win)
+  ret
+}

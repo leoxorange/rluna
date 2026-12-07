@@ -91,7 +91,12 @@ pub fn print_module(m: &Module) -> String {
     let mut out = String::new();
     for e in &m.externs {
         let ps: Vec<String> = e.params.iter().map(|t| t.to_string()).collect();
-        write!(out, "extern @{}({})", e.name, ps.join(", ")).unwrap();
+        match &e.import {
+            Some(import) => write!(out, "extern @{import} as @{}", e.name),
+            None => write!(out, "extern @{}", e.name),
+        }
+        .unwrap();
+        write!(out, "({})", ps.join(", ")).unwrap();
         if let Some(r) = e.ret {
             write!(out, " -> {r}").unwrap();
         }

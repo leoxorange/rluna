@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! module   := (extern | data | func)*
-//! extern   := "extern" @name "(" types ")" ["->" type]
+//! extern   := "extern" @name ["as" @name] "(" types ")" ["->" type]
 //! data     := "data" @name "=" "{" item ("," item)* "}"
 //! item     := "i64" int | "bytes" string | "zero" int
 //! func     := "func" @name "(" [%v ":" type ("," ...)*] ")" ["->" type] "{" block+ "}"
@@ -350,7 +350,12 @@ impl Parser {
     }
 
     fn extern_decl(&mut self) -> Result<Extern, ParseError> {
-        let name = self.global()?;
+        let mut name = self.global()?;
+        let mut import = None;
+        if self.peek() == &Tok::Word("as".into()) {
+            self.next();
+            import = Some(std::mem::replace(&mut name, self.global()?));
+        }
         self.punct('(')?;
         let mut params = Vec::new();
         if !self.eat_punct(')') {
@@ -363,7 +368,12 @@ impl Parser {
             }
         }
         let ret = self.ret_type()?;
-        Ok(Extern { name, params, ret })
+        Ok(Extern {
+            name,
+            import,
+            params,
+            ret,
+        })
     }
 
     fn data(&mut self) -> Result<Data, ParseError> {
@@ -733,6 +743,7 @@ mod tests {
     #[test]
     fn roundtrip() {
         let src = r#"extern @kernel32.ExitProcess(i64)
+extern @libobjc.objc_msgSend as @objc.send_f(i64, i64, f64) -> f64
 
 data @msg = { i64 3, bytes "hi\n" }
 

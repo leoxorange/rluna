@@ -3,9 +3,10 @@
 Luna programs can open windows, draw in them, and react to the mouse and
 the keyboard. Luna draws every pixel itself, so a program looks and works
 the same on every system: write it once, and each system only has to give
-Luna a window, its events and the shapes of letters. For now, windows open
-on Windows; on macOS a program with windows still compiles, and stops with
-a `GuiError` when it opens one.
+Luna a window, its events and the shapes of letters. Windows open on
+macOS (an AppKit window, whose pixels Metal puts on the screen, with
+letters from CoreText) and on Windows (a Win32 window, with letters from
+GDI).
 
 Everything here is in the standard library (`src/std/gui.luna`), so a
 program uses it without linking anything.
@@ -41,10 +42,14 @@ is closed, then gives the last state.
   `s` of the view (it is borrowed, and lambdas cannot keep what is
   borrowed): it gets the state as its own parameter, `\s -> ...`.
 
-`lunac counter.luna -r` builds and runs it. A program that opens windows
-is built as a Windows GUI program, so no console window opens next to it
-when it is started from Explorer; started from a terminal, `echo` still
-prints there. `--console` keeps the console.
+`lunac counter.luna -r` builds and runs it. On Windows, a program that
+opens windows is built as a Windows GUI program, so no console window
+opens next to it when it is started from Explorer; started from a
+terminal, `echo` still prints there. `--console` keeps the console. On
+macOS, `echo` prints to the terminal it was started from, and the program
+shows in the Dock while its window is open; Command-Q and Command-W close
+the window (the program gets a "close" event, as with the window's close
+button).
 
 ## Widgets
 
@@ -126,7 +131,8 @@ view @s :: App -> Array = [canvas 300 200 paint]
 
 Pixels are counted in ints, so `floor x` and `round x` turn a float into
 one. A window has the same size on every screen: on a sharper screen
-(Windows set to 150% or 200%), Luna uses more pixels for each of the
+(a Mac's Retina screen, or Windows set to 150% or 200%), Luna uses more
+pixels for each of the
 program's, so text and lines are sharp there too.
 
 ## Without the framework
@@ -173,4 +179,5 @@ main =
   (typing adds at the end, Backspace takes the last character away).
 - While the user drags the edge of a window, the window shows what it
   showed before, and redraws when the drag ends.
-- Windows only open on Windows.
+- On macOS, typing goes by the keyboard's layout, but input methods that
+  compose characters (Chinese, Japanese) do not work in a window yet.

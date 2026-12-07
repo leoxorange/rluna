@@ -1,8 +1,9 @@
 ; Luna runtime: operating system layer for macOS.
 ;
 ; All OS access goes through libSystem.dylib, the only library a macOS
-; program may make system calls through. See core.lir for the interface
-; this file provides.
+; program may make system calls through, except for windows, which come
+; from AppKit, Metal and the other frameworks (see the second half). See
+; core.lir and gui.lir for the interface this file provides.
 ;
 ; Why not make system calls directly, as Linux programs can? Apple does
 ; not keep the kernel's system call numbers stable between macOS versions;
@@ -198,60 +199,1389 @@ entry:
   ret
 }
 
-; ---------------------------------------------------------------------------
-; Windows on the desktop (see gui.lir): not written for macOS yet. A
-; program that opens a window stops with a message; the drawing in
-; gui.lir is the same for every system, so only these functions are
-; missing (AppKit through the Objective-C runtime, in libobjc).
-; ---------------------------------------------------------------------------
 
-data @rt.s_no_gui = { i64 48, bytes "GuiError: windows are not supported on macOS yet" }
+; ---------------------------------------------------------------------------
+; Windows on the desktop (see gui.lir for what this layer gives)
+; ---------------------------------------------------------------------------
+;
+; A window is an NSWindow (AppKit) whose content view shows a CAMetalLayer
+; (Core Animation). Its pixels are a Metal buffer in memory the CPU and
+; the GPU share (Apple silicon has one memory for both): the runtime
+; writes the pixels directly, CoreText draws text into the very same
+; memory (through a CGBitmapContext over it), and showing them is one
+; blit on the GPU, from the buffer to the layer's next drawable texture.
+;
+; AppKit is an Objective-C framework. Every method is called through
+; libobjc's objc_msgSend(receiver, selector, arguments...), which jumps
+; to the method with the arguments where it left them, so it has to be
+; called with the method's own C signature: one extern per signature,
+; all importing objc_msgSend (`extern ... as @objc.send2`). A method that
+; gives back a struct of floats (an NSPoint or NSRect, in d0-d3) is asked
+; through key-value coding instead, which boxes it in an NSValue
+; (@rt.mac_struct): LIR calls take back one register.
+;
+; Events: the program asks for them (@rt.gui_wait), so @rt.sys_window_pump
+; takes the system's events itself (nextEventMatchingMask:...), turns the
+; mouse and the keyboard into events of the window, and hands each to
+; AppKit (sendEvent:), which moves and resizes the window. Only what
+; AppKit tells a window's delegate comes as calls into the runtime: the
+; delegate is an object of a class made at run time (LunaWindowDelegate),
+; whose methods are LIR functions (@rt.mac_should_close and
+; @rt.mac_resized), as on Windows the window procedure is.
+;
+; The fields of a window record that belong to this layer:
+;   128 NSWindow     136 its content view (an NSView)    144 CAMetalLayer
+;   152 the MTLBuffer of the pixels   160 the delegate
+;   168 the screen's scale (f64: 2.0 on a Retina screen)
+;   176 the mouse buttons held down since a press inside the window (bit
+;       per button), so a press on the title bar gives no mouse up
+;
+; Scale: a window's size is in points, which the program's logical pixels
+; are; a Retina screen has 2 x 2 pixels per point, so @rt.gui_scale is 200
+; there.
 
-func @rt.no_gui() {
+extern @libobjc.objc_getClass(i64) -> i64
+extern @libobjc.sel_registerName(i64) -> i64
+extern @libobjc.objc_allocateClassPair(i64, i64, i64) -> i64
+extern @libobjc.objc_registerClassPair(i64)
+extern @libobjc.class_addMethod(i64, i64, i64, i64) -> i64
+extern @libobjc.class_createInstance(i64, i64) -> i64
+extern @libobjc.object_getIndexedIvars(i64) -> i64
+extern @libobjc.objc_autoreleasePoolPush() -> i64
+extern @libobjc.objc_autoreleasePoolPop(i64)
+extern @libobjc.objc_msgSend as @objc.send(i64, i64) -> i64
+extern @libobjc.objc_msgSend as @objc.send1(i64, i64, i64) -> i64
+extern @libobjc.objc_msgSend as @objc.send2(i64, i64, i64, i64) -> i64
+extern @libobjc.objc_msgSend as @objc.send4(i64, i64, i64, i64, i64, i64) -> i64
+extern @libobjc.objc_msgSend as @objc.send_f(i64, i64, f64) -> i64
+extern @libobjc.objc_msgSend as @objc.send_ff(i64, i64, f64, f64) -> i64
+extern @libobjc.objc_msgSend as @objc.get_f(i64, i64) -> f64
+; initWithContentRect:styleMask:backing:defer: and initWithFrame: (an
+; NSRect is four doubles, passed in d0-d3)
+extern @libobjc.objc_msgSend as @objc.send_rect(i64, i64, f64, f64, f64, f64, i64, i64, i64) -> i64
+; copyFromBuffer:sourceOffset:...:destinationOrigin: (the last three go on
+; the stack)
+extern @libobjc.objc_msgSend as @objc.send_blit(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @Metal.MTLCreateSystemDefaultDevice() -> i64
+extern @CoreFoundation.CFRelease(i64)
+extern @CoreFoundation.CFStringCreateWithBytes(i64, i64, i64, i64, i64) -> i64
+extern @CoreFoundation.CFDictionaryCreate(i64, i64, i64, i64, i64, i64) -> i64
+extern @CoreFoundation.CFAttributedStringCreate(i64, i64, i64) -> i64
+extern @CoreGraphics.CGColorSpaceCreateWithName(i64) -> i64
+extern @CoreGraphics.CGColorCreateSRGB(f64, f64, f64, f64) -> i64
+extern @CoreGraphics.CGBitmapContextCreate(i64, i64, i64, i64, i64, i64, i64) -> i64
+extern @CoreGraphics.CGContextClipToRect(i64, f64, f64, f64, f64)
+extern @CoreGraphics.CGContextSetTextPosition(i64, f64, f64)
+extern @CoreText.CTFontCreateUIFontForLanguage(i64, f64, i64) -> i64
+extern @CoreText.CTFontGetAscent(i64) -> f64
+extern @CoreText.CTLineCreateWithAttributedString(i64) -> i64
+extern @CoreText.CTLineDraw(i64, i64)
+extern @CoreText.CTLineGetTypographicBounds(i64, i64, i64, i64) -> f64
+extern @libSystem.clock_gettime_nsec_np(i64) -> i64
+
+; Variables of the frameworks, not functions: only their address is
+; taken. `addr` of an import gives its slot in the GOT, which dyld fills
+; with the variable's address, so two loads give its value.
+extern @AppKit.NSApp()
+extern @CoreFoundation.kCFRunLoopDefaultMode()
+extern @CoreFoundation.kCFTypeDictionaryKeyCallBacks()
+extern @CoreFoundation.kCFTypeDictionaryValueCallBacks()
+extern @CoreGraphics.kCGColorSpaceSRGB()
+extern @CoreText.kCTFontAttributeName()
+extern @CoreText.kCTForegroundColorAttributeName()
+extern @QuartzCore.kCAGravityTopLeft()
+
+; the Metal device once set up (0 before), its command queue, the sRGB
+; color space, the delegate's class
+data @rt.mac_device = { i64 0 }
+data @rt.mac_queue = { i64 0 }
+data @rt.mac_srgb = { i64 0 }
+data @rt.mac_delegate_class = { i64 0 }
+; fonts made so far, by size: 16 entries of { size, CTFont }
+data @rt.mac_fonts = { zero 256 }
+
+; The key code gui.lir lists for each of the Mac's key codes (which name
+; places on the keyboard), 0 for keys without one.
+data @rt.mac_keys = {
+  bytes "\x41\x53\x44\x46\x48\x47\x5a\x58\x43\x56\x00\x42\x51\x57\x45\x52\x59\x54\x31\x32\x33\x34\x36\x35\xbb\x39\x37\xbd\x38\x30\xdd\x4f",
+  bytes "\x55\xdb\x49\x50\x0d\x4c\x4a\xde\x4b\xba\xdc\xbc\xbf\x4e\x4d\xbe\x09\x20\xc0\x08\x00\x1b\x00\x00\x10\x14\x12\x11\x10\x12\x11\x00",
+  bytes "\x80\x6e\x00\x6a\x00\x6b\x00\x0c\x00\x00\x00\x6f\x0d\x00\x6d\x81\x82\x00\x60\x61\x62\x63\x64\x65\x66\x67\x83\x68\x69\x00\x00\x00",
+  bytes "\x74\x75\x76\x72\x77\x78\x00\x7a\x00\x7c\x7f\x7d\x00\x79\x5d\x7b\x00\x7e\x2d\x24\x21\x2e\x73\x23\x71\x22\x70\x25\x27\x28\x26\x00"
+}
+
+; Names of classes, selectors and keys, as C strings.
+data @rt.m_NSApplication = { bytes "NSApplication\0" }
+data @rt.m_NSWindow = { bytes "NSWindow\0" }
+data @rt.m_NSView = { bytes "NSView\0" }
+data @rt.m_NSObject = { bytes "NSObject\0" }
+data @rt.m_NSString = { bytes "NSString\0" }
+data @rt.m_NSDate = { bytes "NSDate\0" }
+data @rt.m_CAMetalLayer = { bytes "CAMetalLayer\0" }
+data @rt.m_LunaWindowDelegate = { bytes "LunaWindowDelegate\0" }
+data @rt.m_sharedApplication = { bytes "sharedApplication\0" }
+data @rt.m_setActivationPolicy = { bytes "setActivationPolicy:\0" }
+data @rt.m_finishLaunching = { bytes "finishLaunching\0" }
+data @rt.m_activate = { bytes "activateIgnoringOtherApps:\0" }
+data @rt.m_alloc = { bytes "alloc\0" }
+data @rt.m_release = { bytes "release\0" }
+data @rt.m_initWithContentRect = { bytes "initWithContentRect:styleMask:backing:defer:\0" }
+data @rt.m_initWithFrame = { bytes "initWithFrame:\0" }
+data @rt.m_setReleasedWhenClosed = { bytes "setReleasedWhenClosed:\0" }
+data @rt.m_setAcceptsMouseMovedEvents = { bytes "setAcceptsMouseMovedEvents:\0" }
+data @rt.m_setTitle = { bytes "setTitle:\0" }
+data @rt.m_setDelegate = { bytes "setDelegate:\0" }
+data @rt.m_center = { bytes "center\0" }
+data @rt.m_backingScaleFactor = { bytes "backingScaleFactor\0" }
+data @rt.m_setContentView = { bytes "setContentView:\0" }
+data @rt.m_makeKeyAndOrderFront = { bytes "makeKeyAndOrderFront:\0" }
+data @rt.m_close = { bytes "close\0" }
+data @rt.m_layer = { bytes "layer\0" }
+data @rt.m_setLayer = { bytes "setLayer:\0" }
+data @rt.m_setWantsLayer = { bytes "setWantsLayer:\0" }
+data @rt.m_setDevice = { bytes "setDevice:\0" }
+data @rt.m_setPixelFormat = { bytes "setPixelFormat:\0" }
+data @rt.m_setFramebufferOnly = { bytes "setFramebufferOnly:\0" }
+data @rt.m_setOpaque = { bytes "setOpaque:\0" }
+data @rt.m_setContentsScale = { bytes "setContentsScale:\0" }
+data @rt.m_setColorspace = { bytes "setColorspace:\0" }
+data @rt.m_setContentsGravity = { bytes "setContentsGravity:\0" }
+data @rt.m_setDrawableSize = { bytes "setDrawableSize:\0" }
+data @rt.m_nextDrawable = { bytes "nextDrawable\0" }
+data @rt.m_texture = { bytes "texture\0" }
+data @rt.m_width = { bytes "width\0" }
+data @rt.m_height = { bytes "height\0" }
+data @rt.m_newCommandQueue = { bytes "newCommandQueue\0" }
+data @rt.m_newBufferWithLength = { bytes "newBufferWithLength:options:\0" }
+data @rt.m_contents = { bytes "contents\0" }
+data @rt.m_commandBuffer = { bytes "commandBuffer\0" }
+data @rt.m_blitCommandEncoder = { bytes "blitCommandEncoder\0" }
+data @rt.m_copyFromBuffer = { bytes "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:\0" }
+data @rt.m_endEncoding = { bytes "endEncoding\0" }
+data @rt.m_presentDrawable = { bytes "presentDrawable:\0" }
+data @rt.m_commit = { bytes "commit\0" }
+data @rt.m_waitUntilCompleted = { bytes "waitUntilCompleted\0" }
+data @rt.m_stringWithUTF8String = { bytes "stringWithUTF8String:\0" }
+data @rt.m_valueForKey = { bytes "valueForKey:\0" }
+data @rt.m_getValue = { bytes "getValue:size:\0" }
+data @rt.m_distantPast = { bytes "distantPast\0" }
+data @rt.m_distantFuture = { bytes "distantFuture\0" }
+data @rt.m_dateWithTimeIntervalSinceNow = { bytes "dateWithTimeIntervalSinceNow:\0" }
+data @rt.m_nextEvent = { bytes "nextEventMatchingMask:untilDate:inMode:dequeue:\0" }
+data @rt.m_sendEvent = { bytes "sendEvent:\0" }
+data @rt.m_window = { bytes "window\0" }
+data @rt.m_type = { bytes "type\0" }
+data @rt.m_locationInWindow = { bytes "locationInWindow\0" }
+data @rt.m_frame = { bytes "frame\0" }
+data @rt.m_buttonNumber = { bytes "buttonNumber\0" }
+data @rt.m_deltaY = { bytes "deltaY\0" }
+data @rt.m_modifierFlags = { bytes "modifierFlags\0" }
+data @rt.m_keyCode = { bytes "keyCode\0" }
+data @rt.m_isARepeat = { bytes "isARepeat\0" }
+data @rt.m_characters = { bytes "characters\0" }
+data @rt.m_charactersIgnoringModifiers = { bytes "charactersIgnoringModifiers\0" }
+data @rt.m_length = { bytes "length\0" }
+data @rt.m_characterAtIndex = { bytes "characterAtIndex:\0" }
+data @rt.m_windowShouldClose = { bytes "windowShouldClose:\0" }
+data @rt.m_windowDidResize = { bytes "windowDidResize:\0" }
+data @rt.m_windowDidChangeBackingProperties = { bytes "windowDidChangeBackingProperties:\0" }
+; Objective-C type encodings: BOOL (id self, SEL, id) and void (...)
+data @rt.m_types_bool = { bytes "c@:@\0" }
+data @rt.m_types_void = { bytes "v@:@\0" }
+
+; --- Objective-C -----------------------------------------------------------
+
+; [obj name], [obj name a], [obj name a b], with the selector's name as a
+; C string.
+func @rt.mac_send(%obj: i64, %name: i64) -> i64 {
 entry:
-  %msg = addr @rt.s_no_gui
-  call void @rt.fatal(%msg)
-  unreachable
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %r = call i64 @objc.send(%obj, %sel)
+  ret %r
+}
+
+func @rt.mac_send1(%obj: i64, %name: i64, %a: i64) -> i64 {
+entry:
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %r = call i64 @objc.send1(%obj, %sel, %a)
+  ret %r
+}
+
+func @rt.mac_send2(%obj: i64, %name: i64, %a: i64, %b: i64) -> i64 {
+entry:
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %r = call i64 @objc.send2(%obj, %sel, %a, %b)
+  ret %r
+}
+
+func @rt.mac_send_f(%obj: i64, %name: i64, %x: f64) -> i64 {
+entry:
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %r = call i64 @objc.send_f(%obj, %sel, %x)
+  ret %r
+}
+
+func @rt.mac_get_f(%obj: i64, %name: i64) -> f64 {
+entry:
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %r = call f64 @objc.get_f(%obj, %sel)
+  ret %r
+}
+
+; The class named by the C string %name.
+func @rt.mac_class(%name: i64) -> i64 {
+entry:
+  %c = call i64 @libobjc.objc_getClass(%name)
+  ret %c
+}
+
+; The value of the framework variable whose GOT slot is %slot.
+func @rt.mac_var(%slot: i64) -> i64 {
+entry:
+  %p = load i64 %slot, 0
+  %v = load i64 %p, 0
+  ret %v
+}
+
+; The NSApplication (once made by @rt.mac_setup).
+func @rt.mac_app() -> i64 {
+entry:
+  %slot = addr @AppKit.NSApp
+  %app = call i64 @rt.mac_var(%slot)
+  ret %app
+}
+
+; An NSString of the C string %s (autoreleased).
+func @rt.mac_nsstring(%s: i64) -> i64 {
+entry:
+  %class_name = addr @rt.m_NSString
+  %class = call i64 @rt.mac_class(%class_name)
+  %sel = addr @rt.m_stringWithUTF8String
+  %r = call i64 @rt.mac_send1(%class, %sel, %s)
+  ret %r
+}
+
+; A CFString of the Luna string %s, to be released with CFRelease; 0 if
+; it is not UTF-8.
+func @rt.mac_cfstring(%s: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %eight = iconst 8
+  %len = load i64 %s, 0
+  %bytes = iadd %s, %eight
+  %utf8 = iconst 134217984
+  %r = call i64 @CoreFoundation.CFStringCreateWithBytes(%zero, %bytes, %len, %utf8, %zero)
+  ret %r
+}
+
+; The struct (%size bytes) that the method named %key of %obj gives, copied
+; to %out: key-value coding boxes it in an NSValue.
+func @rt.mac_struct(%obj: i64, %key: i64, %out: i64, %size: i64) {
+entry:
+  %name = call i64 @rt.mac_nsstring(%key)
+  %value_for_key = addr @rt.m_valueForKey
+  %value = call i64 @rt.mac_send1(%obj, %value_for_key, %name)
+  %get_value = addr @rt.m_getValue
+  %r = call i64 @rt.mac_send2(%value, %get_value, %out, %size)
+  ret
+}
+
+; --- Windows -----------------------------------------------------------------
+
+; Once: the application, the Metal device and its queue, and the
+; delegate's class. 1 if it worked (there is a GPU), 0 if not.
+func @rt.mac_setup() -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %device_slot = addr @rt.mac_device
+  %device_now = load i64 %device_slot, 0
+  %ready = icmp ne %device_now, %zero
+  br %ready, ok, setup
+setup:
+  %device = call i64 @Metal.MTLCreateSystemDefaultDevice()
+  %no_device = icmp eq %device, %zero
+  br %no_device, fail, have_device
+have_device:
+  %new_queue = addr @rt.m_newCommandQueue
+  %queue = call i64 @rt.mac_send(%device, %new_queue)
+  %queue_slot = addr @rt.mac_queue
+  store i64 %queue_slot, 0, %queue
+  %srgb_name_slot = addr @CoreGraphics.kCGColorSpaceSRGB
+  %srgb_name = call i64 @rt.mac_var(%srgb_name_slot)
+  %srgb = call i64 @CoreGraphics.CGColorSpaceCreateWithName(%srgb_name)
+  %srgb_slot = addr @rt.mac_srgb
+  store i64 %srgb_slot, 0, %srgb
+  ; a regular application (in the Dock, with a menu bar), though the
+  ; program is no application bundle
+  %app_class_name = addr @rt.m_NSApplication
+  %app_class = call i64 @rt.mac_class(%app_class_name)
+  %shared = addr @rt.m_sharedApplication
+  %app = call i64 @rt.mac_send(%app_class, %shared)
+  %set_policy = addr @rt.m_setActivationPolicy
+  %regular = call i64 @rt.mac_send1(%app, %set_policy, %zero)
+  %finish = addr @rt.m_finishLaunching
+  %finished = call i64 @rt.mac_send(%app, %finish)
+  ; the class of the windows' delegates: a subclass of NSObject whose
+  ; methods are LIR functions
+  %object_name = addr @rt.m_NSObject
+  %object = call i64 @rt.mac_class(%object_name)
+  %class_name = addr @rt.m_LunaWindowDelegate
+  %class = call i64 @libobjc.objc_allocateClassPair(%object, %class_name, %zero)
+  %bool_types = addr @rt.m_types_bool
+  %void_types = addr @rt.m_types_void
+  %should_close_name = addr @rt.m_windowShouldClose
+  %should_close_sel = call i64 @libobjc.sel_registerName(%should_close_name)
+  %should_close = addr @rt.mac_should_close
+  %added_close = call i64 @libobjc.class_addMethod(%class, %should_close_sel, %should_close, %bool_types)
+  %resized = addr @rt.mac_resized
+  %resize_name = addr @rt.m_windowDidResize
+  %resize_sel = call i64 @libobjc.sel_registerName(%resize_name)
+  %added_resize = call i64 @libobjc.class_addMethod(%class, %resize_sel, %resized, %void_types)
+  %backing_name = addr @rt.m_windowDidChangeBackingProperties
+  %backing_sel = call i64 @libobjc.sel_registerName(%backing_name)
+  %added_backing = call i64 @libobjc.class_addMethod(%class, %backing_sel, %resized, %void_types)
+  call void @libobjc.objc_registerClassPair(%class)
+  %class_slot = addr @rt.mac_delegate_class
+  store i64 %class_slot, 0, %class
+  store i64 %device_slot, 0, %device
+  jmp ok
+ok:
+  ret %one
+fail:
+  ret %zero
+}
+
+; The scale of a screen whose points are %scale pixels wide.
+func @rt.mac_set_scale(%scale: f64) {
+entry:
+  %hundred = fconst 100.0
+  %half = fconst 0.5
+  %percent_f = fmul %scale, %hundred
+  %rounded = fadd %percent_f, %half
+  %percent = call i64 @rt.gui_floor(%rounded)
+  call void @rt.gui_set_scale(%percent)
+  ret
 }
 
 func @rt.sys_window_open(%win: i64, %title: i64, %w: i64, %h: i64) -> i64 {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %zero = iconst 0
+  %one = iconst 1
+  %pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %ready = call i64 @rt.mac_setup()
+  %not_ready = icmp eq %ready, %zero
+  br %not_ready, fail, make
+make:
+  %window_class_name = addr @rt.m_NSWindow
+  %window_class = call i64 @rt.mac_class(%window_class_name)
+  %alloc = addr @rt.m_alloc
+  %window_raw = call i64 @rt.mac_send(%window_class, %alloc)
+  %init_window_name = addr @rt.m_initWithContentRect
+  %init_window = call i64 @libobjc.sel_registerName(%init_window_name)
+  %f_zero = fconst 0.0
+  %fw = sitofp %w
+  %fh = sitofp %h
+  ; titled, closable, miniaturizable and resizable; buffered
+  %style = iconst 15
+  %buffered = iconst 2
+  %window = call i64 @objc.send_rect(%window_raw, %init_window, %f_zero, %f_zero, %fw, %fh, %style, %buffered, %zero)
+  %no_window = icmp eq %window, %zero
+  br %no_window, fail, made
+made:
+  store i64 %win, 128, %window
+  ; the runtime releases the window itself, once the program closes it
+  %set_released = addr @rt.m_setReleasedWhenClosed
+  %r1 = call i64 @rt.mac_send1(%window, %set_released, %zero)
+  %set_moves = addr @rt.m_setAcceptsMouseMovedEvents
+  %r2 = call i64 @rt.mac_send1(%window, %set_moves, %one)
+  %cf_title = call i64 @rt.mac_cfstring(%title)
+  %has_title = icmp ne %cf_title, %zero
+  br %has_title, titled, untitled
+titled:
+  %set_title = addr @rt.m_setTitle
+  %r3 = call i64 @rt.mac_send1(%window, %set_title, %cf_title)
+  call void @CoreFoundation.CFRelease(%cf_title)
+  jmp untitled
+untitled:
+  ; the delegate, told when the user closes the window, or it changes
+  ; size or screen; it keeps the window record in its 8 extra bytes
+  %class_slot = addr @rt.mac_delegate_class
+  %delegate_class = load i64 %class_slot, 0
+  %eight = iconst 8
+  %delegate = call i64 @libobjc.class_createInstance(%delegate_class, %eight)
+  %ivars = call i64 @libobjc.object_getIndexedIvars(%delegate)
+  store i64 %ivars, 0, %win
+  store i64 %win, 160, %delegate
+  %set_delegate = addr @rt.m_setDelegate
+  %r4 = call i64 @rt.mac_send1(%window, %set_delegate, %delegate)
+  %center = addr @rt.m_center
+  %r5 = call i64 @rt.mac_send(%window, %center)
+  %backing = addr @rt.m_backingScaleFactor
+  %scale = call f64 @rt.mac_get_f(%window, %backing)
+  store f64 %win, 168, %scale
+  call void @rt.mac_set_scale(%scale)
+  %pw = call i64 @rt.gui_up(%w)
+  %ph = call i64 @rt.gui_up(%h)
+  ; the layer: what Metal draws into, shown as it is (no scaling, the
+  ; first pixel at the top left), in sRGB, as Windows shows pixels
+  %layer_class_name = addr @rt.m_CAMetalLayer
+  %layer_class = call i64 @rt.mac_class(%layer_class_name)
+  %layer_name = addr @rt.m_layer
+  %layer = call i64 @rt.mac_send(%layer_class, %layer_name)
+  store i64 %win, 144, %layer
+  %device_slot = addr @rt.mac_device
+  %device = load i64 %device_slot, 0
+  %set_device = addr @rt.m_setDevice
+  %r6 = call i64 @rt.mac_send1(%layer, %set_device, %device)
+  ; MTLPixelFormatBGRA8Unorm: the bytes B, G, R and one more, as the pixels are
+  %bgra8 = iconst 80
+  %set_format = addr @rt.m_setPixelFormat
+  %r7 = call i64 @rt.mac_send1(%layer, %set_format, %bgra8)
+  ; blits may write the drawable
+  %set_framebuffer_only = addr @rt.m_setFramebufferOnly
+  %r8 = call i64 @rt.mac_send1(%layer, %set_framebuffer_only, %zero)
+  %set_opaque = addr @rt.m_setOpaque
+  %r9 = call i64 @rt.mac_send1(%layer, %set_opaque, %one)
+  %set_contents_scale = addr @rt.m_setContentsScale
+  %r10 = call i64 @rt.mac_send_f(%layer, %set_contents_scale, %scale)
+  %srgb_slot = addr @rt.mac_srgb
+  %srgb = load i64 %srgb_slot, 0
+  %set_colorspace = addr @rt.m_setColorspace
+  %r11 = call i64 @rt.mac_send1(%layer, %set_colorspace, %srgb)
+  %top_left_slot = addr @QuartzCore.kCAGravityTopLeft
+  %top_left = call i64 @rt.mac_var(%top_left_slot)
+  %set_gravity = addr @rt.m_setContentsGravity
+  %r12 = call i64 @rt.mac_send1(%layer, %set_gravity, %top_left)
+  ; the content view, hosting the layer
+  %view_class_name = addr @rt.m_NSView
+  %view_class = call i64 @rt.mac_class(%view_class_name)
+  %view_raw = call i64 @rt.mac_send(%view_class, %alloc)
+  %init_view_name = addr @rt.m_initWithFrame
+  %init_view = call i64 @libobjc.sel_registerName(%init_view_name)
+  %view = call i64 @objc.send_rect(%view_raw, %init_view, %f_zero, %f_zero, %fw, %fh, %zero, %zero, %zero)
+  store i64 %win, 136, %view
+  %set_layer = addr @rt.m_setLayer
+  %r13 = call i64 @rt.mac_send1(%view, %set_layer, %layer)
+  %set_wants_layer = addr @rt.m_setWantsLayer
+  %r14 = call i64 @rt.mac_send1(%view, %set_wants_layer, %one)
+  %set_content_view = addr @rt.m_setContentView
+  %r15 = call i64 @rt.mac_send1(%window, %set_content_view, %view)
+  %ok = call i64 @rt.mac_pixels(%win, %pw, %ph)
+  %no_pixels = icmp eq %ok, %zero
+  br %no_pixels, undo, show
+undo:
+  call void @rt.sys_window_close(%win)
+  jmp fail
+show:
+  %order_front = addr @rt.m_makeKeyAndOrderFront
+  %r16 = call i64 @rt.mac_send1(%window, %order_front, %zero)
+  %app = call i64 @rt.mac_app()
+  %activate = addr @rt.m_activate
+  %r17 = call i64 @rt.mac_send1(%app, %activate, %one)
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  ; white at once, not black until the program shows something
+  call void @rt.sys_window_present(%win)
+  ret %one
+fail:
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  ret %zero
+}
+
+; Give the window new pixels, w x h: a Metal buffer the CPU and the GPU
+; share. What the old pixels showed is kept where it fits, and the rest is
+; filled with the background. 1 if it worked.
+func @rt.mac_pixels(%win: i64, %w: i64, %h: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %count = imul %w, %h
+  %size = shl %count, %two
+  %device_slot = addr @rt.mac_device
+  %device = load i64 %device_slot, 0
+  ; MTLResourceStorageModeShared
+  %new_buffer = addr @rt.m_newBufferWithLength
+  %buffer = call i64 @rt.mac_send2(%device, %new_buffer, %size, %zero)
+  %failed = icmp eq %buffer, %zero
+  br %failed, fail, made
+made:
+  %contents = addr @rt.m_contents
+  %pixels = call i64 @rt.mac_send(%buffer, %contents)
+  %old_pixels = load i64 %win, 0
+  %old_w = load i64 %win, 8
+  %old_h = load i64 %win, 16
+  %rows = call i64 @rt.imin(%h, %old_h)
+  %cols = call i64 @rt.imin(%w, %old_w)
+  %row_bytes = shl %cols, %two
+  %new_stride = shl %w, %two
+  %old_stride = shl %old_w, %two
+  jmp copy(%zero)
+copy(%y: i64):
+  %more = icmp slt %y, %rows
+  br %more, copy_row, copied
+copy_row:
+  %new_off = imul %y, %new_stride
+  %dst = iadd %pixels, %new_off
+  %old_off = imul %y, %old_stride
+  %src = iadd %old_pixels, %old_off
+  call void @rt.memcpy(%dst, %src, %row_bytes)
+  %y_next = iadd %y, %one
+  jmp copy(%y_next)
+copied:
+  %old_buffer = load i64 %win, 152
+  %release = addr @rt.m_release
+  %released = call i64 @rt.mac_send(%old_buffer, %release)
+  store i64 %win, 152, %buffer
+  call void @rt.gui_set_pixels(%win, %pixels, %w, %h)
+  %bg = load i64 %win, 56
+  %right_w = isub %w, %cols
+  call void @rt.gui_fill_rect(%win, %cols, %zero, %right_w, %h, %bg)
+  %below_h = isub %h, %rows
+  call void @rt.gui_fill_rect(%win, %zero, %rows, %cols, %below_h, %bg)
+  %layer = load i64 %win, 144
+  %fw = sitofp %w
+  %fh = sitofp %h
+  %set_drawable_size = addr @rt.m_setDrawableSize
+  %sel = call i64 @libobjc.sel_registerName(%set_drawable_size)
+  %r = call i64 @objc.send_ff(%layer, %sel, %fw, %fh)
+  ret %one
+fail:
+  ret %zero
+}
+
+; windowShouldClose: of the delegate. The program decides what closing
+; means: it gets an event, and the window stays (NO) until it closes it.
+func @rt.mac_should_close(%self: i64, %cmd: i64, %sender: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %ivars = call i64 @libobjc.object_getIndexedIvars(%self)
+  %win = load i64 %ivars, 0
+  %gone = icmp eq %win, %zero
+  br %gone, done, tell
+tell:
+  call void @rt.gui_push(%win, %one, %zero, %zero, %zero)
+  ret %zero
+done:
+  ret %zero
+}
+
+; windowDidResize: and windowDidChangeBackingProperties: of the delegate:
+; new pixels for the new size, or for a screen of another scale, and a
+; resize event (the logical size changes with the scale too).
+func @rt.mac_resized(%self: i64, %cmd: i64, %note: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %ivars = call i64 @libobjc.object_getIndexedIvars(%self)
+  %win = load i64 %ivars, 0
+  %gone = icmp eq %win, %zero
+  br %gone, done, live
+live:
+  %pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %window = load i64 %win, 128
+  %backing = addr @rt.m_backingScaleFactor
+  %scale = call f64 @rt.mac_get_f(%window, %backing)
+  %old_scale = load f64 %win, 168
+  %same_scale = fcmp eq %scale, %old_scale
+  br %same_scale, sized(%zero), rescale
+rescale:
+  store f64 %win, 168, %scale
+  call void @rt.mac_set_scale(%scale)
+  %layer = load i64 %win, 144
+  %set_contents_scale = addr @rt.m_setContentsScale
+  %r = call i64 @rt.mac_send_f(%layer, %set_contents_scale, %scale)
+  jmp sized(%one)
+sized(%rescaled: i64):
+  ; the content view's frame: an NSRect { x, y, width, height }
+  %view = load i64 %win, 136
+  %rect = alloca 32
+  %frame = addr @rt.m_frame
+  %rect_size = iconst 32
+  call void @rt.mac_struct(%view, %frame, %rect, %rect_size)
+  %width = load f64 %rect, 16
+  %height = load f64 %rect, 24
+  %half = fconst 0.5
+  %sw = fmul %width, %scale
+  %sw_round = fadd %sw, %half
+  %pw_raw = call i64 @rt.gui_floor(%sw_round)
+  %pw = call i64 @rt.imax(%pw_raw, %one)
+  %sh = fmul %height, %scale
+  %sh_round = fadd %sh, %half
+  %ph_raw = call i64 @rt.gui_floor(%sh_round)
+  %ph = call i64 @rt.imax(%ph_raw, %one)
+  %cur_w = load i64 %win, 8
+  %cur_h = load i64 %win, 16
+  %same_w = icmp eq %pw, %cur_w
+  %same_h = icmp eq %ph, %cur_h
+  %same = and %same_w, %same_h
+  br %same, maybe_tell, grow
+grow:
+  %ok = call i64 @rt.mac_pixels(%win, %pw, %ph)
+  br %ok, tell, finish
+maybe_tell:
+  br %rescaled, tell, finish
+tell:
+  %nine = iconst 9
+  call void @rt.gui_push(%win, %nine, %pw, %ph, %zero)
+  jmp finish
+finish:
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  ret
+done:
+  ret
+}
+
+; The next event of the application, waiting until the NSDate %until.
+func @rt.mac_next(%until: i64) -> i64 {
+entry:
+  %app = call i64 @rt.mac_app()
+  %mode_slot = addr @CoreFoundation.kCFRunLoopDefaultMode
+  %mode = call i64 @rt.mac_var(%mode_slot)
+  %name = addr @rt.m_nextEvent
+  %sel = call i64 @libobjc.sel_registerName(%name)
+  %any = iconst -1
+  %dequeue = iconst 1
+  %ev = call i64 @objc.send4(%app, %sel, %any, %until, %mode, %dequeue)
+  ret %ev
 }
 
 func @rt.sys_window_pump(%win: i64, %timeout: i64) {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %zero = iconst 0
+  %start = call i64 @rt.sys_clock()
+  %date_class_name = addr @rt.m_NSDate
+  %date_class = call i64 @rt.mac_class(%date_class_name)
+  jmp drain
+drain:
+  ; each event has a pool of its own: a long wait does not pile up objects
+  %pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %distant_past = addr @rt.m_distantPast
+  %past = call i64 @rt.mac_send(%date_class, %distant_past)
+  %ev = call i64 @rt.mac_next(%past)
+  %some = icmp ne %ev, %zero
+  br %some, handle, drained
+handle:
+  call void @rt.mac_event(%win, %ev)
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  jmp drain
+drained:
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  %count = load i64 %win, 72
+  %ready = icmp sgt %count, %zero
+  br %ready, done, timing
+timing:
+  %forever = icmp slt %timeout, %zero
+  br %forever, forever, timed
+forever:
+  %forever_pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %distant_future = addr @rt.m_distantFuture
+  %future = call i64 @rt.mac_send(%date_class, %distant_future)
+  jmp wait(%forever_pool, %future)
+timed:
+  %now = call i64 @rt.sys_clock()
+  %spent = isub %now, %start
+  %over = icmp sge %spent, %timeout
+  br %over, done, left
+left:
+  %rest = isub %timeout, %spent
+  %timed_pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %rest_ms = sitofp %rest
+  %thousand = fconst 1000.0
+  %seconds = fdiv %rest_ms, %thousand
+  %since_now = addr @rt.m_dateWithTimeIntervalSinceNow
+  %until = call i64 @rt.mac_send_f(%date_class, %since_now, %seconds)
+  jmp wait(%timed_pool, %until)
+wait(%wait_pool: i64, %date: i64):
+  %got = call i64 @rt.mac_next(%date)
+  %woke = icmp ne %got, %zero
+  br %woke, wake, slept
+wake:
+  call void @rt.mac_event(%win, %got)
+  jmp slept
+slept:
+  call void @libobjc.objc_autoreleasePoolPop(%wait_pool)
+  jmp drain
+done:
+  ret
 }
 
+; One event of the application: the window's mouse and keys become
+; events, then AppKit gets it (to move the window, resize it...); keys
+; of the window are the program's only.
+func @rt.mac_event(%win: i64, %ev: i64) {
+entry:
+  %ten = iconst 10
+  %twelve = iconst 12
+  %window = load i64 %win, 128
+  %window_name = addr @rt.m_window
+  %ev_window = call i64 @rt.mac_send(%ev, %window_name)
+  %ours = icmp eq %ev_window, %window
+  %type_name = addr @rt.m_type
+  %type = call i64 @rt.mac_send(%ev, %type_name)
+  ; 10 key down, 11 key up, 12 a modifier key (flags changed)
+  %from_key = icmp sge %type, %ten
+  %to_key = icmp sle %type, %twelve
+  %is_key = and %from_key, %to_key
+  br %is_key, key, not_key
+key:
+  br %ours, our_key, forward
+our_key:
+  %pass = call i64 @rt.mac_key(%win, %ev, %type)
+  br %pass, forward, done
+not_key:
+  br %ours, our_mouse, forward
+our_mouse:
+  call void @rt.mac_mouse(%win, %ev, %type)
+  jmp forward
+forward:
+  %app = call i64 @rt.mac_app()
+  %send_event = addr @rt.m_sendEvent
+  %r = call i64 @rt.mac_send1(%app, %send_event, %ev)
+  ret
+done:
+  ret
+}
+
+; A mouse event of the window, of NSEventType %type.
+func @rt.mac_mouse(%win: i64, %ev: i64, %type: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %three = iconst 3
+  %four = iconst 4
+  %five = iconst 5
+  ; where: in points from the bottom left corner of the content
+  %point = alloca 16
+  %location = addr @rt.m_locationInWindow
+  %point_size = iconst 16
+  call void @rt.mac_struct(%ev, %location, %point, %point_size)
+  %px = load f64 %point, 0
+  %py = load f64 %point, 8
+  %scale = load f64 %win, 168
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  %xs = fmul %px, %scale
+  %x = call i64 @rt.gui_floor(%xs)
+  %fh = sitofp %h
+  %ys = fmul %py, %scale
+  %yf = fsub %fh, %ys
+  %y = call i64 @rt.gui_floor(%yf)
+  %x_in0 = icmp sge %x, %zero
+  %x_in1 = icmp slt %x, %w
+  %y_in0 = icmp sge %y, %zero
+  %y_in1 = icmp slt %y, %h
+  %x_in = and %x_in0, %x_in1
+  %y_in = and %y_in0, %y_in1
+  %inside = and %x_in, %y_in
+  ; NSEventType: 1/2 left down/up, 3/4 right, 25/26 other, 5 moved,
+  ; 6, 7, 27 dragged with a button down, 22 scroll wheel
+  %is_ldown = icmp eq %type, %one
+  br %is_ldown, down(%one), not_ldown
+not_ldown:
+  %is_lup = icmp eq %type, %two
+  br %is_lup, up(%one), not_lup
+not_lup:
+  %is_rdown = icmp eq %type, %three
+  br %is_rdown, down(%two), not_rdown
+not_rdown:
+  %is_rup = icmp eq %type, %four
+  br %is_rup, up(%two), not_rup
+not_rup:
+  %is_moved = icmp eq %type, %five
+  br %is_moved, moved, not_moved
+not_moved:
+  %six = iconst 6
+  %seven = iconst 7
+  %t27 = iconst 27
+  %is_ldrag = icmp eq %type, %six
+  %is_rdrag = icmp eq %type, %seven
+  %is_odrag = icmp eq %type, %t27
+  %lr_drag = or %is_ldrag, %is_rdrag
+  %dragged = or %lr_drag, %is_odrag
+  br %dragged, move, not_dragged
+not_dragged:
+  %t22 = iconst 22
+  %is_wheel = icmp eq %type, %t22
+  br %is_wheel, wheel, not_wheel
+not_wheel:
+  %t25 = iconst 25
+  %t26 = iconst 26
+  %is_odown = icmp eq %type, %t25
+  %is_oup = icmp eq %type, %t26
+  %is_other = or %is_odown, %is_oup
+  br %is_other, other, done
+other:
+  ; button 2 is the middle one; the others have no number here
+  %button_number = addr @rt.m_buttonNumber
+  %number = call i64 @rt.mac_send(%ev, %button_number)
+  %is_middle = icmp eq %number, %two
+  br %is_middle, middle, done
+middle:
+  br %is_odown, down(%three), up(%three)
+down(%button: i64):
+  br %inside, press, done
+press:
+  %held = load i64 %win, 176
+  %bit = shl %one, %button
+  %held_now = or %held, %bit
+  store i64 %win, 176, %held_now
+  call void @rt.gui_push(%win, %two, %x, %y, %button)
+  ret
+up(%released: i64):
+  ; only after a press inside: dragging the title bar is no click
+  %held_up = load i64 %win, 176
+  %bit_up = shl %one, %released
+  %was_held = and %held_up, %bit_up
+  %all = iconst -1
+  %not_bit = xor %bit_up, %all
+  %held_left = and %held_up, %not_bit
+  store i64 %win, 176, %held_left
+  %pressed = icmp ne %was_held, %zero
+  br %pressed, release, done
+release:
+  call void @rt.gui_push(%win, %three, %x, %y, %released)
+  ret
+moved:
+  ; without a button down, only over the window (AppKit also tells of
+  ; the mouse elsewhere while the window is the key window)
+  br %inside, move, done
+move:
+  call void @rt.gui_push(%win, %four, %x, %y, %zero)
+  ret
+wheel:
+  ; one notch of a wheel is about 1, given as 120 as on Windows;
+  ; positive: towards the top of what is shown
+  %delta_y = addr @rt.m_deltaY
+  %dy = call f64 @rt.mac_get_f(%ev, %delta_y)
+  %notch = fconst 120.0
+  %half = fconst 0.5
+  %d120 = fmul %dy, %notch
+  %d_round = fadd %d120, %half
+  %delta = call i64 @rt.gui_floor(%d_round)
+  %still = icmp eq %delta, %zero
+  br %still, done, scrolled
+scrolled:
+  call void @rt.gui_push(%win, %five, %x, %y, %delta)
+  ret
+done:
+  ret
+}
+
+; A key event of the window, of NSEventType %type: 1 if AppKit should
+; get it too.
+func @rt.mac_key(%win: i64, %ev: i64, %type: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %six = iconst 6
+  %seven = iconst 7
+  %ten = iconst 10
+  %twelve = iconst 12
+  %flags_name = addr @rt.m_modifierFlags
+  %flags = call i64 @rt.mac_send(%ev, %flags_name)
+  %is_modifier = icmp eq %type, %twelve
+  br %is_modifier, modifier, not_modifier
+modifier:
+  ; Shift, Control and Option, left or right, go down and up as keys
+  %key_code = addr @rt.m_keyCode
+  %code_raw = call i64 @rt.mac_send(%ev, %key_code)
+  %code_mask = iconst 65535
+  %code = and %code_raw, %code_mask
+  %k56 = iconst 56
+  %k60 = iconst 60
+  %k59 = iconst 59
+  %k62 = iconst 62
+  %k58 = iconst 58
+  %k61 = iconst 61
+  %vk_shift = iconst 16
+  %vk_control = iconst 17
+  %vk_alt = iconst 18
+  %shift_flag = iconst 131072
+  %control_flag = iconst 262144
+  %option_flag = iconst 524288
+  %is_shift_l = icmp eq %code, %k56
+  %is_shift_r = icmp eq %code, %k60
+  %is_shift = or %is_shift_l, %is_shift_r
+  br %is_shift, toggled(%vk_shift, %shift_flag), not_shift
+not_shift:
+  %is_control_l = icmp eq %code, %k59
+  %is_control_r = icmp eq %code, %k62
+  %is_control = or %is_control_l, %is_control_r
+  br %is_control, toggled(%vk_control, %control_flag), not_control
+not_control:
+  %is_option_l = icmp eq %code, %k58
+  %is_option_r = icmp eq %code, %k61
+  %is_option = or %is_option_l, %is_option_r
+  br %is_option, toggled(%vk_alt, %option_flag), pass
+toggled(%vk_mod: i64, %flag: i64):
+  %on = and %flags, %flag
+  %held = icmp ne %on, %zero
+  br %held, mod_down, mod_up
+mod_down:
+  call void @rt.gui_push(%win, %six, %vk_mod, %zero, %zero)
+  ret %one
+mod_up:
+  call void @rt.gui_push(%win, %seven, %vk_mod, %zero, %zero)
+  ret %one
+not_modifier:
+  %command_flag = iconst 1048576
+  %command = and %flags, %command_flag
+  %has_command = icmp ne %command, %zero
+  br %has_command, command, plain
+command:
+  ; Command-Q and Command-W close, as in every Mac program: the program
+  ; gets a close event. Other shortcuts mean nothing here.
+  %is_command_down = icmp eq %type, %ten
+  br %is_command_down, command_down, swallow
+command_down:
+  %ignoring = addr @rt.m_charactersIgnoringModifiers
+  %chars = call i64 @rt.mac_send(%ev, %ignoring)
+  %length = addr @rt.m_length
+  %n = call i64 @rt.mac_send(%chars, %length)
+  %empty = icmp eq %n, %zero
+  br %empty, swallow, first
+first:
+  %character_at = addr @rt.m_characterAtIndex
+  %c_raw = call i64 @rt.mac_send1(%chars, %character_at, %zero)
+  %unit_mask = iconst 65535
+  %c = and %c_raw, %unit_mask
+  %q = iconst 113
+  %w = iconst 119
+  %is_q = icmp eq %c, %q
+  %is_w = icmp eq %c, %w
+  %closes = or %is_q, %is_w
+  br %closes, close, swallow
+close:
+  call void @rt.gui_push(%win, %one, %zero, %zero, %zero)
+  ret %zero
+swallow:
+  ret %zero
+plain:
+  %vk = call i64 @rt.mac_vk(%ev)
+  %has_vk = icmp ne %vk, %zero
+  %is_down = icmp eq %type, %ten
+  br %is_down, key_down, key_up
+key_down:
+  br %has_vk, push_down, typed
+push_down:
+  %is_a_repeat = addr @rt.m_isARepeat
+  %repeat_raw = call i64 @rt.mac_send(%ev, %is_a_repeat)
+  %byte = iconst 255
+  %repeat_byte = and %repeat_raw, %byte
+  %repeat = icmp ne %repeat_byte, %zero
+  call void @rt.gui_push(%win, %six, %vk, %repeat, %zero)
+  jmp typed
+typed:
+  ; Control with a key types nothing (Windows gives a control character,
+  ; which is no text either)
+  %control_down = iconst 262144
+  %control = and %flags, %control_down
+  %has_control = icmp ne %control, %zero
+  br %has_control, swallow, text
+text:
+  %characters = addr @rt.m_characters
+  %typed_chars = call i64 @rt.mac_send(%ev, %characters)
+  call void @rt.mac_typed(%win, %typed_chars)
+  ret %zero
+key_up:
+  br %has_vk, push_up, swallow
+push_up:
+  call void @rt.gui_push(%win, %seven, %vk, %zero, %zero)
+  ret %zero
+pass:
+  ret %one
+}
+
+; The key code (see gui.lir) of a key event, 0 if it has none. The letters
+; go by the keyboard's layout (A is where the layout has it), the other
+; keys by their place.
+func @rt.mac_vk(%ev: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %key_code = addr @rt.m_keyCode
+  %code_raw = call i64 @rt.mac_send(%ev, %key_code)
+  %code_mask = iconst 65535
+  %code = and %code_raw, %code_mask
+  %table_size = iconst 128
+  %known = icmp slt %code, %table_size
+  br %known, look, found(%zero)
+look:
+  %table = addr @rt.mac_keys
+  %at = iadd %table, %code
+  %v = load u8 %at, 0
+  %upper_a = iconst 65
+  %upper_z = iconst 90
+  %from_a = icmp sge %v, %upper_a
+  %to_z = icmp sle %v, %upper_z
+  %is_letter = and %from_a, %to_z
+  br %is_letter, letter, found(%v)
+letter:
+  %ignoring = addr @rt.m_charactersIgnoringModifiers
+  %chars = call i64 @rt.mac_send(%ev, %ignoring)
+  %length = addr @rt.m_length
+  %n = call i64 @rt.mac_send(%chars, %length)
+  %empty = icmp eq %n, %zero
+  br %empty, found(%v), first
+first:
+  %character_at = addr @rt.m_characterAtIndex
+  %c_raw = call i64 @rt.mac_send1(%chars, %character_at, %zero)
+  %c = and %c_raw, %code_mask
+  %lower_a = iconst 97
+  %lower_z = iconst 122
+  %from_la = icmp sge %c, %lower_a
+  %to_lz = icmp sle %c, %lower_z
+  %is_lower = and %from_la, %to_lz
+  br %is_lower, lower, not_lower
+lower:
+  %thirty_two = iconst 32
+  %up = isub %c, %thirty_two
+  jmp found(%up)
+not_lower:
+  %from_ua = icmp sge %c, %upper_a
+  %to_uz = icmp sle %c, %upper_z
+  %is_upper = and %from_ua, %to_uz
+  br %is_upper, found(%c), found(%v)
+found(%k: i64):
+  ret %k
+}
+
+; The characters typed (an NSString, UTF-16) as text events.
+func @rt.mac_typed(%win: i64, %chars: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %length = addr @rt.m_length
+  %n = call i64 @rt.mac_send(%chars, %length)
+  %character_at = addr @rt.m_characterAtIndex
+  %unit_mask = iconst 65535
+  %high_first = iconst 55296
+  %low_first = iconst 56320
+  %low_end = iconst 57344
+  jmp loop(%zero, %zero)
+loop(%i: i64, %high: i64):
+  %more = icmp slt %i, %n
+  br %more, unit, done
+unit:
+  %u_raw = call i64 @rt.mac_send1(%chars, %character_at, %i)
+  %u = and %u_raw, %unit_mask
+  %next = iadd %i, %one
+  %below_high = icmp slt %u, %high_first
+  br %below_high, emit(%u), surrogate
+surrogate:
+  %is_high = icmp slt %u, %low_first
+  br %is_high, loop(%next, %u), low_or_not
+low_or_not:
+  %is_low = icmp slt %u, %low_end
+  br %is_low, join, emit(%u)
+join:
+  %lone = icmp eq %high, %zero
+  br %lone, loop(%next, %zero), joined
+joined:
+  %ten = iconst 10
+  %high_bits = isub %high, %high_first
+  %high_part = shl %high_bits, %ten
+  %low_part = isub %u, %low_first
+  %plane = iconst 65536
+  %sum = iadd %high_part, %low_part
+  %cp_joined = iadd %sum, %plane
+  jmp emit(%cp_joined)
+emit(%cp: i64):
+  ; control characters (Enter, Backspace, Tab, Escape) come as keys, and
+  ; the arrows and function keys as characters U+F700 to U+F8FF
+  %space = iconst 32
+  %del = iconst 127
+  %function_first = iconst 63232
+  %function_end = iconst 63744
+  %control = icmp slt %cp, %space
+  %is_del = icmp eq %cp, %del
+  %from_function = icmp sge %cp, %function_first
+  %to_function = icmp slt %cp, %function_end
+  %is_function = and %from_function, %to_function
+  %not_text_a = or %control, %is_del
+  %not_text = or %not_text_a, %is_function
+  br %not_text, loop(%next, %zero), text
+text:
+  %eight = iconst 8
+  call void @rt.gui_push(%win, %eight, %cp, %zero, %zero)
+  jmp loop(%next, %zero)
+done:
+  ret
+}
+
+; Show the pixels: the GPU copies the buffer into the layer's next
+; drawable, which then goes on the screen. The copy is finished before
+; the program may change the pixels again.
 func @rt.sys_window_present(%win: i64) {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %layer = load i64 %win, 144
+  %next_drawable = addr @rt.m_nextDrawable
+  %drawable = call i64 @rt.mac_send(%layer, %next_drawable)
+  %none = icmp eq %drawable, %zero
+  br %none, done, draw
+draw:
+  %texture_name = addr @rt.m_texture
+  %texture = call i64 @rt.mac_send(%drawable, %texture_name)
+  %width_name = addr @rt.m_width
+  %tw = call i64 @rt.mac_send(%texture, %width_name)
+  %height_name = addr @rt.m_height
+  %th = call i64 @rt.mac_send(%texture, %height_name)
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  %cw = call i64 @rt.imin(%w, %tw)
+  %ch = call i64 @rt.imin(%h, %th)
+  %queue_slot = addr @rt.mac_queue
+  %queue = load i64 %queue_slot, 0
+  %command_buffer = addr @rt.m_commandBuffer
+  %commands = call i64 @rt.mac_send(%queue, %command_buffer)
+  %blit_encoder = addr @rt.m_blitCommandEncoder
+  %blit = call i64 @rt.mac_send(%commands, %blit_encoder)
+  ; MTLSize and MTLOrigin: three NSUIntegers each, passed by address
+  ; (a struct of more than 16 bytes)
+  %size = alloca 24
+  store i64 %size, 0, %cw
+  store i64 %size, 8, %ch
+  store i64 %size, 16, %one
+  %origin = alloca 24
+  store i64 %origin, 0, %zero
+  store i64 %origin, 8, %zero
+  store i64 %origin, 16, %zero
+  %stride = shl %w, %two
+  %image = imul %stride, %h
+  %buffer = load i64 %win, 152
+  %copy_name = addr @rt.m_copyFromBuffer
+  %copy = call i64 @libobjc.sel_registerName(%copy_name)
+  %copied = call i64 @objc.send_blit(%blit, %copy, %buffer, %zero, %stride, %image, %size, %texture, %zero, %zero, %origin)
+  %end_encoding = addr @rt.m_endEncoding
+  %ended = call i64 @rt.mac_send(%blit, %end_encoding)
+  %present_drawable = addr @rt.m_presentDrawable
+  %presented = call i64 @rt.mac_send1(%commands, %present_drawable, %drawable)
+  %commit = addr @rt.m_commit
+  %committed = call i64 @rt.mac_send(%commands, %commit)
+  %wait_until_completed = addr @rt.m_waitUntilCompleted
+  %completed = call i64 @rt.mac_send(%commands, %wait_until_completed)
+  jmp done
+done:
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  ret
 }
 
 func @rt.sys_window_close(%win: i64) {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %zero = iconst 0
+  %pool = call i64 @libobjc.objc_autoreleasePoolPush()
+  %window = load i64 %win, 128
+  %delegate = load i64 %win, 160
+  %release = addr @rt.m_release
+  %has_delegate = icmp ne %delegate, %zero
+  br %has_delegate, forget, close
+forget:
+  ; the delegate may outlive the record: it must not reach it any more
+  %ivars = call i64 @libobjc.object_getIndexedIvars(%delegate)
+  store i64 %ivars, 0, %zero
+  %set_delegate = addr @rt.m_setDelegate
+  %r1 = call i64 @rt.mac_send1(%window, %set_delegate, %zero)
+  jmp close
+close:
+  %close = addr @rt.m_close
+  %r2 = call i64 @rt.mac_send(%window, %close)
+  %r3 = call i64 @rt.mac_send(%window, %release)
+  %view = load i64 %win, 136
+  %r4 = call i64 @rt.mac_send(%view, %release)
+  %buffer = load i64 %win, 152
+  %r5 = call i64 @rt.mac_send(%buffer, %release)
+  %r6 = call i64 @rt.mac_send(%delegate, %release)
+  call void @libobjc.objc_autoreleasePoolPop(%pool)
+  ret
 }
 
+; --- Text --------------------------------------------------------------------
+
+; The system font (San Francisco; CoreText finds other fonts for the
+; characters it lacks, such as Chinese ones) of %size pixels, made once
+; and kept.
+func @rt.mac_font(%size: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %entry_size = iconst 16
+  %table_size = iconst 256
+  %fonts = addr @rt.mac_fonts
+  jmp find(%zero)
+find(%off: i64):
+  %more = icmp slt %off, %table_size
+  ; all taken: the first one makes room
+  br %more, look, make(%zero)
+look:
+  %at = iadd %fonts, %off
+  %sz = load i64 %at, 0
+  %same = icmp eq %sz, %size
+  br %same, found, not_same
+found:
+  %f = load i64 %at, 8
+  ret %f
+not_same:
+  %empty = icmp eq %sz, %zero
+  br %empty, make(%off), next
+next:
+  %off_next = iadd %off, %entry_size
+  jmp find(%off_next)
+make(%slot_off: i64):
+  %slot = iadd %fonts, %slot_off
+  %old = load i64 %slot, 8
+  %had = icmp ne %old, %zero
+  br %had, drop_old, create
+drop_old:
+  call void @CoreFoundation.CFRelease(%old)
+  jmp create
+create:
+  ; kCTFontUIFontSystem
+  %system = iconst 2
+  %points = sitofp %size
+  %font = call i64 @CoreText.CTFontCreateUIFontForLanguage(%system, %points, %zero)
+  store i64 %slot, 0, %size
+  store i64 %slot, 8, %font
+  ret %font
+}
+
+; The string %s set in the font of %size pixels and the color %color
+; (0xRRGGBB), as a CTLine to be released with CFRelease; 0 if %s is not
+; UTF-8.
+func @rt.mac_line(%s: i64, %size: i64, %color: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %str = call i64 @rt.mac_cfstring(%s)
+  %bad = icmp eq %str, %zero
+  br %bad, none, set
+set:
+  %font = call i64 @rt.mac_font(%size)
+  %byte = iconst 255
+  %eight = iconst 8
+  %sixteen = iconst 16
+  %max = fconst 255.0
+  %one_f = fconst 1.0
+  %r_shift = shr %color, %sixteen
+  %r_i = and %r_shift, %byte
+  %g_shift = shr %color, %eight
+  %g_i = and %g_shift, %byte
+  %b_i = and %color, %byte
+  %r_raw = sitofp %r_i
+  %g_raw = sitofp %g_i
+  %b_raw = sitofp %b_i
+  %r = fdiv %r_raw, %max
+  %g = fdiv %g_raw, %max
+  %b = fdiv %b_raw, %max
+  %cg_color = call i64 @CoreGraphics.CGColorCreateSRGB(%r, %g, %b, %one_f)
+  ; the attributes { font, foreground color }
+  %keys = alloca 16
+  %values = alloca 16
+  %font_key_slot = addr @CoreText.kCTFontAttributeName
+  %font_key = call i64 @rt.mac_var(%font_key_slot)
+  %color_key_slot = addr @CoreText.kCTForegroundColorAttributeName
+  %color_key = call i64 @rt.mac_var(%color_key_slot)
+  store i64 %keys, 0, %font_key
+  store i64 %keys, 8, %color_key
+  store i64 %values, 0, %font
+  store i64 %values, 8, %cg_color
+  %key_callbacks_slot = addr @CoreFoundation.kCFTypeDictionaryKeyCallBacks
+  %key_callbacks = load i64 %key_callbacks_slot, 0
+  %value_callbacks_slot = addr @CoreFoundation.kCFTypeDictionaryValueCallBacks
+  %value_callbacks = load i64 %value_callbacks_slot, 0
+  %two = iconst 2
+  %attributes = call i64 @CoreFoundation.CFDictionaryCreate(%zero, %keys, %values, %two, %key_callbacks, %value_callbacks)
+  %attributed = call i64 @CoreFoundation.CFAttributedStringCreate(%zero, %str, %attributes)
+  %line = call i64 @CoreText.CTLineCreateWithAttributedString(%attributed)
+  call void @CoreFoundation.CFRelease(%attributed)
+  call void @CoreFoundation.CFRelease(%attributes)
+  call void @CoreFoundation.CFRelease(%cg_color)
+  call void @CoreFoundation.CFRelease(%str)
+  ret %line
+none:
+  ret %zero
+}
+
+; CoreText draws into the pixels through a bitmap context over them: 32
+; bits, the bytes B, G, R and one unused (kCGImageAlphaNoneSkipFirst |
+; kCGBitmapByteOrder32Little), in sRGB. Its y counts from the bottom.
 func @rt.sys_text_draw(%win: i64, %x: i64, %y: i64, %s: i64, %size: i64, %color: i64) {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %zero = iconst 0
+  %two = iconst 2
+  %eight = iconst 8
+  %line = call i64 @rt.mac_line(%s, %size, %color)
+  %no_line = icmp eq %line, %zero
+  br %no_line, done, context
+context:
+  %pixels = load i64 %win, 0
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  %stride = shl %w, %two
+  %srgb_slot = addr @rt.mac_srgb
+  %srgb = load i64 %srgb_slot, 0
+  %bgrx = iconst 8198
+  %ctx = call i64 @CoreGraphics.CGBitmapContextCreate(%pixels, %w, %h, %eight, %stride, %srgb, %bgrx)
+  %no_ctx = icmp eq %ctx, %zero
+  br %no_ctx, release_line, draw
+draw:
+  %left = load i64 %win, 24
+  %top = load i64 %win, 32
+  %right = load i64 %win, 40
+  %bottom = load i64 %win, 48
+  %clip_y = isub %h, %bottom
+  %clip_w = isub %right, %left
+  %clip_h = isub %bottom, %top
+  %cx = sitofp %left
+  %cy = sitofp %clip_y
+  %cw = sitofp %clip_w
+  %ch = sitofp %clip_h
+  call void @CoreGraphics.CGContextClipToRect(%ctx, %cx, %cy, %cw, %ch)
+  ; the baseline is the font's ascent below the top
+  %font = call i64 @rt.mac_font(%size)
+  %ascent = call f64 @CoreText.CTFontGetAscent(%font)
+  %from_bottom = isub %h, %y
+  %top_f = sitofp %from_bottom
+  %baseline = fsub %top_f, %ascent
+  %fx = sitofp %x
+  call void @CoreGraphics.CGContextSetTextPosition(%ctx, %fx, %baseline)
+  call void @CoreText.CTLineDraw(%line, %ctx)
+  call void @CoreFoundation.CFRelease(%ctx)
+  jmp release_line
+release_line:
+  call void @CoreFoundation.CFRelease(%line)
+  jmp done
+done:
+  ret
 }
 
 func @rt.sys_text_width(%s: i64, %size: i64) -> i64 {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %zero = iconst 0
+  %line = call i64 @rt.mac_line(%s, %size, %zero)
+  %no_line = icmp eq %line, %zero
+  br %no_line, none, measure
+measure:
+  %width = call f64 @CoreText.CTLineGetTypographicBounds(%line, %zero, %zero, %zero)
+  call void @CoreFoundation.CFRelease(%line)
+  ; rounded up
+  %f_zero = fconst 0.0
+  %negative = fsub %f_zero, %width
+  %down = call i64 @rt.gui_floor(%negative)
+  %up = isub %zero, %down
+  ret %up
+none:
+  ret %zero
 }
 
+; Milliseconds since the machine started (CLOCK_UPTIME_RAW).
 func @rt.sys_clock() -> i64 {
 entry:
-  call void @rt.no_gui()
-  unreachable
+  %uptime_raw = iconst 8
+  %ns = call i64 @libSystem.clock_gettime_nsec_np(%uptime_raw)
+  %million = iconst 1000000
+  %ms = udiv %ns, %million
+  ret %ms
 }

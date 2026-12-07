@@ -62,10 +62,24 @@ fn align(v: u64, a: u64) -> u64 {
     v.div_ceil(a) * a
 }
 
-/// Install name of a library named in an extern (`libSystem.write`).
+/// Install name of a library named in an extern (`libSystem.write`). A
+/// name that starts with a capital is one of the system's frameworks
+/// (`AppKit.NSApplicationLoad`, `Metal.MTLCreateSystemDefaultDevice`).
+/// dyld finds them by exactly this name in its shared cache (there are no
+/// such files on disk), so it is the one `otool -L` shows for programs
+/// linked by `ld`: version C for AppKit and Foundation, A for the others.
 fn install_name(library: &str) -> String {
     match library {
         "libSystem" => "/usr/lib/libSystem.B.dylib".into(),
+        "libobjc" => "/usr/lib/libobjc.A.dylib".into(),
+        lib if lib.starts_with(|c: char| c.is_ascii_uppercase()) => {
+            let version = if matches!(lib, "AppKit" | "Foundation") {
+                "C"
+            } else {
+                "A"
+            };
+            format!("/System/Library/Frameworks/{lib}.framework/Versions/{version}/{lib}")
+        }
         lib => format!("/usr/lib/{lib}.dylib"),
     }
 }
