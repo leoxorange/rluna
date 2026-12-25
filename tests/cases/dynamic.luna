@@ -1,0 +1,17 @@
+# Null lookups must not fall back to the process-wide symbol table.
+main =
+    lib = dyn_open "lunac-missing-library-579AB"
+    echo (lib == 0 && dyn_symbol lib "malloc" == 0)
+    dyn_close lib
+    p = dyn_alloc 24
+    echo (dyn_read p == 0)
+    dyn_write32 p (-123)
+    dyn_write32 (p + 4) 1234
+    dyn_write (p + 8) 12345678901
+    dyn_write_float (p + 16) 1.75
+    echo (dyn_read32 p == -123 && dyn_read32 (p + 4) == 1234)
+    echo (dyn_read (p + 8) == 12345678901 && dyn_read_float (p + 16) == 1.75)
+    dyn_free p
+    name = dyn_cstr "Luna"
+    echo (dyn_text name == "Luna")
+    dyn_free name

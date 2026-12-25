@@ -1,0 +1,137 @@
+| model/mesh > m
+
+# 按空格或制表符切分 OBJ 行，忽略空字段、回车和行尾注释。
+fields @line =
+    parts = []
+    word = ""
+    loop c in @line:
+        if c == "#":
+            over
+        if c == " " || c == "\t" || c == "\r":
+            if word != "":
+                parts = parts ++ [word]
+                word = ""
+        else:
+            word = word + c
+    if word != "":
+        parts = parts ++ [word]
+    parts
+
+# 逐位读取十进制数，接受符号、小数点和科学计数法，限制指数防止溢出。
+number @s =
+    value = 0.0
+    digits = 0
+    dot = false
+    sign = 1.0
+    shift = 0
+    loop i, c in @s:
+        if c == "e" || c == "E":
+            suffix = slice s (i + 1) (len s)
+            if len suffix > 5:
+                ret void
+            power = to_int suffix
+            shift = check power:
+                void -> ret void;
+                else -> shift + power
+            over
+        if i == 0 && (c == "-" || c == "+"):
+            if c == "-":
+                sign = -1.0
+        else:
+            if c == "." && !dot:
+                dot = true
+            else:
+                d = index_of "0123456789" c
+                value = check d:
+                    void -> ret void;
+                    else -> value * 10.0 + d
+                digits = digits + 1
+                if dot:
+                    shift = shift - 1
+    if digits == 0 || digits > 48 || abs shift > 80:
+        ret void
+    loop i in [0..abs shift]:
+        if shift < 0:
+            value = value / 10.0
+        else:
+            value = value * 10.0
+    value * sign
+
+
+# 保留 Luna 的可选场景指令，其他注释仍按标准 OBJ 规则跳过。
+tokens @line =
+    if slice line 0 6 == "#luna_":
+        ret fields (slice line 1 (len line))
+    fields line
+
+# 读取一组有限的浮点数，字段不完整或格式错误时返回空列表。
+values @row n =
+    if len row < n + 1:
+        ret []
+    out = []
+    loop j in [1..n + 1]:
+        v = number (at row j)
+        out = check v:
+            void -> ret [];
+            else -> out ++ [v]
+    out
+
+# 从单个材质块中查找属性，不依赖声明次序。
+property @rows @key n defaults =
+    loop row in @rows:
+        if at row 0 == key:
+            numbers = values row n
+            if len numbers == n:
+                ret numbers
+            echo ("MTL: invalid " + key)
+    defaults
+
+# 将颜色分量转换为场景向量。
+color @rows @key level =
+    v = property rows key 3 [level, level, level]
+    m.vec (at v 0) (at v 1) (at v 2)
+
+# 取标量属性，缺失时使用调用者给出的默认值。
+scalar @rows @key level = at (property rows key 1 [level]) 0
+
+# 合并 MTL 的不透明度、折射率和透射色，支持透明介质之间的命名界面。
+material @name @rows =
+    finish = ""
+    boundary = []
+    loop row in @rows:
+        if at row 0 == "luna_finish" && len row > 1:
+            finish = copy (at row 1)
+        if at row 0 == "luna_boundary" && len row == 3:
+            boundary = [copy (at row 1), copy (at row 2)]
+    illum = scalar rows "illum" 2.0
+    base = 1.0
+    if illum == 4.0 || illum == 6.0 || illum == 7.0 || illum == 9.0:
+        base = 0.0
+    opacity = scalar rows "d" (1.0 - scalar rows "Tr" (1.0 - base))
+    m.Material {name = copy name, diffuse = color rows "Kd" 0.6, specular = color rows "Ks" 0.12, emission = color rows "Ke" 0.0, filter = color rows "Tf" 1.0, gloss = max 1.0 (scalar rows "Ns" 32.0), index = max 1.0 (scalar rows "Ni" 1.5), opacity = min 1.0 (max 0.0 opacity), finish = finish, boundary = boundary, dispersion = property rows "luna_dispersion" 2 [0.0, 0.0]}
+
+# 解析所有 newmtl 块，保留原顺序供三角面通过索引共享材质。
+parse @source =
+    materials = []
+    name = ""
+    rows = []
+    loop line in split source "\n":
+        row = tokens line
+        if len row > 0:
+            if at row 0 == "newmtl" && len row > 1:
+                if name != "":
+                    materials = materials ++ [material name rows]
+                name = join (slice row 1 (len row)) " "
+                rows = []
+            else:
+                rows = rows ++ [row]
+    if name != "":
+        materials = materials ++ [material name rows]
+    materials
+
+# 零是保留的无材质索引，显式声明的材质从一开始。
+find @materials @name =
+    loop i, mat in @materials:
+        if mat.name == name:
+            ret i + 1
+    0

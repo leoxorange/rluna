@@ -1,0 +1,60 @@
+| render/interop > dx
+| render/cuda > gpu
+| model/trefoil
+
+# 测试专用的反向复制。重新映射 D3D11 纹理，将每个物理像素与原始设备帧比较。
+compare @g w h =
+    p = g.state + 232
+    if !gpu.success (dyn_call (dyn_read (p + 40)) 1 (p + 8) 0):
+        ret false
+    desc = dyn_alloc 128
+    dyn_write (desc + 16) 3
+    dyn_write (desc + 72) 1
+    n = w * h * 4
+    pixels = dyn_alloc n
+    expected = dyn_alloc n
+    dyn_write (desc + 80) pixels
+    dyn_write (desc + 104) (4 * w)
+    dyn_write (desc + 112) (4 * w)
+    dyn_write (desc + 120) h
+    ok = gpu.success (dyn_call (dyn_read (p + 56)) (desc + 40) (dyn_read (p + 8)) 0 0)
+    ok = ok && gpu.success (dyn_call (dyn_read (p + 64)) desc)
+    unmapped = gpu.success (dyn_call (dyn_read (p + 48)) 1 (p + 8) 0)
+    ok = ok && unmapped && gpu.success (dyn_call g.download expected (dyn_read (g.state + 40)) n)
+    if ok:
+        loop i in [0..w * h]:
+            if dyn_read32 (pixels + 4 * i) != dyn_read32 (expected + 4 * i):
+                ok = false
+                over
+    dyn_free pixels
+    dyn_free expected
+    dyn_free desc
+    ok
+
+# 同一纹理按三个角度反复交接，再换尺寸和窗口检查资源生命周期。
+exercise @g width height =
+    w = open_window "Luna CUDA / D3D11 test" width height
+    c = canvas_of w
+    pw = gui_pixel_width w.id
+    ph = gui_pixel_height w.id
+    ok = true
+    loop i in [0..3]:
+        ok = gpu.compute g c (i * 0.5) 0.1 10.0 123
+        ok = ok && dx.show g w.id (dyn_read (g.state + 40)) pw ph
+        ok = ok && compare g pw ph
+        if !ok:
+            over
+    dx.release (g.state + 232)
+    close_window w
+    ok
+
+# 该测试明确要求 CUDA 和 D3D11 可互操作，不接受 CPU 回退。
+main =
+    mesh = trefoil.knot 60 10
+    g = gpu.open mesh true
+    ok = gpu.active g && exercise g 641 507 && exercise g 804 613
+    gpu.close g
+    if !ok:
+        echo "CUDA / D3D11 test failed"
+        exit 1
+    echo "CUDA / D3D11: six shared frames matched"

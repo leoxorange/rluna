@@ -1,0 +1,73 @@
+| render/cuda > gpu
+| render/cpu
+| render/interop > dx
+
+# 渲染会话只和当前网格对应。强制 CUDA 时禁止悄悄切换到 CPU。
+trail Renderer:
+    device :: gpu.Session
+    required :: Boolean
+
+# 自动模式启动时优先选择 CUDA。
+open @mesh @mode =
+    Renderer {device = gpu.open mesh (mode != "cpu"), required = mode == "cuda"}
+
+# 返回实际工作的后端名称，供窗口和基准测试显示。
+name @g =
+    if gpu.active g.device:
+        ret "CUDA"
+    "CPU"
+
+# 无文字叠加时将成帧直接交给交换链。驱动不支持互操作时仍可走普通画布。
+direct @g @canvas yaw pitch distance background =
+    if !gpu.active g.device || gui_d3d_device canvas.window == 0 || dyn_read (g.device.state + 264) != 0:
+        ret false
+    if !gpu.compute g.device canvas yaw pitch distance background:
+        ret false
+    p = g.device.state
+    dx.show g.device canvas.window (dyn_read (p + 40)) (dyn_read (p + 80)) (dyn_read (p + 88))
+
+# 先尝试 GPU。自动模式下如果驱动报错，当帧就用 CPU 重绘。
+draw @g @canvas @mesh yaw pitch distance background =
+    if canvas.width <= 0 || canvas.height <= 0:
+        ret true
+    if gpu.active g.device:
+        if gpu.frame g.device canvas yaw pitch distance background:
+            ret true
+        gpu.disable g.device
+        if g.required:
+            echo "CUDA render failed"
+            ret false
+        echo "CUDA render failed, switching to CPU"
+    canvas.fill background
+    cpu.render canvas mesh yaw pitch distance
+    true
+
+# 对比三个常规角度和一个近距离视角。按逻辑像素统计不同颜色的数量。
+verify @g @c @mesh background =
+    n = c.width * c.height
+    ok = true
+    loop i in [0..4]:
+        yaw = 0.2 + i * 0.7
+        distance = 10.0
+        if i == 3:
+            distance = 3.0
+        if !gpu.frame g.device c yaw 0.1 distance background:
+            echo "CUDA render failed"
+            ret false
+        pixels = [gui_pixel c.window (j % c.width) (floor (j / c.width)) | j in [0..n]]
+        c.fill background
+        cpu.render c mesh yaw 0.1 distance
+        diff = 0
+        loop j, pixel in @pixels:
+            if pixel != gui_pixel c.window (j % c.width) (floor (j / c.width)):
+                diff = diff + 1
+        echo ("CPU vs CUDA: " + text diff + " / " + text n + " different pixels")
+        if diff * 1000 > n:
+            ok = false
+    ok
+
+# 先注销窗口所属的显存资源，再让窗口销毁 D3D 设备。
+detach @g = dx.release (g.device.state + 232)
+
+# 关闭会话并释放设备和主机端的资源。
+close @g = gpu.close g.device

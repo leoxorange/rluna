@@ -1,0 +1,77 @@
+# 三维坐标或向量。相机朝向 Z 轴正方向，Y 轴正方向朝上。
+trail Vec follow Copy:
+    x :: Float
+    y :: Float
+    z :: Float
+
+# 用三个分量构造一个三维向量，也可用来表示顶点位置。
+vec x y z = Vec {x = x, y = y, z = z}
+
+# 计算 a 减 b。若两者是顶点，结果就是从 b 指向 a 的向量。
+sub @a @b = vec (a.x - b.x) (a.y - b.y) (a.z - b.z)
+
+# 计算点积。向量与自身的点积等于长度的平方。
+dot @a @b = a.x * b.x + a.y * b.y + a.z * b.z
+
+# 按右手定则计算叉积。对三角形的两条边做叉积即可得到面法线。
+cross @a @b = vec (a.y * b.z - a.z * b.y) (a.z * b.x - a.x * b.z) (a.x * b.y - a.y * b.x)
+
+# 将向量缩放到单位长度。零向量没有方向，直接返回零向量。
+unit @v =
+    d = dot v v
+    if d == 0.0:
+        ret vec 0.0 0.0 0.0
+    s = sqrt d
+    vec (v.x / s) (v.y / s) (v.z / s)
+
+# 先利用周期性和对称性将弧度折叠到 [-π/2, π/2]，再用泰勒多项式近似正弦。
+sin t =
+    x = t - 2.0 * PI * floor ((t + PI) / (2.0 * PI))
+    if x > PI * 0.5:
+        x = PI - x
+    if x < -0.5 * PI:
+        x = -PI - x
+    u = x * x
+    x * (1.0 - u / 6.0 * (1.0 - u / 20.0 * (1.0 - u / 42.0 * (1.0 - u / 72.0 * (1.0 - u / 110.0)))))
+
+# 利用 cos(t) = sin(t + π/2) 计算余弦，输入为弧度。
+cos t = sin (t + PI * 0.5)
+
+# 从 MTL 读取的线性颜色和光学参数。boundary 记录同一几何界面两侧的介质名称。
+trail Material:
+    name :: String
+    diffuse :: Vec
+    specular :: Vec
+    emission :: Vec
+    filter :: Vec
+    gloss :: Float
+    index :: Float
+    opacity :: Float
+    finish :: String
+    boundary :: [String]
+    dispersion :: [Float]
+
+# 三个顶点分别引用位置和法线。缺失的法线用面法线替代，材质零为默认材质。
+trail Face:
+    a :: Int
+    b :: Int
+    c :: Int
+    tint :: Float
+    na :: Int = -1
+    nb :: Int = -1
+    nc :: Int = -1
+    material :: Int = 0
+
+# 按给定顺序创建三角面。顶点顺序决定法线朝向，tint 控制青色到紫色的过渡。
+face a b c tint = Face {a = a, b = b, c = c, tint = tint}
+
+# 索引网格。每个面的 a、b、c 都是 vertices 中从 0 开始的下标。
+trail Mesh:
+    vertices :: [Vec]
+    faces :: [Face]
+    two_sided :: Boolean = false
+    normals :: [Vec] = []
+    materials :: [Material] = []
+    camera :: [Float] = []
+    sun :: [Float] = []
+    studio :: Boolean = false

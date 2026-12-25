@@ -25,6 +25,19 @@ lunac hello.luna --target=windows-x64   # writes hello.exe from any system
 lunac app.luna --console               # a program with windows keeps its console
 ```
 
+## Dynamic libraries
+
+Use `--shared` for a self-contained library of explicitly typed scalar
+functions. The built-in linkers produce Windows x64 DLLs, macOS arm64
+dylibs and Linux x64 shared objects. The Linux target currently covers
+library output only. Use `--export=add,scale` to select public symbols.
+
+The unsafe `dyn_open`, `dyn_symbol` and `dyn_close` functions wrap the
+platform loader. A native call through a function address lowers to
+`callptr f64 %address(%x, %y)` for a double result, or uses `i64` or
+`void` as appropriate. Callers must match the native signature and
+lifetime. See [library examples and ABI limits](libraries.md).
+
 ## Numeric code generation
 
 The default executable uses SSE2 on Windows x64 and NEON on Apple silicon.
@@ -941,7 +954,7 @@ has one (`Target::gui`).
 32-bit top-down DIB section (`gdi32.dll`) selected into a memory DC: the
 runtime writes the pixels directly, GDI draws text into the same memory
 (`ExtTextOutW`, ClearType, Segoe UI with GDI's font linking for Chinese and
-other scripts), and `present` is one `BitBlt`. `@rt.wndproc` is the window
+other scripts). When a hardware Direct3D 11 device is available, `present` uploads the completed BGRA frame and submits a DXGI flip-model swap chain. GDI `BitBlt` remains the fallback. `@rt.wndproc` is the window
 procedure: its address goes to `RegisterClassExW` (`addr @rt.wndproc`; LIR
 functions already follow the Windows x64 convention, saving the registers
 they use), and Windows calls it from inside `DispatchMessageW`. It turns

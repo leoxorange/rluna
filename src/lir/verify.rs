@@ -206,6 +206,12 @@ fn verify_function(
                     }
                     want(Type::I64)?;
                 }
+                Op::CallPtr(p, args) => {
+                    expect(*p, Type::I64, "native function address")?;
+                    for arg in args {
+                        ty(*arg)?;
+                    }
+                }
                 Op::Call(callee, args) => {
                     let (params, ret) = sigs
                         .get(callee.as_str())

@@ -22,6 +22,8 @@ The targets are `macos-arm64` (Apple silicon Macs) and `windows-x64`. Without `-
 
 Use `--cpu=native` to optimize for the current CPU. The default build is portable within its target. See [numeric code generation](docs/compiler.md#numeric-code-generation) for SIMD, FMA and benchmark instructions.
 
+Build standalone scalar libraries with `--shared` and load native functions with `dyn_open` and `dyn_symbol`. See [dynamic libraries](docs/libraries.md) and the [examples](samples/dynamic/).
+
 Use `clock_us` for elapsed microseconds and `--profile` for function timings on stderr. Large independent Float maps use up to four tasks by default. Set `--threads=1` to compare serial execution.
 
 ### editor support

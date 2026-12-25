@@ -22,6 +22,8 @@ lunac hello.luna --emit=ast,ir,asm     # 同時輸出語法樹、中介表示（
 
 使用 `--cpu=native` 可針對目前的 CPU 產生機器碼。發佈程式時建議使用預設設定，以相容目標平台上的其他處理器。詳見 [SIMD、FMA 和效能測試](docs/compiler.md#numeric-code-generation)。
 
+使用 `--shared` 編譯獨立數值函式庫，透過 `dyn_open` 和 `dyn_symbol` 動態呼叫原生函式。詳見[動態函式庫及範例](docs/libraries.md)。
+
 用兩次 `clock_us` 的差值測量耗時（微秒）。編譯時加 `--profile` 可在程式正常結束後從標準錯誤讀取函式呼叫次數和耗時。大型獨立浮點陣列運算預設最多分成 4 個工作，可用 `--threads=1` 比較單一工作的效能。
 
 ### 編輯器支援

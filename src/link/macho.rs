@@ -201,6 +201,62 @@ fn segment_cmd(w: &mut Writer, s: &Segment) {
     }
 }
 
+/// dyld export trie. Edges contain one byte and child offsets are relative
+/// to the trie start. Offsets grow monotonically as ULEB encodings widen.
+fn export_trie(names: &[String], symbols: &HashMap<String, u64>) -> Result<Writer, String> {
+    #[derive(Default)]
+    struct Node {
+        addr: Option<u64>,
+        edges: std::collections::BTreeMap<u8, usize>,
+    }
+    if names.is_empty() {
+        return Ok(Writer::default());
+    }
+    let mut nodes = vec![Node::default()];
+    for name in names {
+        let mut at = 0;
+        for byte in std::iter::once(b'_').chain(name.bytes()) {
+            let next = nodes.len();
+            let child = *nodes[at].edges.entry(byte).or_insert(next);
+            if child == next {
+                nodes.push(Node::default());
+            }
+            at = child;
+        }
+        nodes[at].addr = Some(
+            *symbols
+                .get(name)
+                .ok_or_else(|| format!("missing export {name}"))?,
+        );
+    }
+    let mut offsets = vec![0; nodes.len()];
+    loop {
+        let mut w = Writer::default();
+        let mut changed = false;
+        for (idx, node) in nodes.iter().enumerate() {
+            changed |= offsets[idx] != w.len();
+            offsets[idx] = w.len();
+            let mut payload = Writer::default();
+            if let Some(addr) = node.addr {
+                payload.uleb(0);
+                payload.uleb(addr);
+            }
+            w.uleb(payload.len());
+            w.0.extend(payload.0);
+            w.u8(node.edges.len() as u8);
+            for (&b, &child) in &node.edges {
+                w.u8(b);
+                w.u8(0);
+                w.uleb(offsets[child]);
+            }
+        }
+        if !changed {
+            w.pad_to(8);
+            return Ok(w);
+        }
+    }
+}
+
 /// Link the code of an AArch64 module into an executable. `identifier`
 /// names the program in its code signature.
 pub fn link(
@@ -209,8 +265,36 @@ pub fn link(
     entry: &str,
     identifier: &str,
 ) -> Result<Image, String> {
+    link_image(module, code, Some(entry), identifier, &[])
+}
+
+/// A dylib is mapped at a slide chosen by dyld. No process entry point,
+/// page-zero reservation or program-only code-signature flags.
+pub fn library(
+    module: &Module,
+    code: &[CodeFunc],
+    identifier: &str,
+    exports: &[String],
+) -> Result<Image, String> {
+    link_image(module, code, None, identifier, exports)
+}
+
+fn link_image(
+    module: &Module,
+    code: &[CodeFunc],
+    entry: Option<&str>,
+    identifier: &str,
+    exports: &[String],
+) -> Result<Image, String> {
+    let shared = entry.is_none();
+    let text_base = if shared { 0 } else { TEXT_BASE };
+    let id = format!("@rpath/{identifier}.dylib");
     // Libraries and imported symbols, in order of first use.
     let mut libraries: Vec<String> = Vec::new();
+    if shared {
+        // Standard macOS runtime dependency, even for a leaf-only dylib.
+        libraries.push(install_name("libSystem"));
+    }
     let mut imports: Vec<Import> = Vec::new();
     let mut got_index: HashMap<String, usize> = HashMap::new();
     for e in &module.externs {
@@ -235,11 +319,16 @@ pub fn link(
     // Load commands. Their sizes are fixed, so the layout can be computed
     // before any of them is written.
     let dylib_sizes: Vec<u32> = libraries.iter().map(|l| str_cmd_size(24, l)).collect();
-    let dylinker_size = str_cmd_size(12, DYLD_PATH);
-    let ncmds = 4 + 8 + libraries.len() as u32;
+    let dylinker_size = if shared {
+        str_cmd_size(24, &id)
+    } else {
+        str_cmd_size(12, DYLD_PATH)
+    };
+    let ncmds = 4 + 8 + libraries.len() as u32 - if shared { 2 } else { 0 };
     let sizeofcmds = 72 + (72 + 80) + (72 + 2 * 80) + 72 // segments
         + 48 + 24 + 80 + dylinker_size + 24 + 24 + 24 + 16
-        + dylib_sizes.iter().sum::<u32>();
+        + dylib_sizes.iter().sum::<u32>()
+        - if shared { 72 + 24 } else { 0 };
     let header_size = 32 + sizeofcmds as u64;
 
     // __TEXT: headers, then code.
@@ -256,7 +345,7 @@ pub fn link(
     let text_size = align(text_off + text.len() as u64, PAGE);
 
     // __DATA: data objects, then the GOT.
-    let data_base = TEXT_BASE + text_size;
+    let data_base = text_base + text_size;
     let mut data = Vec::new();
     let mut data_offsets = HashMap::new();
     for d in &module.data {
@@ -276,7 +365,7 @@ pub fn link(
     // Resolve symbols and patch the code.
     let mut symbols: HashMap<String, u64> = HashMap::new();
     for (name, off) in &func_offsets {
-        symbols.insert(name.clone(), TEXT_BASE + text_off + off);
+        symbols.insert(name.clone(), text_base + text_off + off);
     }
     for (name, off) in &data_offsets {
         symbols.insert(name.clone(), data_base + off);
@@ -291,7 +380,7 @@ pub fn link(
                 .get(&r.symbol)
                 .ok_or_else(|| format!("undefined symbol `{}`", r.symbol))?;
             let at = (base as usize) + r.offset;
-            let pc = TEXT_BASE + text_off + at as u64;
+            let pc = text_base + text_off + at as u64;
             let mut word = u32::from_le_bytes(text[at..at + 4].try_into().unwrap());
             word |= match r.kind {
                 RelocKind::Branch26 => {
@@ -319,9 +408,13 @@ pub fn link(
             text[at..at + 4].copy_from_slice(&word.to_le_bytes());
         }
     }
-    let entry_addr = *symbols
-        .get(entry)
-        .ok_or_else(|| format!("entry point `{entry}` is not defined"))?;
+    let entry_addr = match entry {
+        Some(s) => *symbols
+            .get(s)
+            .ok_or_else(|| format!("entry point `{s}` is not defined"))?,
+        None => 0,
+    };
+    let trie = export_trie(exports, &symbols)?;
 
     // __LINKEDIT: bind opcodes, symbol table, indirect symbol table, strings.
     //
@@ -336,7 +429,7 @@ pub fn link(
         bind.0.extend_from_slice(imp.symbol.as_bytes());
         bind.u8(0);
         bind.u8(0x51); // BIND_OPCODE_SET_TYPE_IMM | BIND_TYPE_POINTER
-        bind.u8(0x70 | DATA_SEGMENT); // BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB
+        bind.u8(0x70 | (DATA_SEGMENT - u8::from(shared))); // BIND_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB
         bind.uleb(got_off + 8 * i as u64);
         bind.u8(0x90); // BIND_OPCODE_DO_BIND
     }
@@ -349,15 +442,19 @@ pub fn link(
     strings.0.extend_from_slice(b" \0");
     let mut symtab = Writer::default();
     let mut funcs: Vec<(&String, &u64)> = func_offsets.iter().collect();
-    funcs.sort_by_key(|(_, off)| **off);
+    funcs.sort_by_key(|(name, off)| (exports.binary_search(name).is_ok(), **off));
     for (name, off) in &funcs {
         symtab.u32(strings.len() as u32);
+        let public = exports.binary_search(name).is_ok();
+        if public {
+            strings.u8(b'_');
+        }
         strings.0.extend_from_slice(name.as_bytes());
         strings.u8(0);
-        symtab.u8(0x0E); // N_SECT
+        symtab.u8(0x0E | u8::from(public)); // N_SECT
         symtab.u8(1); // section 1: __text
         symtab.u16(0);
-        symtab.u64(TEXT_BASE + text_off + **off);
+        symtab.u64(text_base + text_off + **off);
     }
     for imp in &imports {
         symtab.u32(strings.len() as u32);
@@ -368,17 +465,19 @@ pub fn link(
         symtab.u16((imp.ordinal as u16) << 8); // library ordinal
         symtab.u64(0);
     }
-    let nlocal = funcs.len() as u32;
-    let nsyms = nlocal + imports.len() as u32;
+    let defined = funcs.len() as u32;
+    let nlocal = defined - exports.len() as u32;
+    let nsyms = defined + imports.len() as u32;
     let mut indirect = Writer::default();
     for i in 0..imports.len() as u32 {
-        indirect.u32(nlocal + i);
+        indirect.u32(defined + i);
     }
     strings.pad_to(8);
 
     let linkedit_off = text_size + data_size;
     let bind_off = linkedit_off;
-    let symtab_off = bind_off + bind.len();
+    let export_off = bind_off + bind.len();
+    let symtab_off = export_off + trie.len();
     let indirect_off = symtab_off + symtab.len();
     let strings_off = indirect_off + indirect.len();
     let sig_off = align(strings_off + strings.len(), 16);
@@ -402,7 +501,7 @@ pub fn link(
         Segment {
             name: "__PAGEZERO",
             vmaddr: 0,
-            vmsize: TEXT_BASE,
+            vmsize: text_base,
             fileoff: 0,
             filesize: 0,
             prot: 0,
@@ -410,14 +509,14 @@ pub fn link(
         },
         Segment {
             name: "__TEXT",
-            vmaddr: TEXT_BASE,
+            vmaddr: text_base,
             vmsize: text_size,
             fileoff: 0,
             filesize: text_size,
             prot: 5, // r-x
             sections: vec![Section {
                 name: "__text",
-                addr: TEXT_BASE + text_off,
+                addr: text_base + text_off,
                 size: text.len() as u64,
                 offset: text_off as u32,
                 align_log2: 4,
@@ -469,12 +568,12 @@ pub fn link(
     w.u32(0xFEED_FACF); // MH_MAGIC_64
     w.u32(0x0100_000C); // CPU_TYPE_ARM64
     w.u32(0); // CPU_SUBTYPE_ARM64_ALL
-    w.u32(2); // MH_EXECUTE
+    w.u32(if shared { 6 } else { 2 }); // MH_DYLIB or MH_EXECUTE
     w.u32(ncmds);
     w.u32(sizeofcmds);
-    w.u32(0x1 | 0x4 | 0x80 | 0x20_0000); // NOUNDEFS | DYLDLINK | TWOLEVEL | PIE
+    w.u32(0x1 | 0x4 | 0x80 | if shared { 0 } else { 0x20_0000 }); // NOUNDEFS | DYLDLINK | TWOLEVEL | PIE
     w.u32(0);
-    for s in &segments {
+    for s in &segments[usize::from(shared)..] {
         segment_cmd(&mut w, s);
     }
 
@@ -484,9 +583,11 @@ pub fn link(
     w.u32(0);
     w.u32(bind_off as u32);
     w.u32(bind.len() as u32);
-    for _ in 0..6 {
-        w.u32(0); // weak bind, lazy bind, export
-    }
+    for _ in 0..4 {
+        w.u32(0);
+    } // weak bind, lazy bind
+    w.u32(if shared { export_off as u32 } else { 0 });
+    w.u32(trie.len() as u32);
 
     w.u32(LC_SYMTAB);
     w.u32(24);
@@ -500,8 +601,8 @@ pub fn link(
     w.u32(0); // ilocalsym
     w.u32(nlocal);
     w.u32(nlocal); // iextdefsym
-    w.u32(0);
-    w.u32(nlocal); // iundefsym
+    w.u32(exports.len() as u32);
+    w.u32(defined); // iundefsym
     w.u32(imports.len() as u32);
     for _ in 0..6 {
         w.u32(0); // toc, module table, external references
@@ -513,10 +614,20 @@ pub fn link(
     }
 
     let start = w.0.len();
-    w.u32(LC_LOAD_DYLINKER);
-    w.u32(dylinker_size);
-    w.u32(12);
-    w.str_padded(DYLD_PATH, start, dylinker_size);
+    if shared {
+        w.u32(0xD); // LC_ID_DYLIB
+        w.u32(dylinker_size);
+        w.u32(24);
+        w.u32(0);
+        w.u32(0x10000);
+        w.u32(0x10000);
+        w.str_padded(&id, start, dylinker_size);
+    } else {
+        w.u32(LC_LOAD_DYLINKER);
+        w.u32(dylinker_size);
+        w.u32(12);
+        w.str_padded(DYLD_PATH, start, dylinker_size);
+    }
 
     w.u32(LC_UUID);
     w.u32(24);
@@ -529,10 +640,12 @@ pub fn link(
     w.u32(11 << 16); // sdk 11.0
     w.u32(0); // ntools
 
-    w.u32(LC_MAIN);
-    w.u32(24);
-    w.u64(entry_addr - TEXT_BASE); // file offset of the entry point
-    w.u64(0); // default stack size
+    if !shared {
+        w.u32(LC_MAIN);
+        w.u32(24);
+        w.u64(entry_addr - text_base); // file offset of the entry point
+        w.u64(0); // default stack size
+    }
 
     for (lib, &size) in libraries.iter().zip(&dylib_sizes) {
         let start = w.0.len();
@@ -558,6 +671,7 @@ pub fn link(
     w.0.extend_from_slice(&data);
     w.0.resize(linkedit_off as usize, 0);
     w.0.extend_from_slice(&bind.0);
+    w.0.extend_from_slice(&trie.0);
     w.0.extend_from_slice(&symtab.0);
     w.0.extend_from_slice(&indirect.0);
     w.0.extend_from_slice(&strings.0);
@@ -599,7 +713,7 @@ pub fn link(
     w.be64(0); // 64-bit code limit (unused)
     w.be64(0); // exec segment base
     w.be64(text_size); // exec segment limit
-    w.be64(1); // CS_EXECSEG_MAIN_BINARY
+    w.be64(u64::from(!shared)); // CS_EXECSEG_MAIN_BINARY
     w.0.extend_from_slice(identifier.as_bytes());
     w.u8(0);
     for h in &hashes {
@@ -609,7 +723,7 @@ pub fn link(
 
     let func_addrs = func_offsets
         .into_iter()
-        .map(|(k, v)| (k, TEXT_BASE + text_off + v))
+        .map(|(k, v)| (k, text_base + text_off + v))
         .collect();
     Ok(Image {
         bytes: w.0,

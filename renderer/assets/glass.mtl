@@ -1,0 +1,37 @@
+# 玻璃外壁与空气相接，内壁在水位以下只使用一层共享界面。
+newmtl Glass
+Kd 0.56 0.73 0.94
+Ks 0.95 0.95 0.99
+Ns 800
+Ni 1.516
+Tf 0.58275 0.71892 0.86071
+d 0.04
+illum 7
+#luna_finish fluted
+#luna_dispersion 0.005 0.007
+
+newmtl Water
+Kd 0.42 0.72 0.86
+Ks 1 1 1
+Ns 1000
+Ni 1.333
+Tf 0.95409 0.98118 0.98906
+d 0.02
+illum 7
+#luna_dispersion 0.003 0.004
+
+newmtl WetGlass
+Kd 0.52 0.68 0.82
+Ks 0.95 0.95 0.99
+Ni 1.516
+d 0.04
+illum 7
+#luna_boundary Glass Water
+#luna_finish fluted
+
+newmtl Ceramic
+Kd 0.383 0.426 0.418
+Ks 0.55 0.55 0.55
+Ns 32
+illum 2
+#luna_finish ceramic

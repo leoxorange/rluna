@@ -142,7 +142,7 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
     let mut max_block_args = 0usize;
     for b in &f.blocks {
         for inst in &b.insts {
-            if let Op::Call(_, args) = &inst.op {
+            if let Op::Call(_, args) | Op::CallPtr(_, args) = &inst.op {
                 let stack = classify(args.iter().map(|&a| f.value_ty(a)))
                     .iter()
                     .filter(|l| matches!(l, ArgLoc::Stack(_)))
@@ -714,7 +714,7 @@ impl<'a> Emitter<'a> {
             // A call: put each argument where the convention says, branch,
             // and fetch the result from x0/d0. Every value lives in memory,
             // so filling x0-x7 cannot clobber anything we still need.
-            Op::Call(callee, args) => {
+            Op::Call(_, args) | Op::CallPtr(_, args) => {
                 let locs = classify(args.iter().map(|&a| self.ty(a)));
                 for (&arg, loc) in args.iter().zip(&locs) {
                     match *loc {
@@ -730,11 +730,17 @@ impl<'a> Emitter<'a> {
                 // `bl`'s ±128 MiB reach. A library function may be anywhere
                 // in memory, so load its address from the GOT and branch to
                 // the register (`blr`).
-                if self.externs.contains_key(callee.as_str()) {
-                    self.a.load_symbol(X16, &import_symbol(callee));
-                    self.a.blr(X16);
-                } else {
-                    self.a.bl(callee);
+                match op {
+                    Op::CallPtr(ptr, _) => {
+                        self.ld(X16, *ptr);
+                        self.a.blr(X16);
+                    }
+                    Op::Call(name, _) if self.externs.contains_key(name.as_str()) => {
+                        self.a.load_symbol(X16, &import_symbol(name));
+                        self.a.blr(X16);
+                    }
+                    Op::Call(name, _) => self.a.bl(name),
+                    _ => unreachable!(),
                 }
                 if let Some(r) = d {
                     match self.ty(r) {

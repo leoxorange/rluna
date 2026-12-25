@@ -1,0 +1,82 @@
+# 设备纹理由 D3D11 创建并由 CUDA 注册。注销之后才能释放 COM 引用。
+release p =
+    dyn_write (p + 16) 0
+    dyn_write (p + 24) 0
+    resource = dyn_read (p + 8)
+    if resource != 0:
+        dyn_call (dyn_read (p + 72)) resource
+        dyn_write (p + 8) 0
+    tex = dyn_read p
+    if tex != 0:
+        dyn_call (dyn_read ((dyn_read tex) + 16)) tex
+        dyn_write p 0
+
+# 创建一个与交换链同尺寸的 BGRA8 纹理，保留注册以供多次映射。
+create lib p device w h =
+    register = dyn_symbol lib "cuGraphicsD3D11RegisterResource"
+    dyn_write (p + 40) (dyn_symbol lib "cuGraphicsMapResources")
+    dyn_write (p + 48) (dyn_symbol lib "cuGraphicsUnmapResources")
+    dyn_write (p + 56) (dyn_symbol lib "cuGraphicsSubResourceGetMappedArray")
+    dyn_write (p + 64) (dyn_symbol lib "cuMemcpy2DUnaligned_v2")
+    dyn_write (p + 72) (dyn_symbol lib "cuGraphicsUnregisterResource")
+    if register == 0:
+        ret false
+    loop i in [5..10]:
+        if dyn_read (p + i * 8) == 0:
+            ret false
+    desc = dyn_alloc 48
+    dyn_write32 desc w
+    dyn_write32 (desc + 4) h
+    dyn_write32 (desc + 8) 1
+    dyn_write32 (desc + 12) 1
+    dyn_write32 (desc + 16) 87
+    dyn_write32 (desc + 20) 1
+    dyn_write32 (desc + 32) 8
+    make = dyn_read ((dyn_read device) + 40)
+    result = dyn_call make device desc 0 p
+    dyn_free desc
+    if result % 4294967296 != 0:
+        ret false
+    status = dyn_call register (p + 8) (dyn_read p) 0
+    if status % 4294967296 != 0:
+        echo ("CUDA D3D11 registration error " + text (status % 4294967296))
+        ret false
+    dyn_write (p + 16) w
+    dyn_write (p + 24) h
+    true
+
+# 从线性显存复制到已映射的 CUDA 数组，解除映射后才交还给 D3D11。
+transfer p pixels w h =
+    slot = p + 8
+    if (dyn_call (dyn_read (p + 40)) 1 slot 0) % 4294967296 != 0:
+        ret false
+    desc = p + 80
+    # CUDA_MEMCPY2D 的源是 CUdeviceptr，目的为子资源 0 的 CUarray。
+    dyn_write (desc + 16) 2
+    dyn_write (desc + 32) pixels
+    dyn_write (desc + 48) (4 * w)
+    dyn_write (desc + 72) 3
+    dyn_write (desc + 112) (4 * w)
+    dyn_write (desc + 120) h
+    ok = (dyn_call (dyn_read (p + 56)) (desc + 96) (dyn_read slot) 0 0) % 4294967296 == 0
+    ok = ok && (dyn_call (dyn_read (p + 64)) desc) % 4294967296 == 0
+    unmapped = (dyn_call (dyn_read (p + 48)) 1 slot 0) % 4294967296 == 0
+    ok && unmapped
+
+# 仅当物理尺寸和输出一致时提交。设备不可用或不匹配时允许调用者回退。
+show @g win pixels w h =
+    p = g.state + 232
+    device = gui_d3d_device win
+    if device == 0 || dyn_read (p + 32) != 0 || w != gui_pixel_width win || h != gui_pixel_height win:
+        ret false
+    if dyn_read (p + 16) != w || dyn_read (p + 24) != h:
+        release p
+        if !create g.lib p device w h:
+            dyn_write (p + 32) 1
+            release p
+            ret false
+    if !transfer p pixels w h:
+        dyn_write (p + 32) 1
+        release p
+        ret false
+    gui_present_texture win (dyn_read p)

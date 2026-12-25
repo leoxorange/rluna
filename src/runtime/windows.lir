@@ -13,6 +13,34 @@ extern @kernel32.CreateThreadpoolWork(i64,i64,i64) -> i64
 extern @kernel32.SubmitThreadpoolWork(i64)
 extern @kernel32.WaitForThreadpoolWorkCallbacks(i64,i64)
 extern @kernel32.CloseThreadpoolWork(i64)
+extern @kernel32.LoadLibraryExW(i64,i64,i64) -> i64
+extern @kernel32.GetProcAddress(i64,i64) -> i64
+extern @kernel32.FreeLibrary(i64) -> i64
+
+; Only search the executable directory and System32 for bare DLL names.
+func @rt.dyn_open(%path: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %flags = iconst 2560
+  %count = alloca 8
+  %name = call i64 @rt.wide(%path, %count)
+  %lib = call i64 @kernel32.LoadLibraryExW(%name, %zero, %flags)
+  call void @rt.free(%name)
+  ret %lib
+}
+
+func @rt.dyn_lookup(%lib: i64, %name: i64) -> i64 {
+entry:
+  %p = call i64 @kernel32.GetProcAddress(%lib, %name)
+  ret %p
+}
+
+func @rt.dyn_release(%lib: i64) {
+entry:
+  %ok = call i64 @kernel32.FreeLibrary(%lib)
+  ret
+}
+
 extern @kernel32.GetStdHandle(i64) -> i64
 extern @kernel32.WriteFile(i64, i64, i64, i64, i64) -> i64
 extern @kernel32.ReadFile(i64, i64, i64, i64, i64) -> i64
@@ -342,7 +370,8 @@ entry:
 ; A window is a Win32 window (user32.dll) of the class "LunaWindow". Its
 ; pixels are a DIB section (gdi32.dll): a bitmap whose memory the program
 ; writes directly, selected into a memory device context so that GDI can
-; draw text into the very same pixels. Showing them is one BitBlt.
+; draw text into the very same pixels. DXGI presents them when available.
+; A failed hardware setup leaves the original GDI presentation path active.
 ;
 ; Windows calls @rt.wndproc for everything that happens to a window, from
 ; inside DispatchMessageW (or from its own loop while the user moves or
@@ -354,6 +383,8 @@ entry:
 ;   128 HWND     136 the memory DC     144 the DIB section
 ;   152 the bitmap the memory DC had at first (given back before deleting it)
 ;   160 a high surrogate waiting for its low half (WM_CHAR gives UTF-16)
+;   168 d3d11 module   176 swap chain   184 device   192 immediate context
+;   200 swap-chain dimensions   208 presentation in progress   216 external frame
 ;
 ; Key codes: the codes gui.lir lists are Windows' virtual-key codes, so
 ; they need no translation here.
@@ -616,6 +647,7 @@ undo:
   %deleted = call i64 @gdi32.DeleteDC(%dc)
   ret %zero
 show:
+  call void @rt.win_gpu_open(%win)
   %sw_show = iconst 5
   %shown = call i64 @user32.ShowWindow(%hwnd, %sw_show)
   ret %one
@@ -828,7 +860,14 @@ paint:
   %pdc = call i64 @user32.BeginPaint(%hwnd, %ps)
   %mdc = load i64 %win, 136
   %has_pixels = icmp ne %mdc, %zero
-  br %has_pixels, blit, end_paint
+  br %has_pixels, try_gpu, end_paint
+try_gpu:
+  ; DXGI retains the displayed frame. A CPU repaint would overwrite it.
+  %external = load i64 %win, 216
+  br %external, end_paint, cpu_frame
+cpu_frame:
+  %gpu = call i64 @rt.win_gpu_present(%win, %zero)
+  br %gpu, end_paint, blit
 blit:
   %pw = load i64 %win, 8
   %ph = load i64 %win, 16
@@ -1055,9 +1094,236 @@ done:
   ret
 }
 
+; Hardware presentation. D3D11 is optional. The CPU buffer remains the
+; authoritative canvas so that text, clipping and gui_pixel keep working.
+extern @kernel32.GetEnvironmentVariableW(i64,i64,i64) -> i64
+data @rt.w_soft = { bytes "L\0U\0N\0A\0_\0G\0U\0I\0_\0S\0O\0F\0T\0W\0A\0R\0E\0\0\0" }
+data @rt.w_d3d11 = { bytes "d\03\0d\01\01\0.\0d\0l\0l\0\0\0" }
+data @rt.s_create_swap = { bytes "D3D11CreateDeviceAndSwapChain\0" }
+data @rt.iid_texture2d = { bytes "\xf2\xaa\x15\x6f\x08\xd2\x89\x4e\x9a\xb4\x48\x95\x35\xd3\x4f\x9c" }
+
+; Request a hardware-only device and two BGRA flip-discard buffers.
+; Keep the D3D module loaded while any COM object from it is alive.
+func @rt.win_gpu_open(%win: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %opt = addr @rt.w_soft
+  %r = call i64 @kernel32.GetEnvironmentVariableW(%opt, %zero, %zero)
+  %value = call i64 @rt.win_lo32(%r)
+  %software = icmp ne %value, %zero
+  br %software, done, load
+load:
+  %system32 = iconst 2048
+  %dll = addr @rt.w_d3d11
+  %lib = call i64 @kernel32.LoadLibraryExW(%dll, %zero, %system32)
+  %missing = icmp eq %lib, %zero
+  br %missing, done, symbol
+symbol:
+  %name = addr @rt.s_create_swap
+  %create = call i64 @kernel32.GetProcAddress(%lib, %name)
+  %unavailable = icmp eq %create, %zero
+  br %unavailable, unload, setup
+setup:
+  %w = load i64 %win, 8
+  %h = load i64 %win, 16
+  %hwnd = load i64 %win, 128
+  %size = call i64 @rt.win_pack(%w, %h)
+  %upper_one = iconst 4294967296
+  %bgra = iconst 87
+  %usage = iconst 137438953472
+  %flip = iconst 17179869185
+  ; DXGI_SWAP_CHAIN_DESC, with 8-byte HWND alignment
+  %desc = alloca 72
+  store i64 %desc, 0, %size
+  store i64 %desc, 8, %upper_one
+  store i64 %desc, 16, %bgra
+  store i64 %desc, 24, %upper_one
+  store i64 %desc, 32, %usage
+  store i64 %desc, 40, %two
+  store i64 %desc, 48, %hwnd
+  store i64 %desc, 56, %flip
+  store i64 %desc, 64, %zero
+  %swap_out = alloca 8
+  %dev_out = alloca 8
+  %ctx_out = alloca 8
+  %sdk = iconst 7
+  %raw = callptr i64 %create(%zero, %one, %zero, %zero, %zero, %zero, %sdk, %desc, %swap_out, %dev_out, %zero, %ctx_out)
+  %hr = call i64 @rt.win_lo32(%raw)
+  %failed = icmp slt %hr, %zero
+  br %failed, unload, keep
+keep:
+  %swap = load i64 %swap_out, 0
+  %dev = load i64 %dev_out, 0
+  %ctx = load i64 %ctx_out, 0
+  store i64 %win, 168, %lib
+  store i64 %win, 176, %swap
+  store i64 %win, 184, %dev
+  store i64 %win, 192, %ctx
+  store i64 %win, 200, %size
+  jmp done
+unload:
+  %freed = call i64 @kernel32.FreeLibrary(%lib)
+  jmp done
+done:
+  ret
+}
+
+; IUnknown::Release is slot 2 of every D3D and DXGI interface.
+func @rt.com_release(%obj: i64) {
+entry:
+  %table = load i64 %obj, 0
+  %release = load i64 %table, 16
+  %refs = callptr i64 %release(%obj)
+  ret
+}
+
+; Stop callbacks from seeing the device before releasing its resources.
+func @rt.win_gpu_close(%win: i64, %final: i64) {
+entry:
+  %zero = iconst 0
+  %lib = load i64 %win, 168
+  %absent = icmp eq %lib, %zero
+  br %absent, done, close
+close:
+  %swap = load i64 %win, 176
+  %dev = load i64 %win, 184
+  %ctx = load i64 %win, 192
+  %released = icmp eq %swap, %zero
+  br %released, finish, detach
+detach:
+  store i64 %win, 176, %zero
+  store i64 %win, 184, %zero
+  store i64 %win, 192, %zero
+  call void @rt.com_release(%swap)
+  call void @rt.com_release(%ctx)
+  call void @rt.com_release(%dev)
+  jmp finish
+finish:
+  ; External textures must remain releasable after device loss.
+  br %final, unload, done
+unload:
+  store i64 %win, 168, %zero
+  %ok = call i64 @kernel32.FreeLibrary(%lib)
+  jmp done
+done:
+  ret
+}
+
+; Expose the active presentation path, including fallback after device loss.
+func @rt.gui_gpu_active(%win: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %swap = load i64 %win, 176
+  %active = icmp ne %swap, %zero
+  ret %active
+}
+
+; Borrow the device for creation of same-adapter textures.
+func @rt.gui_d3d_device(%win: i64) -> i64 {
+entry:
+  %device = load i64 %win, 184
+  ret %device
+}
+
+; The caller owns the matching single-sample BGRA8 source texture.
+func @rt.gui_present_texture(%win: i64, %source: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %missing = icmp eq %source, %zero
+  br %missing, invalid, submit
+invalid:
+  ret %zero
+submit:
+  %result = call i64 @rt.win_gpu_present(%win, %source)
+  ret %result
+}
+
+; No back-buffer reference survives Present, so a later resize can
+; safely replace both buffers. Never mix GDI and DXGI on a live chain.
+func @rt.win_gpu_present(%win: i64, %source: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %swap = load i64 %win, 176
+  %off = icmp eq %swap, %zero
+  br %off, fallback, check
+check:
+  %busy = load i64 %win, 208
+  br %busy, done, begin
+begin:
+  store i64 %win, 208, %one
+  %table = load i64 %swap, 0
+  %width = load i64 %win, 8
+  %height = load i64 %win, 16
+  %size = call i64 @rt.win_pack(%width, %height)
+  %previous = load i64 %win, 200
+  %match = icmp eq %size, %previous
+  br %match, acquire, resize
+resize:
+  %resize_fn = load i64 %table, 104
+  %resize_raw = callptr i64 %resize_fn(%swap, %zero, %width, %height, %zero, %zero)
+  %resize_hr = call i64 @rt.win_lo32(%resize_raw)
+  %lost = icmp slt %resize_hr, %zero
+  br %lost, fail, resized
+resized:
+  store i64 %win, 200, %size
+  jmp acquire
+acquire:
+  %get = load i64 %table, 72
+  %iid = addr @rt.iid_texture2d
+  %out = alloca 8
+  %get_raw = callptr i64 %get(%swap, %zero, %iid, %out)
+  %get_hr = call i64 @rt.win_lo32(%get_raw)
+  %bad = icmp slt %get_hr, %zero
+  br %bad, fail, upload
+upload:
+  %texture = load i64 %out, 0
+  %ctx = load i64 %win, 192
+  %vt = load i64 %ctx, 0
+  %external = icmp ne %source, %zero
+  store i64 %win, 216, %external
+  br %external, copy_gpu, copy_cpu
+copy_gpu:
+  ; ID3D11DeviceContext::CopyResource, slot 47.
+  %copy = load i64 %vt, 376
+  callptr void %copy(%ctx, %texture, %source)
+  jmp submit
+copy_cpu:
+  %update = load i64 %vt, 384
+  %pixels = load i64 %win, 0
+  %two = iconst 2
+  %pitch = shl %width, %two
+  callptr void %update(%ctx, %texture, %zero, %zero, %pixels, %pitch, %zero)
+  jmp submit
+submit:
+  call void @rt.com_release(%texture)
+  %present = load i64 %table, 64
+  %raw = callptr i64 %present(%swap, %zero, %zero)
+  %hr = call i64 @rt.win_lo32(%raw)
+  %failed = icmp slt %hr, %zero
+  br %failed, fail, success
+success:
+  store i64 %win, 208, %zero
+  jmp done
+done:
+  ret %one
+fail:
+  call void @rt.win_gpu_close(%win, %zero)
+  store i64 %win, 216, %zero
+  store i64 %win, 208, %zero
+  jmp fallback
+fallback:
+  ret %zero
+}
+
 func @rt.sys_window_present(%win: i64) {
 entry:
   %zero = iconst 0
+  %gpu = call i64 @rt.win_gpu_present(%win, %zero)
+  br %gpu, done, blit
+blit:
   %hwnd = load i64 %win, 128
   %dc = call i64 @user32.GetDC(%hwnd)
   %mdc = load i64 %win, 136
@@ -1066,11 +1332,15 @@ entry:
   %srccopy = iconst 13369376
   %blitted = call i64 @gdi32.BitBlt(%dc, %zero, %zero, %w, %h, %mdc, %zero, %zero, %srccopy)
   %released = call i64 @user32.ReleaseDC(%hwnd, %dc)
+  jmp done
+done:
   ret
 }
 
 func @rt.sys_window_close(%win: i64) {
 entry:
+  %final = iconst 1
+  call void @rt.win_gpu_close(%win, %final)
   %zero = iconst 0
   %hwnd = load i64 %win, 128
   %userdata = iconst -21

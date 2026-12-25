@@ -235,6 +235,8 @@ pub enum Op {
     /// Address of a data symbol or function.
     Addr(String),
     Call(String, Vec<Value>),
+    /// Indirect native ABI call. The pointer is separate from the arguments.
+    CallPtr(Value, Vec<Value>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -559,6 +561,9 @@ impl FunctionBuilder {
         self.push_val(Op::Addr(symbol.to_string()), Type::I64)
     }
 
+    pub fn call_ptr(&mut self, ptr: Value, args: Vec<Value>, ret: Option<Type>) -> Option<Value> {
+        self.push(Op::CallPtr(ptr, args), ret)
+    }
     pub fn call(&mut self, callee: &str, args: Vec<Value>, ret: Option<Type>) -> Option<Value> {
         self.push(Op::Call(callee.to_string(), args), ret)
     }

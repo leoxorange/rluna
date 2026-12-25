@@ -103,6 +103,168 @@ data @rt.s_index_has = { i64 9, bytes " (it has " }
 data @rt.s_index_end = { i64 1, bytes ")" }
 
 ; ---------------------------------------------------------------------------
+; Low-level dynamic linking. A failed lookup is a null address, never a
+; reason to bind an unrelated symbol in the process-wide namespace.
+data @rt.dyn_invalid = { i64 37, bytes "Invalid native address or buffer size" }
+func @rt.dyn_require(%p: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %bad = icmp eq %p, %zero
+  br %bad, fail, ready
+fail:
+  %msg = addr @rt.dyn_invalid
+  call void @rt.fatal(%msg)
+  unreachable
+ready:
+  ret %p
+}
+
+func @rt.dyn_symbol(%lib: i64, %name: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %missing = icmp eq %lib, %zero
+  br %missing, failed, lookup
+failed:
+  ret %zero
+lookup:
+  %c = call i64 @rt.cstr(%name)
+  %addr = call i64 @rt.dyn_lookup(%lib, %c)
+  call void @rt.free(%c)
+  ret %addr
+}
+
+func @rt.dyn_close(%lib: i64) {
+entry:
+  %zero = iconst 0
+  %missing = icmp eq %lib, %zero
+  br %missing, done, release
+release:
+  call void @rt.dyn_release(%lib)
+  jmp done
+done:
+  ret
+}
+
+; Allocate zeroed storage. Only dyn_alloc and dyn_cstr results may be
+; passed to dyn_free. Callers are responsible for pointer lifetimes.
+func @rt.dyn_alloc(%bytes: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %limit = iconst 1152921504606846976
+  %valid = icmp ult %bytes, %limit
+  %positive = icmp sgt %bytes, %zero
+  %ok = and %valid, %positive
+  br %ok, alloc, fail
+fail:
+  %msg = addr @rt.dyn_invalid
+  call void @rt.fatal(%msg)
+  unreachable
+alloc:
+  %p = call i64 @rt.alloc(%bytes)
+  jmp clear(%zero)
+clear(%i: i64):
+  %at = iadd %p, %i
+  store u8 %at, 0, %zero
+  %next = iadd %i, %one
+  %more = icmp ult %next, %bytes
+  br %more, clear(%next), done
+done:
+  ret %p
+}
+
+func @rt.dyn_free(%p: i64) {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  call void @rt.free(%ptr)
+  ret
+}
+
+func @rt.dyn_cstr(%s: i64) -> i64 {
+entry:
+  %p = call i64 @rt.cstr(%s)
+  ret %p
+}
+
+func @rt.dyn_text(%p: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  %s = call i64 @rt.str_from_cstr(%ptr)
+  ret %s
+}
+
+; Read exactly four bytes, including when the out parameter is at the
+; end of an allocation. Both supported hosts are little endian.
+func @rt.dyn_read32(%p: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  %b0 = load u8 %ptr, 0
+  %n0 = iconst 0
+  %v0 = shl %b0, %n0
+  %r0 = or %n0, %v0
+  %b1 = load u8 %ptr, 1
+  %n1 = iconst 8
+  %v1 = shl %b1, %n1
+  %r1 = or %r0, %v1
+  %b2 = load u8 %ptr, 2
+  %n2 = iconst 16
+  %v2 = shl %b2, %n2
+  %r2 = or %r1, %v2
+  %b3 = load u8 %ptr, 3
+  %n3 = iconst 24
+  %v3 = shl %b3, %n3
+  %r3 = or %r2, %v3
+  %bits = iconst 32
+  %high = shl %r3, %bits
+  %value = sar %high, %bits
+  ret %value
+}
+
+func @rt.dyn_write32(%p: i64, %v: i64) {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  %eight = iconst 8
+  %sixteen = iconst 16
+  %twentyfour = iconst 24
+  %b1 = shr %v, %eight
+  %b2 = shr %v, %sixteen
+  %b3 = shr %v, %twentyfour
+  store u8 %ptr, 0, %v
+  store u8 %ptr, 1, %b1
+  store u8 %ptr, 2, %b2
+  store u8 %ptr, 3, %b3
+  ret
+}
+
+func @rt.dyn_read(%p: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  %v = load i64 %ptr, 0
+  ret %v
+}
+
+func @rt.dyn_write(%p: i64, %v: i64) {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  store i64 %ptr, 0, %v
+  ret
+}
+
+func @rt.dyn_read_float(%p: i64) -> f64 {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  %v = load f64 %ptr, 0
+  ret %v
+}
+
+func @rt.dyn_write_float(%p: i64, %v: f64) {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  store f64 %ptr, 0, %v
+  ret
+}
+
+; ---------------------------------------------------------------------------
 ; Monotonic time. Keep the original clock API in milliseconds.
 ; ---------------------------------------------------------------------------
 

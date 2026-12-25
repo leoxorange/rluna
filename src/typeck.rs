@@ -509,6 +509,10 @@ struct Instance {
 }
 
 pub fn check(hir: &Hir) -> Result<Tir, Vec<Diagnostic>> {
+    check_roots(hir, &[(hir.main, Vec::new())])
+}
+
+pub(crate) fn check_roots(hir: &Hir, roots: &[(FuncId, Vec<Ty>)]) -> Result<Tir, Vec<Diagnostic>> {
     let mut tc = Checker {
         hir,
         instances: Vec::new(),
@@ -521,7 +525,10 @@ pub fn check(hir: &Hir) -> Result<Tir, Vec<Diagnostic>> {
     // Start from `main`: only code reachable from it is compiled. Calls found
     // while checking a body create new instances, which this same loop then
     // checks too (the `while` re-reads `instances.len()`).
-    let entry = tc.instantiate(hir.main, Vec::new());
+    let entries: Vec<_> = roots
+        .iter()
+        .map(|(id, tys)| tc.instantiate(*id, tys.clone()))
+        .collect();
 
     // The fixpoint loop: re-check every instance until no return type grows.
     // Each round uses the return types found by the previous one. Errors are
@@ -570,7 +577,7 @@ pub fn check(hir: &Hir) -> Result<Tir, Vec<Diagnostic>> {
         }
     }
 
-    Ok(tc.finish(entry))
+    Ok(tc.finish(entries))
 }
 
 struct Checker<'a> {
@@ -2944,9 +2951,9 @@ impl<'a> Checker<'a> {
     /// function level). Each instance gets a unique symbol, because
     /// `sum(int, int)` and `sum(float, int)` become two machine-code
     /// functions and the linker needs a distinct name for each.
-    fn finish(mut self, entry: InstId) -> Tir {
-        let mut order = vec![entry];
-        let mut index: HashMap<InstId, usize> = HashMap::from([(entry, 0)]);
+    fn finish(mut self, mut order: Vec<InstId>) -> Tir {
+        let mut index: HashMap<InstId, usize> =
+            order.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         let mut i = 0;
         while i < order.len() {
             let mut callees = Vec::new();

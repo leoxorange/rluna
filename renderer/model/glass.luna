@@ -1,0 +1,45 @@
+# 剖面在半径 r、高度 z 的平面内定义，沿竖轴旋转一周形成连续曲面。
+trail Point:
+    r :: Float
+    z :: Float
+
+# 创建旋转体的一个控制点，以杯子半径为单位，按参考图校正纵横比。
+p r z = Point {r = r, z = z * 0.927}
+
+# 相邻两段的单位切线相加，得到用于平滑法线的方向。
+tangent @profile i =
+    a = at profile (max 0 (i - 1))
+    b = at profile i
+    c = at profile (min (len profile - 1) (i + 1))
+    dr = b.r - a.r
+    dz = b.z - a.z
+    er = c.r - b.r
+    ez = c.z - b.z
+    l = max 0.000001 (sqrt (dr * dr + dz * dz))
+    h = max 0.000001 (sqrt (er * er + ez * ez))
+    p (dr / l + er / h) (dz / l + ez / h)
+
+# 每段记录首尾位置、切线、两侧介质和表面种类。0 为空气，1 为玻璃，2 为水。
+lathe @profile inside outside kind =
+    data = []
+    loop i in [1..len profile]:
+        a = at profile (i - 1)
+        b = at profile i
+        t = tangent profile (i - 1)
+        u = tangent profile i
+        data = data ++ [a.r, a.z, b.r, b.z, t.r, t.z, u.r, u.z, inside, outside, kind, 0.0]
+    data
+
+# 从杯底中心沿外壁走到圆唇，再沿内壁返回杯底。水面边缘略微上翘。
+profile =
+    outer = [p 0.0 0.038, p 0.285 0.038, p 0.345 0.034, p 0.405 0.013, p 0.448 0.003,
+             p 0.51 0.003, p 0.56 0.008, p 0.61 0.023, p 0.69 0.06, p 0.79 0.13,
+             p 0.88 0.23, p 0.933 0.34, p 0.971 0.50, p 1.016 0.83, p 1.049 1.14,
+             p 1.05 1.32, p 1.032 1.53, p 1.006 1.76, p 0.998 1.86, p 0.993 1.884,
+             p 0.984 1.896, p 0.967 1.90, p 0.943 1.896, p 0.93 1.885, p 0.926 1.86,
+             p 0.94 1.76, p 0.971 1.52, p 0.973 1.475]
+    inner = [p 0.973 1.475, p 0.984 1.31, p 0.984 1.16, p 0.946 0.84, p 0.884 0.55,
+             p 0.826 0.42, p 0.758 0.335, p 0.668 0.275, p 0.521 0.237, p 0.34 0.221,
+             p 0.0 0.221]
+    surface = [p 0.0 1.45, p 0.91 1.45, p 0.95 1.453, p 0.967 1.46, p 0.973 1.475]
+    lathe outer 1.0 0.0 1.0 ++ lathe inner 1.0 2.0 2.0 ++ lathe surface 2.0 0.0 3.0

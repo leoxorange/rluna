@@ -73,7 +73,7 @@ fn inline_leaves(m: &mut Module) {
                 && b.insts.iter().all(|i| match &i.op {
                     Op::Call(name, _) => name == "rt.alloc" && i.result == Some(v),
                     Op::Store(_, p, _, _) => *p == v,
-                    Op::Alloca(_) | Op::Kernel(_) | Op::FMap(_) => false,
+                    Op::Alloca(_) | Op::Kernel(_) | Op::FMap(_) | Op::CallPtr(..) => false,
                     _ => true,
                 })
         })
@@ -155,6 +155,7 @@ pub(crate) fn operands(op: &Op) -> Vec<Value> {
             .collect(),
         Op::Store(_, p, _, v) => vec![*p, *v],
         Op::Call(_, args) => args.clone(),
+        Op::CallPtr(p, args) => std::iter::once(*p).chain(args.iter().copied()).collect(),
     }
 }
 
@@ -171,9 +172,13 @@ pub(crate) fn operands(op: &Op) -> Vec<Value> {
 /// It must run on the complete module (program + runtime): only then is
 /// every possible caller known.
 pub fn remove_unreachable(m: &mut Module, root: &str) {
+    retain_roots(m, &[root]);
+}
+
+pub fn retain_roots(m: &mut Module, roots: &[&str]) {
     let funcs: HashMap<&str, &Function> = m.funcs.iter().map(|f| (f.name.as_str(), f)).collect();
-    let mut reached: HashSet<String> = HashSet::from([root.to_string()]);
-    let mut work = vec![root];
+    let mut reached: HashSet<String> = roots.iter().map(|s| s.to_string()).collect();
+    let mut work = roots.to_vec();
     while let Some(name) = work.pop() {
         let Some(f) = funcs.get(name) else {
             continue; // data or an import: nothing further to follow
@@ -202,7 +207,7 @@ pub fn remove_unreachable(m: &mut Module, root: &str) {
 fn has_side_effects(op: &Op) -> bool {
     matches!(
         op,
-        Op::Store(..) | Op::Call(..) | Op::FMap(_) | Op::Kernel(_)
+        Op::Store(..) | Op::Call(..) | Op::CallPtr(..) | Op::FMap(_) | Op::Kernel(_)
     )
 }
 

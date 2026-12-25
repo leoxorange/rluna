@@ -1,0 +1,89 @@
+| model/glass
+| model/mesh > m
+
+# 输出坐标或平滑法线。每个位置分配一个同号法线，材料分界可拥有不同法线。
+line @tag @v = tag + " " + text v.x + " " + text v.y + " " + text v.z + "\n"
+
+# 同一圆环的首尾使用同一索引，轴上的极点只输出一次。
+corner base j count =
+    n = text (base + (j % count))
+    " " + n + "//" + n
+
+# 成对拼接以避免每追加一行就复制整份 OBJ。
+assemble lines =
+    loop step in [0..infinite]:
+        if len lines < 2:
+            ret at lines 0
+        parts = []
+        loop i in [0..floor (len lines / 2)]:
+            parts = parts ++ [at lines (2 * i) + at lines (2 * i + 1)]
+        if len lines % 2 == 1:
+            parts = parts ++ [at lines (len lines - 1)]
+        lines = parts
+    ""
+
+# 将二维剖面逐圈旋转并缝合。水面的法线指向空气，因此需要反转绕序。
+export_scene sides =
+    data = glass.profile
+    lines = ["# Luna Still Life / Z up\nmtllib glass.mtl\n#luna_camera 0.45 0.752 1520 0.464 0.35\n#luna_sun 0.395 1.295 1.0 0.015\n#luna_studio\n"]
+    base = 1
+    prev = 0
+    count = 1
+    last = 0
+    loop i in [0..floor (len data / 12)]:
+        k = 12 * i
+        kind = round (at data (k + 10))
+        sign = 1.0
+        if kind == 3:
+            sign = -1.0
+        first = 1
+        if kind != last:
+            first = 0
+            tag = check kind:
+                1 -> "o Vessel\nusemtl Glass\n";
+                2 -> "o InnerWall\nusemtl WetGlass\n";
+                else -> "o WaterSurface\nusemtl Water\n"
+            lines = lines ++ [tag]
+        last = kind
+        loop end in [first..2]:
+            r = at data (k + 2 * end)
+            z = at data (k + 2 * end + 1)
+            dr = at data (k + 2 * end + 4)
+            dz = at data (k + 2 * end + 5)
+            n = sides
+            if r == 0.0:
+                n = 1
+            loop j in [0..n]:
+                a = j * 2.0 * PI / sides
+                x = m.cos a
+                y = m.sin a
+                normal = m.unit (m.vec (sign * dz * x) (sign * dz * y) (-sign * dr))
+                lines = lines ++ [line "v" (m.vec (r * x) (r * y) z), line "vn" normal]
+            if end == 1:
+                loop j in [0..sides]:
+                    a = corner prev j count
+                    b = corner prev (j + 1) count
+                    c = corner base (j + 1) n
+                    d = corner base j n
+                    if count == 1:
+                        b = ""
+                    if n == 1:
+                        d = ""
+                    if kind == 3:
+                        lines = lines ++ ["f" + a + d + c + b + "\n"]
+                    else:
+                        lines = lines ++ ["f" + a + b + c + d + "\n"]
+            prev = base
+            count = n
+            base = base + n
+    lines = lines ++ ["o Table\nusemtl Ceramic\n"]
+    loop v in [m.vec (-12.0) (-12.0) 0.0, m.vec 12.0 (-12.0) 0.0, m.vec 12.0 12.0 0.0, m.vec (-12.0) 12.0 0.0]:
+        lines = lines ++ [line "v" v, "vn 0 0 1\n"]
+    lines = lines ++ ["f -4//-4 -3//-3 -2//-2 -1//-1\n"]
+    assemble lines
+
+# 只在修改剖面后运行该工具，正常渲染直接读取磁盘上的 OBJ。
+main =
+    if !write_file "renderer/assets/glass.obj" (export_scene 160):
+        exit 1
+    echo "Saved renderer/assets/glass.obj"

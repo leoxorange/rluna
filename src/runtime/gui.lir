@@ -285,6 +285,32 @@ entry:
   ret
 }
 
+; Native producers use the physical BGRA surface. No ownership transfer.
+func @rt.gui_pixel_address(%win: i64) -> i64 {
+entry:
+  %addr = load i64 %win, 0
+  ret %addr
+}
+
+func @rt.gui_pixel_width(%win: i64) -> i64 {
+entry:
+  %width = load i64 %win, 8
+  ret %width
+}
+
+func @rt.gui_pixel_height(%win: i64) -> i64 {
+entry:
+  %height = load i64 %win, 16
+  ret %height
+}
+
+func @rt.gui_pixel_scale() -> i64 {
+entry:
+  %slot = addr @rt.gui_scale
+  %scale = load i64 %slot, 0
+  ret %scale
+}
+
 ; The size of the window, in logical pixels.
 func @rt.gui_width(%win: i64) -> i64 {
 entry:

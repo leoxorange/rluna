@@ -73,6 +73,10 @@ fn ret_repr(ty: Ty) -> Option<Type> {
 }
 
 pub fn lower(tir: &Tir) -> Module {
+    lower_project(tir, true)
+}
+
+pub(crate) fn lower_project(tir: &Tir, executable: bool) -> Module {
     let mut strings = Strings::default();
     let mut fns = TypeFns::default();
     fns.trails = tir.trails.clone();
@@ -88,20 +92,22 @@ pub fn lower(tir: &Tir) -> Module {
     // calls `@luna.main`, whatever symbol typeck gave `main`'s instance and
     // whatever `main` returns (its value is ignored).
     // Its result is dropped like any discarded value.
-    let main = &tir.funcs[tir.entry];
-    let mut b = FunctionBuilder::new(ENTRY, &[], None);
-    b.func.comment = Some("program entry: runs `main`".into());
-    let ret = if main.discard {
-        None
-    } else {
-        ret_repr(main.ret)
-    };
-    if let Some(v) = b.call(&main.symbol, Vec::new(), ret) {
-        fns.drop(&mut b, v, main.ret);
+    if executable {
+        let main = &tir.funcs[tir.entry];
+        let mut b = FunctionBuilder::new(ENTRY, &[], None);
+        b.func.comment = Some("program entry: runs `main`".into());
+        let ret = if main.discard {
+            None
+        } else {
+            ret_repr(main.ret)
+        };
+        if let Some(v) = b.call(&main.symbol, Vec::new(), ret) {
+            fns.drop(&mut b, v, main.ret);
+        }
+        b.ret(None);
+        module.funcs.push(b.finish());
+        module.funcs.push(out_hook(fns.captures));
     }
-    b.ret(None);
-    module.funcs.push(b.finish());
-    module.funcs.push(out_hook(fns.captures));
     fns.finish(&mut module);
 
     module.data = strings.data;
@@ -647,13 +653,20 @@ impl<'a> FnLower<'a> {
     /// string as its pointer, a maybe value as a box) and returns its
     /// result the same way.
     fn native(mut self, symbol: &str) -> lir::Function {
-        let args = (0..self.f.params.len()).map(|i| self.b.param(i)).collect();
+        let args: Vec<_> = (0..self.f.params.len()).map(|i| self.b.param(i)).collect();
         let ret = if self.f.discard {
             None
         } else {
             ret_repr(self.f.ret)
         };
         let result = match symbol {
+            "rt.dyn_call" | "rt.dyn_float" | "rt.dyn_void" => {
+                let target = self
+                    .b
+                    .call("rt.dyn_require", vec![args[0]], Some(Type::I64))
+                    .unwrap();
+                self.b.call_ptr(target, args[1..].to_vec(), ret)
+            }
             "rt.sqrt" => ret.map(|_| self.b.fsqrt(self.b.param(0))),
             "rt.gui_floor" => ret.map(|_| self.b.floor_int(self.b.param(0))),
             _ => self.b.call(symbol, args, ret),

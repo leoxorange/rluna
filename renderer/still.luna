@@ -1,0 +1,136 @@
+| model/glass
+| render/cuda > gpu
+| render/interop > dx
+| render/png
+
+# 静物和实时查看器共用驱动上下文、内核启动和显存清理逻辑。
+# 前 160 字节按 still.cu 的 Scene 布局传递，三个入口依次为光子、相机、输出。
+prepare @g side grid samples photons =
+    if g.lib == 0 || !gpu.context g:
+        ret false
+    code = gpu.device_code "still.ptx"
+    ready = check code:
+        void -> false;
+        else -> gpu.module_entries g code "photons" "camera" "finish"
+    if !ready:
+        ret false
+    p = g.state
+    model = glass.profile
+    dyn_write (p + 48) (floor (len model / 12))
+    dyn_write (p + 56) grid
+    dyn_write (p + 64) side
+    dyn_write (p + 72) samples
+    dyn_write (p + 96) photons
+    # 日光方向的水平分量、相机俯角正弦、目标高度、焦距、玻璃和水折射率。
+    dyn_write_float (p + 104) 0.395
+    dyn_write_float (p + 112) 1.295
+    dyn_write_float (p + 120) 0.45
+    dyn_write_float (p + 128) 0.752
+    dyn_write_float (p + 136) 1520.0
+    dyn_write_float (p + 144) 1.516
+    dyn_write_float (p + 152) 1.333
+    if !gpu.success (dyn_call g.alloc p (grid * grid * 12)) || !gpu.success (dyn_call g.alloc (p + 8) (side * side * 4)):
+        ret false
+    if !gpu.success (dyn_call g.alloc (p + 16) (side * side * 12)) || !gpu.success (dyn_call g.alloc (p + 24) (len model * 8)):
+        ret false
+    if !gpu.success (dyn_call g.clear (dyn_read p) 0 (grid * grid * 3)) || !gpu.success (dyn_call g.clear (dyn_read (p + 16)) 0 (side * side * 3)):
+        ret false
+    data = dyn_alloc (len model * 8)
+    loop i, v in @model:
+        dyn_write_float (data + i * 8) v
+    ok = gpu.success (dyn_call g.upload (dyn_read (p + 24)) data (len model * 8))
+    dyn_free data
+    ok
+
+# 依次投射光子和相机样本，按批提交并定期同步，方便定位驱动错误。
+trace @g side samples photons =
+    p = g.state
+    sync = dyn_symbol g.lib "cuCtxSynchronize"
+    if sync == 0:
+        ret false
+    loop pass in [0..2]:
+        total = photons
+        batch = 1048576
+        if pass == 1:
+            total = samples
+            batch = 4
+        start = 0
+        loop i in [0..infinite]:
+            n = min batch (total - start)
+            dyn_write (p + 80) n
+            dyn_write (p + 88) start
+            threads = n
+            if pass == 1:
+                threads = side * side
+            if !gpu.dispatch g (176 + pass * 8) (floor ((threads + 127) / 128)) 128:
+                ret false
+            start = start + n
+            if i % 8 == 0 || start == total:
+                if !gpu.success (dyn_call sync):
+                    ret false
+            if start == total:
+                over
+        echo ("Pass " + text (pass + 1) + " complete, samples " + text total)
+    dyn_write (p + 80) 0
+    gpu.dispatch g 192 (floor ((side * side + 127) / 128)) 128
+
+# 保留高分辨率成图，仅在预览窗口尺寸变化时缩放并写入共享纹理。
+display @g @w =
+    p = g.state
+    width = gui_pixel_width w.id
+    height = gui_pixel_height w.id
+    if !gpu.reserve g 32 208 (width * height * 4):
+        ret false
+    dyn_write (p + 80) width
+    dyn_write (p + 88) height
+    if !gpu.dispatch g 192 (floor ((width * height + 127) / 128)) 128:
+        ret false
+    dx.show g w.id (dyn_read (p + 32)) width height
+
+# 预览不重跑光线追踪。退出时在窗口和设备还存活的情况下注销纹理。
+preview @g =
+    w = open_window "Luna / Still" 658 658
+    ok = display g w
+    if ok:
+        echo "CUDA -> D3D11 shared texture"
+        if !contains args "--check-dx":
+            loop i in [0..infinite]:
+                event = next_event w (-1)
+                if event.kind == "close" || (event.kind == "key_down" && event.key == "escape"):
+                    over
+                if event.kind == "resize":
+                    ok = display g w
+                    if !ok:
+                        over
+    dx.release (g.state + 232)
+    close_window w
+    ok
+
+# 仅为写文件回读一次。预览始终读取原始显存中的图像。
+render @g side grid samples photons @path =
+    if !prepare g side grid samples photons || !trace g side samples photons:
+        ret false
+    data = dyn_alloc (side * side * 4)
+    ok = gpu.success (dyn_call g.download data (dyn_read (g.state + 8)) (side * side * 4))
+    ok = ok && png.save path data side
+    dyn_free data
+    if ok:
+        echo ("Saved " + path)
+        if contains args "--preview" || contains args "--check-dx":
+            ok = preview g
+    ok
+
+# 草稿用于检查构图，默认以参考图两倍边长离线采样。
+main =
+    start = clock
+    g = gpu.session true
+    ok = false
+    if contains args "--draft":
+        ok = render g 658 1024 64 50331648 "target/glass-test.png"
+    else:
+        ok = render g 1316 2048 768 1610612736 "renderer/glass.png"
+    gpu.close g
+    echo (text (clock - start) + " ms")
+    if !ok:
+        echo "Still render failed. Check CUDA, PTX, output path and optional D3D11 preview."
+        exit 1

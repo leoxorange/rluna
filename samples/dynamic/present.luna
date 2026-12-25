@@ -1,0 +1,9 @@
+# 显示一帧并输出是否启用了 GPU 显示，切换软件回退时可用于对照。
+main =
+    w = open_window "Luna presentation" 360 240
+    c = canvas_of w
+    c.fill (rgb 17 32 48)
+    c.rect 24 24 312 192 (rgb 59 177 166)
+    present w
+    echo (gui_gpu_active w.id)
+    close_window w

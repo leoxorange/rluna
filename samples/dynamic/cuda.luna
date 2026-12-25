@@ -1,0 +1,77 @@
+# CUDA 的 CUresult 为 32 位，只检查返回寄存器低 32 位。
+success status = (status % 4294967296) == 0
+
+# 用 CUDA 驱动分配显存、写入 1025 个 32 位整数，再读回主机逐个验证。
+# 只有调用方知道这些地址的类型，必须按驱动声明传参并配对释放。
+test_memory lib id =
+    retain = dyn_symbol lib "cuDevicePrimaryCtxRetain"
+    release = dyn_symbol lib "cuDevicePrimaryCtxRelease_v2"
+    current = dyn_symbol lib "cuCtxSetCurrent"
+    alloc = dyn_symbol lib "cuMemAlloc_v2"
+    free_mem = dyn_symbol lib "cuMemFree_v2"
+    fill = dyn_symbol lib "cuMemsetD32_v2"
+    download = dyn_symbol lib "cuMemcpyDtoH_v2"
+    if retain == 0 || release == 0 || current == 0 || alloc == 0 || free_mem == 0 || fill == 0 || download == 0:
+        ret false
+    n = 1025
+    bytes = n * 4
+    slot = dyn_alloc 8
+    ok = false
+    if success (dyn_call retain slot id):
+        context = dyn_read slot
+        if success (dyn_call current context):
+            if success (dyn_call alloc slot bytes):
+                device_ptr = dyn_read slot
+                host = dyn_alloc bytes
+                if success (dyn_call fill device_ptr 12345 n) && success (dyn_call download host device_ptr bytes):
+                    ok = true
+                    loop j in [0..n]:
+                        if dyn_read32 (host + j * 4) != 12345:
+                            ok = false
+                            over
+                dyn_free host
+                if !success (dyn_call free_mem device_ptr):
+                    ok = false
+            if !success (dyn_call current 0):
+                ok = false
+        if !success (dyn_call release id):
+            ok = false
+    dyn_free slot
+    ok
+
+# 用普通动态库接口查询驱动和显卡。缺少驱动时程序仍可启动。
+inspect @lib =
+    init = dyn_symbol lib "cuInit"
+    version = dyn_symbol lib "cuDriverGetVersion"
+    count = dyn_symbol lib "cuDeviceGetCount"
+    device = dyn_symbol lib "cuDeviceGet"
+    name = dyn_symbol lib "cuDeviceGetName"
+    if init == 0 || version == 0 || count == 0 || device == 0 || name == 0:
+        echo "CUDA exports unavailable"
+        ret
+    if !success (dyn_call init 0):
+        echo "CUDA initialization failed"
+        ret
+    number = dyn_alloc 4
+    if success (dyn_call version number):
+        echo ("CUDA Driver API " + text (dyn_read32 number))
+    if success (dyn_call count number):
+        n = dyn_read32 number
+        buffer = dyn_alloc 256
+        loop i in [0..n]:
+            if success (dyn_call device number i):
+                id = dyn_read32 number
+                if success (dyn_call name buffer 256 id):
+                    echo dyn_text buffer
+                echo ("GPU memory check: " + text (test_memory lib id))
+        dyn_free buffer
+    dyn_free number
+
+# 库句柄由调用方持有，所有函数调用结束后释放。
+main =
+    lib = dyn_open "nvcuda.dll"
+    if lib == 0:
+        echo "CUDA driver unavailable"
+        ret
+    inspect lib
+    dyn_close lib

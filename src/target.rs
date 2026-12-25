@@ -11,6 +11,23 @@ pub enum Target {
     MacosArm64,
 }
 
+/// A library can use a platform ABI without needing the process runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryTarget {
+    Native(Target),
+    LinuxX64,
+}
+
+impl LibraryTarget {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Native(Target::WindowsX64) => "dll",
+            Self::Native(Target::MacosArm64) => "dylib",
+            Self::LinuxX64 => "so",
+        }
+    }
+}
+
 impl Target {
     pub const ALL: [Target; 2] = [Target::WindowsX64, Target::MacosArm64];
 

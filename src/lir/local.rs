@@ -45,6 +45,10 @@ pub fn map_op(op: &mut Op, mut remap: impl FnMut(Value) -> Value) {
                 change(b);
             }
         }
+        Op::CallPtr(p, args) => {
+            change(p);
+            args.iter_mut().for_each(change);
+        }
         Op::Call(_, args) => args.iter_mut().for_each(change),
         Op::Iconst(_) | Op::Fconst(_) | Op::Alloca(_) | Op::Addr(_) => {}
     }
@@ -110,7 +114,7 @@ pub fn promote(m: &mut Module) {
             && f.params.len() == 1
             && f.blocks.iter().flat_map(|b| &b.insts).all(|i| match &i.op {
                 Op::Call(name, args) => name == "rt.free" && args == &f.blocks[0].params,
-                Op::Store(..) | Op::FMap(_) | Op::Kernel(_) => false,
+                Op::Store(..) | Op::CallPtr(..) | Op::FMap(_) | Op::Kernel(_) => false,
                 _ => true,
             })
         {

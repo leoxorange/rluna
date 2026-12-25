@@ -1,0 +1,154 @@
+| model/mesh > m
+| model/mtl
+
+# 读取 v、v/vt、v//vn 和 v/vt/vn 中的位置索引。负数从当前顶点表末尾倒数。
+position @word count =
+    token = at (split word "/") 0
+    if len token > 11:
+        ret -1
+    idx = to_int token
+    check idx:
+        void -> -1;
+        else -> check idx < 0:
+            true -> count + idx;
+            false -> idx - 1
+
+# 通过包围盒中心平移并统一缩放，用同一套相机参数容纳不同单位的模型。
+fit @vertices =
+    first = at vertices 0
+    x0 = first.x
+    x1 = first.x
+    y0 = first.y
+    y1 = first.y
+    z0 = first.z
+    z1 = first.z
+    loop v in @vertices:
+        x0 = min x0 v.x
+        x1 = max x1 v.x
+        y0 = min y0 v.y
+        y1 = max y1 v.y
+        z0 = min z0 v.z
+        z1 = max z1 v.z
+    center = m.vec ((x0 + x1) * 0.5) ((y0 + y1) * 0.5) ((z0 + z1) * 0.5)
+    radius2 = 0.0
+    loop v in @vertices:
+        p = m.sub v center
+        radius2 = max radius2 (m.dot p p)
+    if radius2 == 0.0:
+        ret []
+    scale = 3.5 / sqrt radius2
+    [m.vec ((v.x - center.x) * scale) ((v.y - center.y) * scale) ((v.z - center.z) * scale) | v in @vertices]
+
+# 角点可单独使用相对法线索引，缺失法线时保留面法线。
+normal @word count =
+    parts = split word "/"
+    if len parts < 3 || at parts 2 == "" || count == 0:
+        ret -1
+    k = position (at parts 2) count
+    if k < 0 || k >= count:
+        ret -2
+    k
+
+# 读取 OBJ 几何、法线与材质组。查看器统一适配窗口，离线摄影场景保留原始坐标。
+decode @source @directory offline =
+    vertices = []
+    normals = []
+    faces = []
+    materials = []
+    selected = 0
+    camera = []
+    sun = []
+    studio = false
+    loop i, line in split source "\n":
+        words = mtl.tokens line
+        n = len words
+        if n > 0:
+            kind = at words 0
+            if kind == "luna_camera":
+                camera = mtl.values words 5
+                if len camera != 5 || abs (at camera 0) >= 1.0 || at camera 2 <= 0.0:
+                    echo "OBJ: invalid camera"
+                    ret void
+            if kind == "luna_sun":
+                sun = mtl.values words 4
+                if len sun != 4 || at sun 2 < 0.0 || at sun 3 < 0.0:
+                    echo "OBJ: invalid sunlight"
+                    ret void
+            if kind == "luna_studio":
+                studio = true
+            if kind == "mtllib" && n > 1:
+                file = join (slice words 1 n) " "
+                lib = read_file (directory + file)
+                materials = check lib:
+                    void -> ret echo ("Cannot read material library: " + directory + file);
+                    else -> materials ++ mtl.parse lib
+            if kind == "usemtl":
+                name = join (slice words 1 n) " "
+                selected = mtl.find materials name
+                if selected == 0:
+                    echo ("OBJ: using default material for " + name)
+            if kind == "v" || kind == "vn":
+                xyz = mtl.values words 3
+                if len xyz != 3:
+                    echo ("OBJ: invalid coordinate at line " + text (i + 1))
+                    ret void
+                point = m.vec (at xyz 0) (at xyz 1) (at xyz 2)
+                if kind == "vn":
+                    normals = normals ++ [m.unit point]
+                else:
+                    vertices = vertices ++ [point]
+            if kind == "f":
+                if n < 4:
+                    echo ("OBJ: incomplete face at line " + text (i + 1))
+                    ret void
+                first = 0
+                prev = 0
+                first_n = -1
+                prev_n = -1
+                loop j in [1..n]:
+                    k = position (at words j) (len vertices)
+                    vn = normal (at words j) (len normals)
+                    if k < 0 || k >= len vertices || vn == -2:
+                        echo ("OBJ: invalid vertex or normal index at line " + text (i + 1))
+                        ret void
+                    if j == 1:
+                        first = k
+                        first_n = vn
+                    if j >= 3:
+                        faces = faces ++ [m.Face {a = first, b = prev, c = k, na = first_n, nb = prev_n, nc = vn, tint = 0.5, material = selected}]
+                    prev = k
+                    prev_n = vn
+    if len vertices == 0 || len faces == 0:
+        echo "OBJ: expected vertices and faces"
+        ret void
+    if !offline || len camera == 0:
+        points = fit vertices
+        if len points == 0:
+            echo "OBJ: zero extent"
+            ret void
+        vertices = points
+        if offline:
+            # 普通 OBJ 默认为 Y 向上。相机朝向负 Y，桌面使用 Z 向上。
+            vertices = [m.vec (v.x * 0.46) (v.z * 0.46) (v.y * 0.46) | v in @vertices]
+            normals = [m.vec v.x v.z v.y | v in @normals]
+    m.Mesh {vertices = vertices, faces = faces, normals = normals, materials = materials, camera = camera, sun = sun, studio = studio, two_sided = true}
+
+# 保留字符串解析入口，便于不依赖文件的几何测试。
+parse @source = decode source "" false
+
+# 相对路径从 OBJ 所在目录解析，避免受当前工作目录影响。
+read_model @path offline =
+    end = 0
+    loop i, c in @path:
+        if c == "\\" || c == "/":
+            end = i + 1
+    source = read_file path
+    check source:
+        void -> echo ("Cannot read model: " + path);
+        else -> decode source (slice path 0 end) offline
+
+# 查看器和离线入口共享解码器，仅坐标适配方式不同。
+load @path = read_model path false
+
+# 读取静态场景并保留带相机的 OBJ 世界坐标。
+scene @path = read_model path true

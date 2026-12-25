@@ -1,0 +1,2 @@
+main =
+    echo (dyn_call 0 1)

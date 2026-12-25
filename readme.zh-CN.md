@@ -24,6 +24,8 @@ lunac hello.luna --emit=ast,ir,asm     # 同时输出语法树、中间表示（
 
 用两次 `clock_us` 的差值测量耗时（微秒）。编译时加 `--profile` 可在程序正常退出后从标准错误读取函数调用次数和耗时。大型独立浮点数组运算默认最多分为 4 个任务，可用 `--threads=1` 对照单任务性能。
 
+用 `--shared` 将独立的数值函数编译成 `.dll`、`.dylib` 或 `.so`，用 `dyn_open` 和 `dyn_symbol` 动态调用原生库。详见[动态库、CUDA 驱动示例与 GUI 显示](docs/libraries.md)。
+
 ### 编辑器支持
 
 `editors/vscode` 是一个 Visual Studio Code 扩展，可以为 luna 代码提供语法高亮。使用时，在这个仓库的根目录把它链接到 VS Code 的扩展文件夹，然后重新加载 VS Code（Windows 和其他方式见 `editors/vscode/README.md`）：

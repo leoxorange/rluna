@@ -747,7 +747,7 @@ impl Parser {
                 }
                 "alloca" => (Op::Alloca(self.int()? as u32), Some(Type::I64)),
                 "addr" => (Op::Addr(self.global()?), Some(Type::I64)),
-                "call" => {
+                "call" | "callptr" => {
                     let ty = match self.word()?.as_str() {
                         "i64" => Some(Type::I64),
                         "f64" => Some(Type::F64),
@@ -757,9 +757,15 @@ impl Parser {
                                 .error(&format!("expected the call's result type, found `{w}`")));
                         }
                     };
-                    let callee = self.global()?;
+                    let mut op = if opcode == "callptr" {
+                        Op::CallPtr(self.operand(st)?, Vec::new())
+                    } else {
+                        Op::Call(self.global()?, Vec::new())
+                    };
+                    let (Op::Call(_, args) | Op::CallPtr(_, args)) = &mut op else {
+                        unreachable!()
+                    };
                     self.punct('(')?;
-                    let mut args = Vec::new();
                     if !self.eat_punct(')') {
                         loop {
                             args.push(self.operand(st)?);
@@ -769,7 +775,7 @@ impl Parser {
                             self.punct(',')?;
                         }
                     }
-                    (Op::Call(callee, args), ty)
+                    (op, ty)
                 }
                 _ => return Err(self.error(&format!("unknown instruction `{opcode}`"))),
             };

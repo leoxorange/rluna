@@ -15,6 +15,7 @@
 //! Usually a separate program (`ld`, `link.exe`) does this. Here the input
 //! is always one whole program, so a small built-in linker is enough.
 
+pub mod elf;
 pub mod macho;
 pub mod pe;
 mod sha256;

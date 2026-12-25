@@ -1017,6 +1017,14 @@ pub fn resolve_files(
     program: &ast::Program,
     files: &[FileNames],
 ) -> Result<(Hir, Vec<Diagnostic>), Vec<Diagnostic>> {
+    resolve_project(program, files, false)
+}
+
+pub(crate) fn resolve_project(
+    program: &ast::Program,
+    files: &[FileNames],
+    shared: bool,
+) -> Result<(Hir, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
 
@@ -1732,6 +1740,7 @@ pub fn resolve_files(
         .and_then(|g| g.iter().copied().find(|&f| funcs[f].params.is_empty()));
     let main = match main {
         Some(m) => m,
+        None if shared => 0, // Library type checking starts from the export list.
         None => {
             let span = program
                 .defs

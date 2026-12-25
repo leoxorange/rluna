@@ -705,7 +705,11 @@ impl Asm {
         self.note(s, format!("call {symbol}"));
     }
 
-    /// call [rip + slot] (through an import address table entry)
+    /// Indirect call through a function pointer in RAX.
+    pub fn call_rax(&mut self) {
+        self.encoded(&[0xff, 0xd0], "call rax".into());
+    }
+    /// call [rip + slot] through an import address table entry.
     pub fn call_indirect(&mut self, slot_symbol: &str) {
         let s = self.code.len();
         self.byte(0xFF);

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use rluna::codegen::{Cpu, Simd};
 use rluna::diag::SourceFile;
 use rluna::driver::{self, Input};
-use rluna::target::Target;
+use rluna::target::{LibraryTarget, Target};
 
 const USAGE: &str = "\
 Usage: lunac <file.luna | file.lir> [options] [-- <program arguments>]
@@ -17,6 +17,9 @@ Options:
   --target=<name>   Compile for another system (default: this one):
                       macos-arm64   Apple silicon Mac (Mach-O)
                       windows-x64   64-bit Windows (PE .exe)
+                      linux-x64     ELF shared libraries only
+  --shared          Build a scalar C ABI library (.dll, .dylib, .so)
+  --export=<names>  Comma-separated public functions (default all typed functions)
   --cpu=<mode>      generic (default SSE2/NEON), scalar, or native
   --features=<set>  x64 target avx2 or avx512f, optionally followed by ,fma
   --threads=<n>     Map and depth tasks (1..16, default 4, 1 runs serially)
@@ -41,6 +44,9 @@ struct Options {
     output: Option<PathBuf>,
     target: Target,
     cpu: Cpu,
+    shared: bool,
+    library_target: LibraryTarget,
+    exports: Vec<String>,
     profile: bool,
     threads: usize,
     emit_ast: bool,
@@ -62,6 +68,9 @@ fn parse_args() -> Result<Option<Options>, String> {
         output: None,
         target: Target::default(),
         cpu: Cpu::default(),
+        shared: false,
+        library_target: LibraryTarget::Native(Target::default()),
+        exports: Vec::new(),
         profile: false,
         threads: 4,
         emit_ast: false,
@@ -90,6 +99,10 @@ fn parse_args() -> Result<Option<Options>, String> {
                     .filter(|n| (1..=16).contains(n))
                     .ok_or("--threads requires 1..16")?
             }
+            "--shared" => opts.shared = true,
+            _ if arg.starts_with("--export=") => opts
+                .exports
+                .extend(arg["--export=".len()..].split(',').map(str::to_owned)),
             "--profile" => opts.profile = true,
             "--fast-math" => fast = true,
             _ if arg.starts_with("--cpu=") || arg.starts_with("--features=") => {
@@ -108,8 +121,13 @@ fn parse_args() -> Result<Option<Options>, String> {
             }
             _ if arg.starts_with("--target=") => {
                 let name = &arg["--target=".len()..];
-                opts.target =
-                    Target::from_name(name).ok_or_else(|| format!("unknown target `{name}`"))?;
+                opts.library_target = if name == "linux-x64" {
+                    LibraryTarget::LinuxX64
+                } else {
+                    opts.target = Target::from_name(name)
+                        .ok_or_else(|| format!("unknown target `{name}`"))?;
+                    LibraryTarget::Native(opts.target)
+                };
             }
             _ if arg.starts_with("--emit=") => {
                 for kind in arg["--emit=".len()..].split(',') {
@@ -131,16 +149,33 @@ fn parse_args() -> Result<Option<Options>, String> {
         }
     }
     opts.input = input.ok_or("no input file")?;
+    if !opts.shared && (opts.library_target == LibraryTarget::LinuxX64 || !opts.exports.is_empty())
+    {
+        return Err("--target=linux-x64 and --export require --shared".into());
+    }
+    if opts.shared
+        && (opts.run || opts.profile || opts.input.extension().is_some_and(|e| e == "lir"))
+    {
+        return Err(
+            "--shared requires Luna source and cannot be combined with -r or --profile".into(),
+        );
+    }
     opts.cpu = match cpu_mode.as_deref() {
         None | Some("--cpu=generic") => Cpu {
             simd: Simd::Baseline,
-            contract: fast && opts.target == Target::MacosArm64,
+            contract: fast && opts.library_target == LibraryTarget::Native(Target::MacosArm64),
         },
         Some("--cpu=scalar") => Cpu {
             simd: Simd::Scalar,
             contract: false,
         },
-        Some("--cpu=native") if Target::host() == Some(opts.target) => Cpu::native(fast),
+        Some("--cpu=native")
+            if Target::host().map(LibraryTarget::Native) == Some(opts.library_target)
+                || (opts.library_target == LibraryTarget::LinuxX64
+                    && cfg!(all(target_os = "linux", target_arch = "x86_64"))) =>
+        {
+            Cpu::native(fast)
+        }
         Some("--cpu=native") => return Err("--cpu=native requires the host target".into()),
         Some(mode) => {
             let features = mode
@@ -183,10 +218,15 @@ fn run() -> Result<ExitCode, String> {
     };
     let text = std::fs::read_to_string(&opts.input)
         .map_err(|e| format!("cannot read {}: {e}", opts.input.display()))?;
+    let extension = if opts.shared {
+        opts.library_target.extension()
+    } else {
+        opts.target.exe_extension()
+    };
     let output = opts
         .output
         .clone()
-        .unwrap_or_else(|| opts.input.with_extension(opts.target.exe_extension()));
+        .unwrap_or_else(|| opts.input.with_extension(extension));
     if output == opts.input {
         return Err(format!(
             "the executable would overwrite {}; choose another name with -o",
@@ -221,7 +261,12 @@ fn run() -> Result<ExitCode, String> {
         files: Some(&load),
         console: opts.console || opts.profile,
     };
-    let artifacts = match driver::compile(input, &compile_opts) {
+    let compiled = if opts.shared {
+        driver::compile_library(&source, &compile_opts, &opts.exports, opts.library_target)
+    } else {
+        driver::compile(input, &compile_opts)
+    };
+    let artifacts = match compiled {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{}", e.message.trim_end());

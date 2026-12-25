@@ -172,7 +172,25 @@ main =
   `[first, last)`. At local column `x`, the largest positive `q + x * dx`
   wins, with ties going to the earliest span. Uncovered pixels retain
   their color. The call respects window clipping and joins all workers
-  before returning. See the [software renderer](../renderer/README.en.md).
+  before returning. See the [CPU renderer](../renderer/render/cpu.luna).
+- `gui_pixel_address w.id` borrows the writable physical pixel buffer
+  for synchronous native image producers. On Windows this is tightly
+  packed, top-down BGRA, with four bytes per pixel. Use
+  `gui_pixel_width w.id` and `gui_pixel_height w.id` for its extent and
+  `gui_pixel_scale` for the DPI scale in percent. This unsafe interface
+  bypasses clipping. Finish all writes before `present` or event processing.
+  Never free the pointer or retain it across events, resizing or closing.
+- On Windows, `gui_d3d_device w.id` borrows the current D3D11 device.
+  `gui_present_texture w.id texture` submits a single-sample BGRA8
+  texture on that device with the window's physical dimensions.
+  Finish external writes and unmap the texture before submission.
+  Release owned textures before closing the window. This native path
+  bypasses the CPU canvas, so `gui_pixel` sees the last CPU frame.
+  On unsupported systems the device is zero and submission returns false.
+- `gui_gpu_active w.id` reports hardware presentation. Windows tries
+  Direct3D 11 and DXGI and falls back to GDI. Set `LUNA_GUI_SOFTWARE=1`
+  to force GDI. macOS uses Metal. Drawing still targets CPU-accessible
+  memory and `gui_pixel` reads that same buffer.
 - `clock` measures milliseconds. The standard library also provides
   `clock_us` in microseconds for shorter intervals, including in console
   programs. Subtract two readings of the same clock to get elapsed time.

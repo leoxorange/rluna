@@ -22,7 +22,7 @@ use crate::codegen;
 use crate::diag::{Diagnostic, ErrorKind, SourceFile, Sources, Span};
 use crate::link::{Image, macho, pe};
 use crate::lir::{self, Module};
-use crate::target::Target;
+use crate::target::{LibraryTarget, Target};
 use crate::{ast, consteval, hir, lexer, lower, ownership, parser, typeck};
 
 /// The OS-independent part of the runtime library, compiled into every
@@ -149,6 +149,16 @@ pub fn frontend_files(
     load: Loader,
     artifacts: &mut Artifacts,
 ) -> Result<Module, CompileError> {
+    frontend_project(src, load, artifacts, None)
+}
+
+fn frontend_project(
+    src: &SourceFile,
+    load: Loader,
+    artifacts: &mut Artifacts,
+    exports: Option<&mut Vec<String>>,
+) -> Result<Module, CompileError> {
+    let shared = exports.is_some();
     let main_path = std::path::Path::new(&src.name)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -368,7 +378,7 @@ pub fn frontend_files(
         trail.library = hir::embedded_trail(&trail.name);
         program.trails.push(trail);
     }
-    let (hir, warnings) = hir::resolve_files(&program, &names).map_err(|ds| fail(&ds))?;
+    let (hir, warnings) = hir::resolve_project(&program, &names, shared).map_err(|ds| fail(&ds))?;
     // Warnings about the library are not the program's business.
     artifacts.warnings.extend(
         warnings
@@ -379,7 +389,49 @@ pub fn frontend_files(
     // Each stage stops the pipeline on error: there is no point type
     // checking a program whose names do not resolve, and the later errors
     // would mostly be noise caused by the first one.
-    let mut tir = typeck::check(&hir).map_err(|ds| fail(&ds))?;
+    let checked = if let Some(exports) = exports {
+        use crate::types::Ty;
+        let defs = &files[0].program.defs;
+        if exports.is_empty() {
+            let typed = defs.iter().filter(|d| d.sig.is_some() && d.name != "main");
+            exports.extend(typed.map(|d| d.name.clone()));
+        }
+        if exports.is_empty() {
+            return Err(CompileError {
+                message: "--shared requires at least one explicitly typed export".into(),
+            });
+        }
+        exports.sort();
+        let mut roots = Vec::new();
+        for name in exports.iter() {
+            let invalid = || CompileError {
+                message: format!(
+                    "invalid export `{name}`: use a unique, explicitly typed top-level function with Int or Float arguments and Int, Float or Void result"
+                ),
+            };
+            let explicit = defs.iter().any(|d| &d.name == name && d.sig.is_some());
+            let portable = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !explicit || !portable {
+                return Err(invalid());
+            }
+            let [id] = hir.groups.get(name).ok_or_else(invalid)?.as_slice() else {
+                return Err(invalid());
+            };
+            let f = &hir.funcs[*id];
+            let numeric = |t: Ty| t == Ty::INT || t == Ty::FLOAT;
+            if !f.param_tys.iter().copied().all(numeric)
+                || !f.ret.is_some_and(|t| numeric(t) || t == Ty::VOID)
+                || roots.last().is_some_and(|(last, _)| last == id)
+            {
+                return Err(invalid());
+            }
+            roots.push((*id, f.param_tys.clone()));
+        }
+        typeck::check_roots(&hir, &roots)
+    } else {
+        typeck::check(&hir)
+    };
+    let mut tir = checked.map_err(|ds| fail(&ds))?;
     artifacts.warnings.extend(
         tir.warnings
             .iter()
@@ -388,7 +440,7 @@ pub fn frontend_files(
     );
     ownership::check(&tir).map_err(|ds| fail(&ds))?;
     consteval::fold_globals(&mut tir);
-    let mut module = lower::lower(&tir);
+    let mut module = lower::lower_project(&tir, !shared);
     lir::opt::optimize_module(&mut module);
     Ok(module)
 }
@@ -634,6 +686,84 @@ pub fn backend(
     }
     artifacts.exe = Some(image.bytes);
     Ok(())
+}
+
+/// Build a shared object exposing only scalar C ABI symbols. Do not pull
+/// in process startup, stdio, thread pools or a second Luna heap.
+pub fn compile_library(
+    src: &SourceFile,
+    opts: &Options,
+    requested: &[String],
+    target: LibraryTarget,
+) -> Result<Artifacts, CompileError> {
+    let mut artifacts = Artifacts::default();
+    if target == LibraryTarget::Native(Target::MacosArm64)
+        && matches!(opts.cpu.simd, codegen::Simd::Avx2 | codegen::Simd::Avx512)
+    {
+        return Err(CompileError {
+            message: "x64 features require a Windows or Linux x64 library".into(),
+        });
+    }
+    let mut exports = requested.to_vec();
+    let mut module = frontend_project(
+        src,
+        opts.files.unwrap_or(&|_| None),
+        &mut artifacts,
+        Some(&mut exports),
+    )?;
+    let roots: Vec<_> = exports.iter().map(String::as_str).collect();
+    lir::opt::retain_roots(&mut module, &roots);
+    if opts.cpu.contract {
+        lir::opt::contract_products(&mut module);
+    }
+    for name in &exports {
+        if !module.funcs.iter().any(|f| &f.name == name) {
+            return Err(CompileError {
+                message: format!("ambiguous export {name}"),
+            });
+        }
+    }
+    lir::verify::verify_module(&module).map_err(|err| CompileError {
+        message: format!(
+            "shared libraries must be self-contained and use no process runtime: {err}"
+        ),
+    })?;
+    artifacts.ir = Some(lir::print::print_module(&module));
+    let (code, image) = match target {
+        LibraryTarget::Native(Target::WindowsX64) | LibraryTarget::LinuxX64 => {
+            let mut code = codegen::x86_64::compile_for(&module, opts.cpu);
+            let image = if target == LibraryTarget::LinuxX64 {
+                for f in &module.funcs {
+                    if exports.binary_search(&f.name).is_ok() {
+                        code.push(codegen::x86_64::sysv_entry(f));
+                    }
+                }
+                crate::link::elf::library(&code, &exports)
+            } else {
+                pe::library(&module, &code, opts.name, &exports)
+            };
+            (code, image)
+        }
+        LibraryTarget::Native(Target::MacosArm64) => {
+            let code = codegen::aarch64::compile_for(&module, opts.cpu);
+            let image = macho::library(&module, &code, opts.name, &exports);
+            (code, image)
+        }
+    };
+    let image = image.map_err(|message| CompileError { message })?;
+    if opts.want_asm {
+        let mut listing = String::new();
+        for f in &code {
+            listing.push_str(&format!(
+                "{}:\n{}\n",
+                f.name,
+                f.render_listing(image.func_addrs[&f.name])
+            ));
+        }
+        artifacts.asm = Some(listing);
+    }
+    artifacts.exe = Some(image.bytes);
+    Ok(artifacts)
 }
 
 pub enum Input<'a> {

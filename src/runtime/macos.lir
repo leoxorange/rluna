@@ -1313,6 +1313,27 @@ done:
 ; Show the pixels: the GPU copies the buffer into the layer's next
 ; drawable, which then goes on the screen. The copy is finished before
 ; the program may change the pixels again.
+; Direct3D is unavailable on Metal.
+func @rt.gui_d3d_device(%win: i64) -> i64 {
+entry:
+  %none = iconst 0
+  ret %none
+}
+
+func @rt.gui_present_texture(%win: i64, %texture: i64) -> i64 {
+entry:
+  %none = iconst 0
+  ret %none
+}
+
+func @rt.gui_gpu_active(%win: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %layer = load i64 %win, 144
+  %active = icmp ne %layer, %zero
+  ret %active
+}
+
 func @rt.sys_window_present(%win: i64) {
 entry:
   %zero = iconst 0
@@ -1578,6 +1599,32 @@ none:
 
 ; dispatch_apply_f joins every task before returning to the caller.
 extern @libSystem.dispatch_get_global_queue(i64,i64) -> i64
+extern @libSystem.dlopen(i64,i64) -> i64
+extern @libSystem.dlsym(i64,i64) -> i64
+extern @libSystem.dlclose(i64) -> i64
+
+; Resolve symbols eagerly and keep them local to this handle.
+func @rt.dyn_open(%path: i64) -> i64 {
+entry:
+  %flags = iconst 6
+  %name = call i64 @rt.cstr(%path)
+  %lib = call i64 @libSystem.dlopen(%name, %flags)
+  call void @rt.free(%name)
+  ret %lib
+}
+
+func @rt.dyn_lookup(%lib: i64, %name: i64) -> i64 {
+entry:
+  %p = call i64 @libSystem.dlsym(%lib, %name)
+  ret %p
+}
+
+func @rt.dyn_release(%lib: i64) {
+entry:
+  %code = call i64 @libSystem.dlclose(%lib)
+  ret
+}
+
 extern @libSystem.dispatch_apply_f(i64,i64,i64,i64)
 ; dispatch_apply_f passes the shared context and iteration index.
 func @rt.gui_depth_callback(%ctx: i64, %index: i64) {

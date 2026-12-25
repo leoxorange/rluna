@@ -1,0 +1,182 @@
+| render/render > r
+
+# 画布底色，同时用于像素回读测试。
+background = rgb 10 15 28
+
+# 标题旁状态圆点的颜色。
+accent = rgb 95 226 218
+
+# 辅助文字的颜色。
+muted = rgb 155 174 205
+
+# 在模型上方绘制标题、三角形数量、帧率或暂停状态。窗口较小时隐藏放不下的提示。
+overlay @c spinning fps triangles @backend =
+    if c.width < 430 || c.height < 220:
+        ret
+    c.circle 30 34 5 accent
+    c.write 45 21 "LUNA" 20 white
+    c.write 112 24 backend 16 muted
+    info = text triangles + " triangles    /    " + text fps + " fps"
+    if !spinning:
+        info = text triangles + " triangles    /    paused"
+    c.write (c.width - 26 - measure info 15) 24 info 15 muted
+    controls = "Drag to orbit      Wheel to zoom      Space to pause      R to reset      H to hide"
+    width = measure controls 15
+    if c.width > width + 48:
+        c.write ((c.width - width) / 2) (c.height - 40) controls 15 muted
+
+# 从三个角度绘制模型，在窗口内按网格采样并统计非背景像素。
+# 三叶结有固定的覆盖范围，其他模型只检查三个视角是否全为空白。
+smoke @w @mesh @g =
+    c = canvas_of w
+    covered = 0
+    start = clock
+    loop i in [0..3]:
+        if !r.draw g c mesh (0.2 + i * 0.7) 0.1 10.0 background:
+            ret false
+        present w
+        hits = 0
+        loop y in [0..40]:
+            loop x in [0..60]:
+                pixel = gui_pixel w.id (floor (x * c.width / 60)) (floor (y * c.height / 40))
+                if pixel >= 0 && pixel != background:
+                    hits = hits + 1
+        covered = covered + hits
+        echo hits
+        if !mesh.two_sided && (hits < 100 || hits > 1200):
+            ret false
+    echo ("Three frames in " + text (clock - start) + " ms")
+    covered > 0
+
+# 处理窗口事件并按经过时间更新旋转角。旋转时定时重绘，暂停时等待输入或窗口变化，
+# 只在画面需要更新时重新渲染。
+viewer @w @mesh @g interval benchmark =
+    yaw = 0.2
+    pitch = 0.1
+    distance = 10.0
+    spinning = true
+    dragging = false
+    hud = !contains args "--no-hud"
+    mx = 0
+    my = 0
+    total = 0
+    last = clock_us
+    started = last
+    deadline = last
+    sample = last
+    frames = 0
+    fps = 0
+    dirty = true
+    loop step in [0..infinite]:
+        now = clock_us
+        elapsed = now - last
+        if spinning && now >= deadline:
+            yaw = yaw + 0.00000048 * min 80000 elapsed
+            dirty = true
+        if dirty:
+            if spinning && now >= deadline:
+                deadline = deadline + interval
+                if deadline <= now:
+                    deadline = now + interval
+            last = now
+            frames = frames + 1
+            if now - sample >= 500000:
+                fps = round (frames * 1000000 / (now - sample))
+                sample = now
+                frames = 0
+            c = canvas_of w
+            if hud || !r.direct g c yaw pitch distance background:
+                if !r.draw g c mesh yaw pitch distance background:
+                    ret false
+                if hud:
+                    overlay c spinning fps (len mesh.faces) (r.name g)
+                present w
+            # 基准模式统计实际提交的帧，包含绘图、窗口显示和主动限帧的等待时间。
+            if benchmark:
+                total = total + 1
+                duration = clock_us - started
+                if duration >= 3000000:
+                    echo (r.name g + " " + text (total * 1000000 / duration) + " fps")
+                    over
+            dirty = false
+        timeout = -1
+        if spinning:
+            remaining = deadline - clock_us
+            timeout = max 0 (floor ((remaining + 999) / 1000))
+        event = next_event w timeout
+        if event.kind == "close" || (event.kind == "key_down" && event.key == "escape"):
+            over
+        if event.kind == "resize":
+            dirty = true
+        if event.kind == "mouse_down" && event.button == 1:
+            dragging = true
+            spinning = false
+            mx = event.x
+            my = event.y
+            dirty = true
+        if event.kind == "mouse_up":
+            dragging = false
+        if event.kind == "mouse_move" && dragging:
+            yaw = yaw + (mx - event.x) * 0.009
+            pitch = pitch + (event.y - my) * 0.009
+            mx = event.x
+            my = event.y
+            dirty = true
+        if event.kind == "wheel":
+            distance = max 3.0 (min 24.0 (distance - event.delta / 240))
+            dirty = true
+        if event.kind == "key_down":
+            dirty = true
+            if event.key == "space" && !event.repeat:
+                spinning = !spinning
+                sample = clock_us
+                deadline = sample
+                last = sample
+                frames = 0
+            if event.key == "h" && !event.repeat:
+                hud = !hud
+            if event.key == "r":
+                yaw = 0.2
+                pitch = 0.1
+                distance = 10.0
+                spinning = true
+                last = clock_us
+                deadline = last
+                sample = last
+                frames = 0
+                dragging = false
+            if event.key == "left":
+                yaw = yaw + 0.1
+            if event.key == "right":
+                yaw = yaw - 0.1
+            if event.key == "up":
+                pitch = pitch - 0.1
+            if event.key == "down":
+                pitch = pitch + 0.1
+    true
+
+# 统一管理窗口生命周期，校验模式跳过 HUD，避免文字干扰像素对比。
+run @mesh @g @title @test interval =
+    w = open_window title 960 680
+    if test == "--verify":
+        ok = r.verify g (canvas_of w) mesh background
+        close_window w
+        ret ok
+    if test == "--smoke":
+        if !smoke w mesh g:
+            close_window w
+            ret false
+        echo (r.name g)
+        # 依次模拟暂停、拖动、滚轮缩放、切换提示、重置和退出。
+        gui_post w.id 6 32 0 0
+        gui_post w.id 2 100 100 1
+        gui_post w.id 4 180 140 0
+        gui_post w.id 3 180 140 1
+        gui_post w.id 5 180 140 120
+        gui_post w.id 6 72 0 0
+        gui_post w.id 6 82 0 0
+        gui_post w.id 6 27 0 0
+    ok = viewer w mesh g interval (test == "--benchmark")
+    r.detach g
+    close_window w
+    ok

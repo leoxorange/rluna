@@ -243,12 +243,20 @@ pub fn print_function(f: &Function) -> String {
                 }
                 Op::Alloca(n) => write!(out, "alloca {n}").unwrap(),
                 Op::Addr(s) => write!(out, "addr @{s}").unwrap(),
-                Op::Call(callee, args) => {
+                Op::Call(_, args) | Op::CallPtr(_, args) => {
                     let ty = inst
                         .result
                         .map(|r| f.value_ty(r).to_string())
                         .unwrap_or_else(|| "void".into());
-                    write!(out, "call {ty} @{callee}({})", vs(args)).unwrap()
+                    match &inst.op {
+                        Op::Call(name, _) => {
+                            write!(out, "call {ty} @{name}({})", vs(args)).unwrap()
+                        }
+                        Op::CallPtr(p, _) => {
+                            write!(out, "callptr {ty} {}({})", v(*p), vs(args)).unwrap()
+                        }
+                        _ => unreachable!(),
+                    }
                 }
             }
             out.push('\n');

@@ -410,6 +410,62 @@ repeat @s n :: String, Int -> String =
 # Monotonic microseconds. Subtract readings to measure an interval.
 native clock_us :: Int
 
+# Low-level, unsafe native ABI. Handles and addresses are machine words.
+# See docs/libraries.md for lifetime, trust, and signature requirements.
+native dyn_open @path :: String -> Int
+native dyn_symbol lib @name :: Int, String -> Int
+native dyn_close lib :: Int -> Void
+native dyn_alloc bytes :: Int -> Int
+native dyn_free address :: Int -> Void
+native dyn_cstr @s :: String -> Int
+native dyn_text address :: Int -> String
+native dyn_read32 address :: Int -> Int
+native dyn_write32 address value :: Int, Int -> Void
+native dyn_read address :: Int -> Int
+native dyn_write address value :: Int, Int -> Void
+native dyn_read_float address :: Int -> Float
+native dyn_write_float address value :: Int, Float -> Void
+# Use the actual numeric argument types, independently of the return register.
+native dyn_call address :: Int -> Int
+native dyn_call address a0 :: Int, Numeric -> Int
+native dyn_call address a0 a1 :: Int, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 :: Int, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 :: Int, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 a6 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 a6 a7 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 a6 a7 a8 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_call address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Int
+native dyn_float address :: Int -> Float
+native dyn_float address a0 :: Int, Numeric -> Float
+native dyn_float address a0 a1 :: Int, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 :: Int, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 :: Int, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 a6 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 a6 a7 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 a6 a7 a8 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_float address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Float
+native dyn_void address :: Int -> Void
+native dyn_void address a0 :: Int, Numeric -> Void
+native dyn_void address a0 a1 :: Int, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 :: Int, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 :: Int, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 a6 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 a6 a7 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 a6 a7 a8 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+native dyn_void address a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 :: Int, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric, Numeric -> Void
+
 # The next line of the input (stdin), without its line ending, or void
 # when the input has ended.
 native read_line :: String?

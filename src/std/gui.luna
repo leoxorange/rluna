@@ -75,6 +75,20 @@ native gui_window_close win :: Int -> Void
 native gui_wait win timeout :: Int, Int -> [Int]
 native gui_post win kind a b c :: Int, Int, Int, Int, Int -> Void
 native gui_present win :: Int -> Void
+# Whether the window currently presents through a hardware swap chain or Metal.
+native gui_gpu_active win :: Int -> Boolean
+
+# Borrow the Windows D3D11 device until device loss or window close.
+native gui_d3d_device win :: Int -> Int
+# Present a matching unmapped BGRA8 texture on that device. No CPU upload.
+native gui_present_texture win texture :: Int, Int -> Boolean
+
+# Unsafe native pixel access for synchronous image producers. The pointer
+# is borrowed until resize, event processing, or close. Never free it.
+native gui_pixel_address win :: Int -> Int
+native gui_pixel_width win :: Int -> Int
+native gui_pixel_height win :: Int -> Int
+native gui_pixel_scale :: Int
 native gui_width win :: Int -> Int
 native gui_height win :: Int -> Int
 native gui_clip win x y w h :: Int, Int, Int, Int, Int -> Void

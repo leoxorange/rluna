@@ -10,7 +10,14 @@ scanline y =
 main =
     w = open_window "Depth rows" 240 120
     c = canvas_of w
+    # Native producers borrow the first physical pixel of the same surface.
     c.fill 7
+    if gui_pixel_address w.id == 0 || dyn_read32 (gui_pixel_address w.id) != 7:
+        exit 1
+    if floor (gui_pixel_width w.id * 100 / gui_pixel_scale) != c.width:
+        exit 1
+    if floor (gui_pixel_height w.id * 100 / gui_pixel_scale) != c.height:
+        exit 1
     rows = [scanline y | y in [0..67]]
     gui_depth_rows w.id 3 2 rows
     loop y in [0..67]:

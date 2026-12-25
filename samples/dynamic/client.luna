@@ -1,0 +1,18 @@
+# 传入库的完整路径，或将 math.dll 与程序放在同一个目录。
+main =
+    path = "math.dll"
+    if len args > 0:
+        path = at args 0
+    lib = dyn_open path
+    if lib == 0:
+        echo "Library unavailable"
+        exit 1
+    add = dyn_symbol lib "add"
+    scale = dyn_symbol lib "scale"
+    if add == 0 || scale == 0:
+        dyn_close lib
+        echo "Export unavailable"
+        exit 1
+    echo (dyn_call add 20 22)
+    echo (dyn_float scale 2.5 4 0.25)
+    dyn_close lib

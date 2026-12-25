@@ -1,12 +1,12 @@
 //! A minimal PE32+ (Windows x64 executable) writer.
 //!
-//! The image has three sections:
+//! Executables have three sections. DLLs add .edata and .reloc.
 //!   .text   code of all functions
 //!   .data   writable data objects
 //!   .idata  import directory, lookup tables and the import address table
 //!
-//! All code addresses symbols RIP-relatively, so the image needs no base
-//! relocations; it is marked as non-relocatable and loads at `IMAGE_BASE`.
+//! RIP-relative references need no address patching on rebase. Executables
+//! load at IMAGE_BASE, whereas DLLs may be mapped at another address.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -53,6 +53,26 @@ pub fn link(
     code: &[CodeFunc],
     entry: &str,
     subsystem: Subsystem,
+) -> Result<Image, String> {
+    link_image(module, code, Some(entry), subsystem, "", &[])
+}
+
+pub fn library(
+    module: &Module,
+    code: &[CodeFunc],
+    name: &str,
+    exports: &[String],
+) -> Result<Image, String> {
+    link_image(module, code, None, Subsystem::Console, name, exports)
+}
+
+fn link_image(
+    module: &Module,
+    code: &[CodeFunc],
+    entry: Option<&str>,
+    subsystem: Subsystem,
+    name: &str,
+    exports: &[String],
 ) -> Result<Image, String> {
     // .text
     let mut text = Vec::new();
@@ -116,11 +136,13 @@ pub fn link(
             text[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
         }
     }
-    let entry_rva = *symbols
-        .get(entry)
-        .ok_or_else(|| format!("entry point `{entry}` is not defined"))?;
-
-    let sections = vec![
+    let entry_rva = match entry {
+        Some(s) => *symbols
+            .get(s)
+            .ok_or_else(|| format!("entry point `{s}` is not defined"))?,
+        None => 0, // No DllMain. Exported code is position independent.
+    };
+    let mut sections = vec![
         Section {
             name: b".text\0\0\0",
             data: text,
@@ -141,7 +163,33 @@ pub fn link(
         },
     ];
 
-    let bytes = write_image(&sections, entry_rva, import_dir, iat_dir, subsystem);
+    let mut dirs = [(0, 0); 16];
+    if !dlls.is_empty() {
+        dirs[1] = import_dir;
+        dirs[12] = iat_dir;
+    }
+    if entry.is_none() {
+        let base = align(idata_rva + sections[2].data.len() as u32, SECTION_ALIGN);
+        let data = export_table(name, exports, &symbols, base)?;
+        dirs[0] = (base, data.len() as u32);
+        sections.push(Section {
+            name: b".edata\0\0",
+            data,
+            rva: base,
+            characteristics: 0x4000_0040,
+        });
+        // All code uses RIP-relative references. A relocation block with
+        // ABSOLUTE padding tells the loader that rebasing needs no fixups.
+        let rva = align(base + dirs[0].1, SECTION_ALIGN);
+        dirs[5] = (rva, 12);
+        sections.push(Section {
+            name: b".reloc\0\0",
+            data: vec![0, 16, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0],
+            rva,
+            characteristics: 0x4200_0040,
+        });
+    }
+    let bytes = write_image(&sections, entry_rva, dirs, subsystem);
     let func_addrs = func_offsets
         .into_iter()
         .map(|(k, v)| (k, IMAGE_BASE + (v + text_rva) as u64))
@@ -208,11 +256,58 @@ fn build_imports(dlls: &BTreeMap<String, Vec<(String, String)>>, base: u32) -> I
     (out, slots, (base, dir_size), (base + iat_start, table_size))
 }
 
+/// IMAGE_EXPORT_DIRECTORY followed by parallel address, name and ordinal tables.
+fn export_table(
+    name: &str,
+    exports: &[String],
+    symbols: &HashMap<String, u32>,
+    base: u32,
+) -> Result<Vec<u8>, String> {
+    if exports.len() > u16::MAX as usize {
+        return Err("too many DLL exports".into());
+    }
+    let count = exports.len() as u32;
+    let names = 40 + 4 * count;
+    let ordinals = names + 4 * count;
+    let strings = ordinals + 2 * count;
+    let mut table = Vec::new();
+    for value in [
+        0,
+        0,
+        0,
+        base + strings,
+        1,
+        count,
+        count,
+        base + 40,
+        base + names,
+        base + ordinals,
+    ] {
+        table.extend(value.to_le_bytes());
+    }
+    table.resize(strings as usize, 0);
+    table.extend(format!("{name}.dll\0").bytes());
+    for (i, s) in exports.iter().enumerate() {
+        let addr = symbols
+            .get(s)
+            .ok_or_else(|| format!("missing export {s}"))?;
+        let rva = base + table.len() as u32;
+        let at = 40 + 4 * i;
+        table[at..at + 4].copy_from_slice(&addr.to_le_bytes());
+        let at = names as usize + 4 * i;
+        table[at..at + 4].copy_from_slice(&rva.to_le_bytes());
+        let at = ordinals as usize + 2 * i;
+        table[at..at + 2].copy_from_slice(&(i as u16).to_le_bytes());
+        table.extend(s.bytes());
+        table.push(0);
+    }
+    Ok(table)
+}
+
 fn write_image(
     sections: &[Section],
     entry_rva: u32,
-    import_dir: (u32, u32),
-    iat_dir: (u32, u32),
+    dirs: [(u32, u32); 16],
     subsystem: Subsystem,
 ) -> Vec<u8> {
     let mut out = Vec::new();
@@ -236,7 +331,8 @@ fn write_image(
     u32le(&mut out, 0); // PointerToSymbolTable
     u32le(&mut out, 0); // NumberOfSymbols
     u16le(&mut out, 240); // SizeOfOptionalHeader
-    u16le(&mut out, 0x0001 | 0x0002 | 0x0020); // RELOCS_STRIPPED | EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    let dll = dirs[0].1 != 0;
+    u16le(&mut out, if dll { 0x2022 } else { 0x0023 });
 
     let headers_size = align(
         pe_offset + 4 + 20 + 240 + 40 * sections.len() as u32,
@@ -277,19 +373,14 @@ fn write_image(
             Subsystem::Console => 3, // IMAGE_SUBSYSTEM_WINDOWS_CUI
         },
     );
-    u16le(&mut out, 0x0100 | 0x8000); // NX_COMPAT | TERMINAL_SERVER_AWARE
+    u16le(&mut out, if dll { 0x0160 } else { 0x8100 }); // NX_COMPAT, ASLR for DLLs
     u64le(&mut out, 8 * 1024 * 1024); // SizeOfStackReserve
     u64le(&mut out, 64 * 1024); // SizeOfStackCommit
     u64le(&mut out, 1024 * 1024); // SizeOfHeapReserve
     u64le(&mut out, 4096); // SizeOfHeapCommit
     u32le(&mut out, 0); // LoaderFlags
     u32le(&mut out, 16); // NumberOfRvaAndSizes
-    for i in 0..16 {
-        let (rva, size) = match i {
-            1 => import_dir,
-            12 => iat_dir,
-            _ => (0, 0),
-        };
+    for (rva, size) in dirs {
         u32le(&mut out, rva);
         u32le(&mut out, size);
     }

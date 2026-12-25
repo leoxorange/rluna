@@ -1,0 +1,260 @@
+| render/interop > dx
+| model/mesh > m
+
+# 只使用通用动态库接口。显存和驱动句柄由同一个会话持有，关闭时统一释放。
+# state 前 160 字节与 scene.cu 的 Frame 对齐，后面依次放上下文、模块、
+# 三个函数句柄、参数指针、两个缓冲容量和启用标记。零值表示资源尚未创建。
+trail Session:
+    lib :: Int
+    state :: Int
+    alloc :: Int
+    free_mem :: Int
+    upload :: Int
+    download :: Int
+    clear :: Int
+    launch :: Int
+
+# CUresult 为 32 位，忽略返回寄存器的高位。
+success code =
+    result = code % 4294967296
+    if result != 0:
+        echo ("CUDA driver error " + text result)
+    result == 0
+
+# 从可执行文件位置寻找受信任的 PTX，避免把启动时的任意工作目录当作代码目录。
+directory =
+    system = dyn_open "kernel32.dll"
+    get_path = dyn_symbol system "GetModuleFileNameW"
+    convert = dyn_symbol system "WideCharToMultiByte"
+    if get_path == 0 || convert == 0:
+        dyn_close system
+        ret ""
+    wide = dyn_alloc 65536
+    utf = dyn_alloc 131072
+    n = (dyn_call get_path 0 wide 32768) % 4294967296
+    path = ""
+    if n > 0 && n < 32768:
+        written = dyn_call convert 65001 0 wide n utf 131071 0 0
+        if written % 4294967296 > 0:
+            path = dyn_text utf
+    dyn_free wide
+    dyn_free utf
+    dyn_close system
+    end = 0
+    loop i, c in @path:
+        if c == "\\" || c == "/":
+            end = i + 1
+    slice path 0 end
+
+# 发布时将 scene.ptx 放在程序旁。源码目录和仓库 target 目录也可直接运行。
+device_code @file =
+    folder = directory
+    if folder == "":
+        ret void
+    files = [copy file]
+    if slice folder (max 0 (len folder - 7)) (len folder) == "target\\":
+        files = files ++ ["../renderer/render/" + file]
+    if slice folder (max 0 (len folder - 9)) (len folder) == "renderer\\":
+        files = files ++ ["render/" + file]
+    loop suffix in files:
+        source = read_file (folder + suffix)
+        check source:
+            void -> void;
+            else -> ret source
+    void
+
+# 根据入口名找到驱动函数，调用 cuModuleGetFunction 将内核句柄留在会话中。
+lookup get_function module slot @name =
+    c = dyn_cstr name
+    ok = success (dyn_call get_function slot module c)
+    dyn_free c
+    ok
+
+# 每次启动只加载和编译一次 PTX，三个入口在之后的每一帧复用。
+module_entries @g @source @first @second @third =
+    load = dyn_symbol g.lib "cuModuleLoadData"
+    get = dyn_symbol g.lib "cuModuleGetFunction"
+    if load == 0 || get == 0:
+        ret false
+    ptr = dyn_cstr source
+    code = dyn_call load (g.state + 168) ptr
+    dyn_free ptr
+    if !success code:
+        ret false
+    module = dyn_read (g.state + 168)
+    lookup get module (g.state + 176) first && lookup get module (g.state + 184) second && lookup get module (g.state + 192) third
+
+# 把顶点压成连续的三个双精度分量，把三角面压成三个索引和一个色调。
+# 该函数只在载入模型时执行，显卡不需要访问 Luna 对象或堆指针。
+upload_mesh @g @mesh =
+    nv = len mesh.vertices
+    nf = len mesh.faces
+    if nv == 0 || nf == 0 || nv > 2147483647 || nf > 2147483647:
+        ret false
+    p = g.state
+    dyn_write (p + 48) nv
+    dyn_write (p + 56) nf
+    if mesh.two_sided:
+        dyn_write (p + 152) 1
+    if !success (dyn_call g.alloc p (nv * 24)) || !success (dyn_call g.alloc (p + 8) (nf * 32)):
+        ret false
+    if !success (dyn_call g.alloc (p + 16) (nv * 24)) || !success (dyn_call g.alloc (p + 24) (nf * 4)):
+        ret false
+    staging = dyn_alloc (max (nv * 24) (nf * 32))
+    loop i, v in @mesh.vertices:
+        at_v = staging + i * 24
+        dyn_write_float at_v v.x
+        dyn_write_float (at_v + 8) v.y
+        dyn_write_float (at_v + 16) v.z
+    ok = success (dyn_call g.upload (dyn_read p) staging (nv * 24))
+    loop i, f in @mesh.faces:
+        if min f.a (min f.b f.c) < 0 || max f.a (max f.b f.c) >= nv:
+            dyn_free staging
+            ret false
+        at_f = staging + i * 32
+        dyn_write at_f f.a
+        dyn_write (at_f + 8) f.b
+        dyn_write (at_f + 16) f.c
+        dyn_write_float (at_f + 24) f.tint
+    ok = ok && success (dyn_call g.upload (dyn_read (p + 8)) staging (nf * 32))
+    dyn_free staging
+    ok
+
+# 为渲染器创建独立的驱动上下文，选择第一块 CUDA 设备，检查所有必需的入口。
+context @g =
+    init = dyn_symbol g.lib "cuInit"
+    device = dyn_symbol g.lib "cuDeviceGet"
+    create = dyn_symbol g.lib "cuCtxCreate_v2"
+    destroy = dyn_symbol g.lib "cuCtxDestroy_v2"
+    if init == 0 || device == 0 || create == 0 || destroy == 0 || g.alloc == 0 || g.free_mem == 0:
+        ret false
+    if g.upload == 0 || g.download == 0 || g.clear == 0 || g.launch == 0:
+        ret false
+    if !success (dyn_call init 0):
+        ret false
+    p = g.state
+    if !success (dyn_call device (p + 200) 0):
+        ret false
+    id = dyn_read32 (p + 200)
+    dyn_write (p + 200) p
+    if !success (dyn_call create (p + 160) 0 id):
+        ret false
+    true
+
+# 加载实时光栅化所需的三个入口和网格。
+initialize @g @mesh =
+    if !context g:
+        ret false
+    source = device_code "scene.ptx"
+    check source:
+        void -> echo "CUDA: scene.ptx missing";
+        else -> if module_entries g source "transform" "rasterize" "resolve":
+            ret upload_mesh g mesh
+    false
+
+# 释放已成功申请的资源。初始化中途失败时也允许调用，未创建的句柄保持为零。
+disable @g =
+    p = g.state
+    dyn_write (p + 224) 0
+    ctx = dyn_read (p + 160)
+    if ctx != 0:
+        dx.release (p + 232)
+        loop i in [0..6]:
+            address = dyn_read (p + 8 * i)
+            if address != 0:
+                dyn_call g.free_mem address
+        module = dyn_read (p + 168)
+        unload = dyn_symbol g.lib "cuModuleUnload"
+        if module != 0 && unload != 0:
+            dyn_call unload module
+        destroy = dyn_symbol g.lib "cuCtxDestroy_v2"
+        dyn_call destroy ctx
+        dyn_write (p + 160) 0
+
+# 显式选择 CPU 时跳过驱动加载，自动模式允许没有 NVIDIA 驱动的机器运行。
+session enabled =
+    lib = 0
+    if enabled:
+        lib = dyn_open "nvcuda.dll"
+    # 从 232 开始为跨 API 共享纹理保留 208 字节。
+    Session {lib = lib, state = dyn_alloc 440, alloc = dyn_symbol lib "cuMemAlloc_v2", free_mem = dyn_symbol lib "cuMemFree_v2", upload = dyn_symbol lib "cuMemcpyHtoD_v2", download = dyn_symbol lib "cuMemcpyDtoH_v2", clear = dyn_symbol lib "cuMemsetD32_v2", launch = dyn_symbol lib "cuLaunchKernel"}
+
+# 光栅化会话只在驱动和模型全部准备好后启用。
+open @mesh enabled =
+    g = session enabled
+    if g.lib != 0 && initialize g mesh:
+        dyn_write (g.state + 224) 1
+    else:
+        disable g
+    g
+
+# 查询当前是否仍在使用 CUDA，运行期间发生驱动错误会切换到 CPU。
+active @g = dyn_read (g.state + 224) != 0
+
+# 仅当窗口增大超出容量时重建显存缓冲区，缩小时继续复用。
+reserve @g offset capacity bytes =
+    slot = g.state + offset
+    length = g.state + capacity
+    if dyn_read length >= bytes:
+        ret true
+    old = dyn_read slot
+    if old != 0:
+        if !success (dyn_call g.free_mem old):
+            ret false
+        dyn_write slot 0
+    if !success (dyn_call g.alloc slot bytes):
+        ret false
+    dyn_write length bytes
+    true
+
+# 内核共用按值传递的 Frame 参数，默认流保证变换、光栅化和输出依次完成。
+dispatch @g offset blocks threads =
+    fn_ptr = dyn_read (g.state + offset)
+    success (dyn_call g.launch fn_ptr blocks 1 1 threads 1 1 0 0 (g.state + 200) 0)
+
+# 写入相机参数，清空深度并提交三个内核。输出留在显存，按需提交共享纹理或回读。
+compute @g @canvas yaw pitch distance background =
+    p = g.state
+    w = canvas.width
+    h = canvas.height
+    pw = gui_pixel_width canvas.window
+    ph = gui_pixel_height canvas.window
+    if w <= 0 || h <= 0 || pw <= 0 || ph <= 0 || pw * ph > 2147483647:
+        ret false
+    if !reserve g 32 208 (w * h * 8) || !reserve g 40 216 (pw * ph * 4):
+        ret false
+    dyn_write (p + 64) w
+    dyn_write (p + 72) h
+    dyn_write (p + 80) pw
+    dyn_write (p + 88) ph
+    dyn_write (p + 96) gui_pixel_scale
+    dyn_write (p + 104) background
+    dyn_write_float (p + 112) (m.sin yaw)
+    dyn_write_float (p + 120) (m.cos yaw)
+    dyn_write_float (p + 128) (m.sin pitch)
+    dyn_write_float (p + 136) (m.cos pitch)
+    dyn_write_float (p + 144) distance
+    if !success (dyn_call g.clear (dyn_read (p + 32)) 0 (w * h * 2)):
+        ret false
+    if !dispatch g 176 (floor ((dyn_read (p + 48) + 255) / 256)) 256:
+        ret false
+    if !dispatch g 184 (dyn_read (p + 56)) 128:
+        ret false
+    if !dispatch g 192 (floor ((pw * ph + 255) / 256)) 256:
+        ret false
+    true
+
+# 需要 CPU 文字叠加或逐像素测试时才回读。
+frame @g @canvas yaw pitch distance background =
+    if !compute g canvas yaw pitch distance background:
+        ret false
+    p = g.state
+    pw = dyn_read (p + 80)
+    ph = dyn_read (p + 88)
+    success (dyn_call g.download (gui_pixel_address canvas.window) (dyn_read (p + 40)) (pw * ph * 4))
+
+# 保证先销毁驱动对象，再释放会话存储并卸载动态库。
+close @g =
+    disable g
+    dyn_free g.state
+    dyn_close g.lib

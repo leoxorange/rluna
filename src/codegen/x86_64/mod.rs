@@ -61,6 +61,52 @@ pub fn compile_for(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
         .collect()
 }
 
+/// The freestanding Linux library exports SysV entry points. Internal
+/// calls retain Luna's x64 convention. Spill first to avoid argument
+/// shuffles clobbering still-live integer and floating-point inputs.
+pub fn sysv_entry(f: &Function) -> CodeFunc {
+    let mut a = Asm::default();
+    a.push_rbp();
+    a.mov_rr(RBP, RSP);
+    a.sub_rsp((f.params.len().max(4) * 8).next_multiple_of(16) as i32);
+    let regs = [Reg(7), Reg(6), RDX, RCX, R8, R9];
+    let (mut int, mut float, mut stack) = (0usize, 0u8, 16);
+    for (i, ty) in f.params.iter().enumerate() {
+        let off = 8 * i as i32;
+        match ty {
+            Type::I64 if int < regs.len() => {
+                a.store(RSP, off, regs[int]);
+                int += 1;
+            }
+            Type::F64 if float < 8 => {
+                a.store_sd(RSP, off, Xmm(float));
+                float += 1;
+            }
+            _ => {
+                a.load(RAX, RBP, stack);
+                a.store(RSP, off, RAX);
+                stack += 8;
+            }
+        }
+    }
+    for (i, ty) in f.params.iter().take(4).enumerate() {
+        match ty {
+            Type::I64 => a.load(ARG_REGS[i], RSP, 8 * i as i32),
+            Type::F64 => a.load_sd(Xmm(i as u8), RSP, 8 * i as i32),
+        }
+    }
+    a.call(&f.name);
+    a.mov_rr(RSP, RBP);
+    a.pop_rbp();
+    a.ret();
+    CodeFunc {
+        name: format!("abi.{}", f.name),
+        code: a.code,
+        relocs: a.relocs,
+        listing: a.listing,
+    }
+}
+
 struct Frame {
     /// The stack slot of each value that is not in a register.
     slots: Vec<i32>,
@@ -103,7 +149,9 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
                     offset += ((*n as i32) + 7) & !7;
                     allocas.insert(inst.result.unwrap(), -offset);
                 }
-                Op::Call(_, args) => max_call_args = max_call_args.max(args.len()),
+                Op::Call(_, args) | Op::CallPtr(_, args) => {
+                    max_call_args = max_call_args.max(args.len())
+                }
                 _ => {}
             }
         }
@@ -616,7 +664,7 @@ impl<'a> Emitter<'a> {
                 self.a.lea_symbol(RAX, &sym);
                 self.st(d.unwrap(), RAX);
             }
-            Op::Call(callee, args) => {
+            Op::Call(_, args) | Op::CallPtr(_, args) => {
                 // Stack arguments first (they use rax), then register arguments.
                 for (i, &arg) in args.iter().enumerate().skip(4) {
                     self.ld(RAX, arg);
@@ -628,10 +676,16 @@ impl<'a> Emitter<'a> {
                         Type::F64 => self.ldx(Xmm(i as u8), arg),
                     }
                 }
-                if self.externs.contains_key(callee.as_str()) {
-                    self.a.call_indirect(&import_symbol(callee));
-                } else {
-                    self.a.call(callee);
+                match op {
+                    Op::CallPtr(ptr, _) => {
+                        self.ld(RAX, *ptr);
+                        self.a.call_rax();
+                    }
+                    Op::Call(name, _) if self.externs.contains_key(name.as_str()) => {
+                        self.a.call_indirect(&import_symbol(name))
+                    }
+                    Op::Call(name, _) => self.a.call(name),
+                    _ => unreachable!(),
                 }
                 if let Some(r) = d {
                     match self.ty(r) {

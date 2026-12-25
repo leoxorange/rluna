@@ -1,0 +1,36 @@
+| model/mesh > e
+
+# 在三叶结曲线的参数 t 处取一个截面。用垂直于切线的两个单位向量作为基底，
+# 沿圆周均匀生成 sides 个顶点，构成管道的一圈。
+ring t sides =
+    x = e.sin t + 2.0 * e.sin (2.0 * t)
+    y = e.cos t - 2.0 * e.cos (2.0 * t)
+    z = 0.95 * e.sin (3.0 * t)
+    dx = e.cos t + 4.0 * e.cos (2.0 * t)
+    dy = 4.0 * e.sin (2.0 * t) - e.sin t
+    tangent = e.unit (e.vec dx dy (2.85 * e.cos (3.0 * t)))
+    u = e.unit (e.vec dy (-dx) 0.0)
+    v = e.cross tangent u
+    vertices = []
+    loop j in [0..sides]:
+        a = 2.0 * PI * j / sides
+        s = 0.47 * e.cos a
+        t2 = 0.47 * e.sin a
+        vertices = vertices ++ [e.vec (x + s * u.x + t2 * v.x) (y + s * u.y + t2 * v.y + 0.38) (z + t2 * v.z)]
+    vertices
+
+# 沿三叶结曲线生成 rings 个截面，用两个三角形连接相邻截面上的每对对应边。
+# 两个方向的索引都用取余回到起点，使管道首尾和截面圆周都闭合。
+knot rings sides =
+    vertices = []
+    faces = []
+    loop i in [0..rings]:
+        t = 2.0 * PI * i / rings
+        vertices = vertices ++ ring t sides
+        tint = 0.5 + 0.5 * e.sin (2.0 * t)
+        base = i * sides
+        next = ((i + 1) % rings) * sides
+        loop j in [0..sides]:
+            k = (j + 1) % sides
+            faces = faces ++ [e.face (base + j) (base + k) (next + j) tint, e.face (base + k) (next + k) (next + j) tint]
+    e.Mesh {vertices = vertices, faces = faces}
