@@ -602,8 +602,10 @@ impl Parser {
                     (Op::Fconst(v), Some(Type::F64))
                 }
                 "iadd" | "isub" | "imul" | "sdiv" | "srem" | "udiv" | "urem" | "and" | "or"
-                | "xor" | "shl" | "shr" | "sar" => {
+                | "xor" | "shl" | "shr" | "sar" | "smin" | "smax" => {
                     let op = match opcode.as_str() {
+                        "smin" => IBinOp::SMin,
+                        "smax" => IBinOp::SMax,
                         "iadd" => IBinOp::Add,
                         "isub" => IBinOp::Sub,
                         "imul" => IBinOp::Mul,
@@ -661,6 +663,63 @@ impl Parser {
                     let (a, x) = self.operands2(st)?;
                     (Op::Fcmp(c, a, x), Some(Type::I64))
                 }
+                "fmadd" => {
+                    let (a, b) = self.operands2(st)?;
+                    self.punct(',')?;
+                    (Op::FMadd(a, b, self.operand(st)?), Some(Type::F64))
+                }
+                "kernel" => {
+                    let (dst, src) = self.operands2(st)?;
+                    self.punct(',')?;
+                    let len = self.operand(st)?;
+                    self.punct('(')?;
+                    let mut ops = vec![];
+                    while !self.eat_punct(')') {
+                        ops.push(match self.word()?.as_str() {
+                            "x" => Lane::Input,
+                            "scalar" => Lane::Scalar(self.operand(st)?),
+                            "fadd" => Lane::Bin(FBinOp::Add),
+                            "fsub" => Lane::Bin(FBinOp::Sub),
+                            "fmul" => Lane::Bin(FBinOp::Mul),
+                            "fdiv" => Lane::Bin(FBinOp::Div),
+                            "fsqrt" => Lane::Sqrt,
+                            _ => return Err(self.error("unknown kernel operation")),
+                        });
+                    }
+                    (Op::Kernel(Kernel { dst, src, len, ops }), None)
+                }
+                "fmap" => {
+                    let kind = self.word()?;
+                    let op = match kind.as_str() {
+                        "fadd" => FBinOp::Add,
+                        "fsub" => FBinOp::Sub,
+                        "fmul" | "madd" => FBinOp::Mul,
+                        "fdiv" => FBinOp::Div,
+                        _ => return Err(self.error("unknown fmap operation")),
+                    };
+                    let (dst, src) = self.operands2(st)?;
+                    self.punct(',')?;
+                    let (len, rhs) = self.operands2(st)?;
+                    let bias = if kind == "madd" {
+                        self.punct(',')?;
+                        Some(self.operand(st)?)
+                    } else {
+                        None
+                    };
+                    (
+                        Op::FMap(FloatMap {
+                            dst,
+                            src,
+                            len,
+                            op,
+                            rhs,
+                            bias,
+                        }),
+                        None,
+                    )
+                }
+                "floori" => (Op::FloorInt(self.operand(st)?), Some(Type::I64)),
+                "fsqrt" => (Op::FSqrt(self.operand(st)?), Some(Type::F64)),
                 "sitofp" => (Op::Sitofp(self.operand(st)?), Some(Type::F64)),
                 "fptosi" => (Op::Fptosi(self.operand(st)?), Some(Type::I64)),
                 "bitcast" => {

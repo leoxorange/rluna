@@ -1,0 +1,130 @@
+# 投影后的屏幕坐标。q 是相机空间深度的倒数，值越大表示离相机越近。
+trail Point follow Copy:
+    x :: Float
+    y :: Float
+    q :: Float
+
+# 扫描带覆盖 [start, stop) 行。两条边的横坐标每行分别增加 dl 和 dr，
+# 深度倒数 q 沿屏幕的 X、Y 方向每像素分别变化 dx、dy。
+trail Band follow Copy:
+    start :: Int
+    stop :: Int
+    left :: Float
+    right :: Float
+    dl :: Float
+    dr :: Float
+    q :: Float
+    dx :: Float
+    dy :: Float
+    color :: Int
+
+# 以像素中心采样，返回中心坐标不小于 v 的第一个像素下标。
+# 起点包含、终点排除，使共边的两个三角形不会重复覆盖同一像素。
+boundary v = 0 - floor (0.5 - v)
+
+# 用短边 a 到 b 和长边 top 到 bottom 构造一个扫描带。
+# 从首个可见行的像素中心计算两条边的位置，以及该行第 0 列的深度倒数。
+band @a @b @top @bottom dx dy color =
+    start = max 0 (boundary a.y)
+    stop = boundary b.y
+    if start >= stop:
+        ret []
+    dl = (b.x - a.x) / (b.y - a.y)
+    dr = (bottom.x - top.x) / (bottom.y - top.y)
+    y = start + 0.5
+    l = a.x + (y - a.y) * dl
+    r = top.x + (y - top.y) * dr
+    q = top.q + (0.5 - top.x) * dx + (y - top.y) * dy
+    [Band {start = start, stop = stop, left = l, right = r, dl = dl, dr = dr, q = q, dx = dx, dy = dy, color = color}]
+
+# 按纵坐标排列顶点，跳过面积接近零的三角形。求出深度倒数的屏幕梯度，
+# 再沿中间顶点所在的水平线将三角形分成上下两个扫描带。
+triangle @a @b @c color =
+    if a.y > b.y:
+        ret triangle b a c color
+    if b.y > c.y:
+        ret triangle a c b color
+    x1 = b.x - a.x
+    x2 = c.x - a.x
+    y1 = b.y - a.y
+    y2 = c.y - a.y
+    area = x1 * y2 - x2 * y1
+    if abs area < 0.000001:
+        ret []
+    dx = ((b.q - a.q) * y2 - (c.q - a.q) * y1) / area
+    dy = (x1 * (c.q - a.q) - x2 * (b.q - a.q)) / area
+    band a b a c dx dy color ++ band b c a c dx dy color
+
+# 计算当前行与各扫描带两条边的交点，将覆盖区间裁到画布宽度内，并跳过空区间。
+row @active y width =
+    spans = []
+    loop b in @active:
+        t = y - b.start
+        a = boundary (b.left + b.dl * t)
+        z = boundary (b.right + b.dr * t)
+        l = max 0 (min a z)
+        r = min width (max a z)
+        if l < r:
+            spans = spans ++ [DepthSpan {first = l, last = r, q = b.q + t * b.dy, dx = b.dx, color = b.color}]
+    spans
+
+# 完成遮挡判断后可以一次绘制的连续同色像素。
+trail Run:
+    x :: Int
+    width :: Int
+    color :: Int
+
+# 无窗口测试用的参考实现。从左向右找出深度倒数最大的面。
+# 新区间开始、当前可见区间结束，
+# 或另一面的深度倒数超过当前面时，都要重新判断谁在前面。
+visible @spans width =
+    runs = []
+    x = 0
+    loop step in [0..infinite]:
+        if x >= width:
+            over
+        stop = width
+        depth = 0.0
+        slope = 0.0
+        color = 0
+        end_x = width
+        loop s in @spans:
+            if s.first > x:
+                stop = min stop s.first
+            else:
+                if s.last > x:
+                    q = s.q + x * s.dx
+                    if q > depth:
+                        depth = q
+                        slope = s.dx
+                        color = s.color
+                        end_x = s.last
+        if depth > 0.0:
+            stop = min stop end_x
+            loop s in @spans:
+                if s.first <= x && s.last > x && s.dx > slope:
+                    gap = depth - (s.q + x * s.dx)
+                    if gap < (s.dx - slope) * (stop - x):
+                        stop = min stop (x + 1 + floor (gap / (s.dx - slope)))
+            runs = runs ++ [Run {x = x, width = stop - x, color = color}]
+        x = stop
+    runs
+
+# 按起始行排序，每行只保留仍与该行相交的扫描带。
+# 先用 Luna 生成每一行的区间列表，再把只读列表交给 GUI 的并行深度测试。
+# 每个任务独立处理若干组连续的 8 行，窗口事件和最终提交仍在主线程执行。
+draw @canvas bands =
+    ordered = sort_by (\@b -> b.start) bands
+    i = 0
+    active = []
+    rows = []
+    loop y in [0..canvas.height]:
+        active = [b | b in active, b.stop > y]
+        loop j in [i..len ordered]:
+            item = at ordered j
+            if item.start > y:
+                over
+            active = active ++ [item]
+            i = j + 1
+        rows = rows ++ [row active y canvas.width]
+    gui_depth_rows canvas.window canvas.left canvas.top rows

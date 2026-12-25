@@ -1,12 +1,7 @@
 //! x86-64 code generation from LIR (Windows x64 calling convention).
 //!
-//! Integer values live in the callee-saved registers rbx, rsi, rdi and
-//! r12-r15 where `regalloc` puts them, and in 8-byte stack slots otherwise
-//! (floats always: Windows asks a function to keep all 128 bits of the
-//! callee-saved xmm6-xmm15, so they are left alone). Each instruction loads
-//! its operands into scratch registers (rax, rcx, rdx, xmm0, xmm1),
-//! computes, and puts the result back where it lives: a register move
-//! instead of memory for a value in a register.
+//! Persistent values use callee-saved integer registers and xmm6..15.
+//! Spills use 8-byte stack slots. Scratch registers are caller-saved.
 //!
 //! Frame layout (rbp-relative, growing down):
 //!
@@ -35,18 +30,34 @@ pub mod asm;
 
 use std::collections::HashMap;
 
+use super::vector::{Plan, Step};
 use crate::codegen::regalloc::{self, Allocation};
-use crate::codegen::{CodeFunc, import_symbol};
+use crate::codegen::{CodeFunc, Cpu, Simd, import_symbol};
 use crate::lir::{
     FBinOp, FCond, Function, IBinOp, ICond, MemTy, Module, Op, Terminator, Type, Value,
 };
 use asm::*;
 
+impl From<FBinOp> for Sse {
+    fn from(op: FBinOp) -> Self {
+        match op {
+            FBinOp::Add => Sse::Add,
+            FBinOp::Sub => Sse::Sub,
+            FBinOp::Mul => Sse::Mul,
+            FBinOp::Div => Sse::Div,
+        }
+    }
+}
+
 pub fn compile_module(m: &Module) -> Vec<CodeFunc> {
+    compile_for(m, Cpu::default())
+}
+
+pub fn compile_for(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
     let externs: HashMap<&str, ()> = m.externs.iter().map(|e| (e.name.as_str(), ())).collect();
     m.funcs
         .iter()
-        .map(|f| compile_function(f, &externs))
+        .map(|f| compile_function(f, &externs, cpu))
         .collect()
 }
 
@@ -57,6 +68,7 @@ struct Frame {
     scratch: i32,
     /// Where the callee-saved registers the function uses are saved.
     saved: i32,
+    saved_xmm: i32,
     size: i32,
 }
 
@@ -107,6 +119,8 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
     let scratch = -offset;
     offset += 8 * alloc.used_int as i32;
     let saved = -offset;
+    offset += 16 * alloc.used_float as i32;
+    let saved_xmm = -offset;
     // Shadow space plus arguments 5, 6, ...; sized for the largest call.
     let outgoing = 32 + 8 * max_call_args.saturating_sub(4) as i32;
     // The ABI requires rsp to be 16-byte aligned at every `call`. On entry
@@ -118,6 +132,7 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
         allocas,
         scratch,
         saved,
+        saved_xmm,
         size,
     }
 }
@@ -125,18 +140,20 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
 struct Emitter<'a> {
     f: &'a Function,
     alloc: Allocation,
+    cpu: Cpu,
     frame: Frame,
     a: Asm,
     labels: Vec<Label>,
     externs: &'a HashMap<&'a str, ()>,
 }
 
-fn compile_function(f: &Function, externs: &HashMap<&str, ()>) -> CodeFunc {
-    let alloc = regalloc::allocate(f, SAVED_REGS.len(), 0);
+fn compile_function(f: &Function, externs: &HashMap<&str, ()>, cpu: Cpu) -> CodeFunc {
+    let alloc = regalloc::allocate(f, SAVED_REGS.len(), 10);
     let frame = layout(f, &alloc);
     let mut e = Emitter {
         f,
         alloc,
+        cpu,
         frame,
         a: Asm::default(),
         labels: Vec::new(),
@@ -148,8 +165,24 @@ fn compile_function(f: &Function, externs: &HashMap<&str, ()>) -> CodeFunc {
     for (i, block) in f.blocks.iter().enumerate() {
         e.a.bind(e.labels[i]);
         e.a.comment(format!("block {}", block.name));
-        for inst in &block.insts {
-            e.inst(inst.result, &inst.op);
+        let mut code = block.insts.as_slice();
+        while let Some((inst, rest)) = code.split_first() {
+            if cpu.simd != Simd::Scalar
+                && let Some(p) = super::vector::pair(code, &e.alloc.uses)
+            {
+                e.ld(RAX, p.left);
+                e.ld(RCX, p.right);
+                e.a.packed_mem(2, 0, RAX, false);
+                e.a.packed_mem(2, 1, RCX, false);
+                e.a.packed_op(2, p.op.into(), 0, 1);
+                e.stx(p.low, Xmm(0));
+                e.a.high_double();
+                e.stx(p.high, Xmm(0));
+                code = &code[6..];
+            } else {
+                e.inst(inst.result, &inst.op);
+                code = rest;
+            }
         }
         e.terminator(block.term.as_ref().expect("block without terminator"), i);
     }
@@ -171,41 +204,61 @@ impl<'a> Emitter<'a> {
         self.f.value_ty(v)
     }
 
-    /// The register `v` lives in, if any (only integers get one).
-    fn home(&self, v: Value) -> Option<Reg> {
-        self.alloc.reg(v).map(|r| SAVED_REGS[r])
+    fn xmm(&self, v: Value) -> Option<Xmm> {
+        if self.ty(v) == Type::F64 {
+            self.alloc.reg(v).map(|i| Xmm(6 + i as u8))
+        } else {
+            None
+        }
     }
 
+    // Block arguments, constants, bitcasts and stack arguments pass raw bits.
     fn ld(&mut self, r: Reg, v: Value) {
-        match self.home(v) {
-            Some(h) if h != r => self.a.mov_rr(r, h),
-            Some(_) => {}
-            None => {
-                let s = self.slot(v);
-                self.a.load(r, RBP, s);
-            }
+        if let Some(x) = self.xmm(v) {
+            self.a.movq(x, r, false);
+        } else if let Some(i) = self.alloc.reg(v) {
+            self.a.mov_rr(r, SAVED_REGS[i]);
+        } else {
+            self.a.load(r, RBP, self.slot(v));
         }
     }
-
     fn st(&mut self, v: Value, r: Reg) {
-        match self.home(v) {
-            Some(h) if h != r => self.a.mov_rr(h, r),
-            Some(_) => {}
-            None => {
-                let s = self.slot(v);
-                self.a.store(RBP, s, r);
-            }
+        if let Some(x) = self.xmm(v) {
+            self.a.movq(x, r, true);
+        } else if let Some(i) = self.alloc.reg(v) {
+            self.a.mov_rr(SAVED_REGS[i], r);
+        } else {
+            self.a.store(RBP, self.slot(v), r);
         }
     }
-
     fn ldx(&mut self, x: Xmm, v: Value) {
-        let s = self.slot(v);
-        self.a.load_sd(x, RBP, s);
+        if let Some(h) = self.xmm(v) {
+            self.a.mov_xmm(x, h);
+        } else {
+            self.a.load_sd(x, RBP, self.slot(v));
+        }
     }
-
     fn stx(&mut self, v: Value, x: Xmm) {
-        let s = self.slot(v);
-        self.a.store_sd(RBP, s, x);
+        if let Some(h) = self.xmm(v) {
+            self.a.mov_xmm(h, x);
+        } else {
+            self.a.store_sd(RBP, self.slot(v), x);
+        }
+    }
+    fn srcx(&mut self, v: Value, scratch: Xmm) -> Xmm {
+        self.xmm(v).unwrap_or_else(|| {
+            self.ldx(scratch, v);
+            scratch
+        })
+    }
+    fn preserve_xmm(&mut self, restore: bool) {
+        for k in 0..self.alloc.used_float {
+            self.a.save_xmm(
+                Xmm(6 + k as u8),
+                self.frame.saved_xmm + 16 * k as i32,
+                restore,
+            );
+        }
     }
 
     /// Function entry: save the caller's rbp, make rbp point at our frame
@@ -222,6 +275,7 @@ impl<'a> Emitter<'a> {
         for (k, &r) in SAVED_REGS[..self.alloc.used_int].iter().enumerate() {
             self.a.store(RBP, self.frame.saved + 8 * k as i32, r);
         }
+        self.preserve_xmm(false);
         let params = self.f.blocks[0].params.clone();
         for (i, &p) in params.iter().enumerate() {
             if i < 4 {
@@ -237,12 +291,116 @@ impl<'a> Emitter<'a> {
     }
 
     fn epilogue(&mut self) {
+        self.preserve_xmm(true);
         for (k, &r) in SAVED_REGS[..self.alloc.used_int].iter().enumerate() {
             self.a.load(r, RBP, self.frame.saved + 8 * k as i32);
         }
         self.a.mov_rr(RSP, RBP);
         self.a.pop_rbp();
         self.a.ret();
+    }
+
+    /// Keep the three pointers and remaining count in volatile GPRs.
+    /// Never read a partial vector, even when the array ends at a page boundary.
+    fn float_map(&mut self, m: Plan) {
+        let lanes = match self.cpu.simd {
+            Simd::Scalar => 1,
+            Simd::Baseline => 2,
+            Simd::Avx2 => 4,
+            Simd::Avx512 => 8,
+        };
+        self.ld(R8, m.len);
+        for (r, v) in [(RAX, Some(m.src)), (RCX, Some(m.dst)), (RDX, m.other)] {
+            if let Some(v) = v {
+                self.ld(r, v);
+                self.a.lea(r, r, 8);
+            }
+        }
+        for &(r, v) in &m.constants {
+            self.ldx(Xmm(r), v);
+        }
+        if lanes > 1 {
+            for &(r, _) in &m.constants {
+                self.a.broadcast(lanes, r);
+            }
+            let head = self.a.new_label();
+            let last = self.a.new_label();
+            let tail = self.a.new_label();
+            self.a.mov_imm(R9, lanes as i64);
+            // Unroll short maps by two, with one possible vector left over.
+            if m.steps.len() <= 8 {
+                self.a.mov_imm(Reg(10), 2 * lanes as i64);
+                self.a.bind(head);
+                self.a.alu(Alu::Cmp, R8, Reg(10));
+                self.a.jcc(Cond::B, last);
+                self.map_step(&m, lanes);
+                self.map_step(&m, lanes);
+                self.a.jmp(head);
+                self.a.bind(last);
+            } else {
+                self.a.bind(head);
+                self.a.bind(last);
+            }
+            self.a.alu(Alu::Cmp, R8, R9);
+            self.a.jcc(Cond::B, tail);
+            self.map_step(&m, lanes);
+            if m.steps.len() > 8 {
+                self.a.jmp(head);
+            }
+            self.a.bind(tail);
+            if lanes > 2 {
+                self.a.vzeroupper();
+            }
+        }
+        let scalar = self.a.new_label();
+        let end = self.a.new_label();
+        self.a.test(R8, R8);
+        self.a.jcc(Cond::E, end);
+        self.a.mov_imm(R9, 1);
+        self.a.bind(scalar);
+        self.map_step(&m, 1);
+        self.a.jcc(Cond::NE, scalar);
+        self.a.bind(end);
+    }
+
+    fn map_step(&mut self, m: &Plan, lanes: usize) {
+        for step in &m.steps {
+            match *step {
+                Step::Input(r) if lanes == 1 => self.a.load_sd(Xmm(r), RAX, 0),
+                Step::Input(r) => self.a.packed_mem(lanes, r, RAX, false),
+                Step::Other if lanes == 1 => self.a.load_sd(Xmm(1), RDX, 0),
+                Step::Other => self.a.packed_mem(lanes, 1, RDX, false),
+                Step::Copy(d, r) if lanes == 1 => self.a.mov_xmm(Xmm(d), Xmm(r)),
+                Step::Copy(d, r) => self.a.packed_copy(lanes, d, r),
+                Step::Fma => self.a.fma213(lanes),
+                Step::Sqrt(r) if lanes == 1 => self.a.sse(Sse::Sqrt, Xmm(r), Xmm(r)),
+                Step::Sqrt(r) => self.a.packed_op(lanes, Sse::Sqrt, r, r),
+                Step::Binary(op, d, r) => {
+                    let op = op.into();
+                    if lanes == 1 {
+                        self.a.sse(op, Xmm(d), Xmm(r));
+                    } else {
+                        self.a.packed_op(lanes, op, d, r);
+                    }
+                }
+            }
+        }
+        if lanes == 1 {
+            self.a.store_sd(RCX, 0, Xmm(0));
+        } else {
+            self.a.packed_mem(lanes, 0, RCX, true);
+        }
+        self.advance_map(m.other.is_some(), lanes);
+    }
+
+    fn advance_map(&mut self, array: bool, lanes: usize) {
+        let stride = lanes as i32 * 8;
+        self.a.lea(RAX, RAX, stride);
+        self.a.lea(RCX, RCX, stride);
+        if array {
+            self.a.lea(RDX, RDX, stride);
+        }
+        self.a.alu(Alu::Sub, R8, R9);
     }
 
     fn inst(&mut self, result: Option<Value>, op: &Op) {
@@ -268,6 +426,7 @@ impl<'a> Emitter<'a> {
                     IBinOp::Mul => self.a.imul(RAX, RCX),
                     IBinOp::Shl => self.a.shift_cl(Shift::Shl, RAX),
                     IBinOp::Shr => self.a.shift_cl(Shift::Shr, RAX),
+                    IBinOp::SMin | IBinOp::SMax => self.a.select_bound(*op == IBinOp::SMin),
                     IBinOp::Sar => self.a.shift_cl(Shift::Sar, RAX),
                     // x86 division divides the 128-bit number rdx:rax and
                     // leaves the quotient in rax and the remainder in rdx.
@@ -290,16 +449,12 @@ impl<'a> Emitter<'a> {
                 self.st(d.unwrap(), out);
             }
             Op::FBin(op, x, y) => {
-                self.ldx(Xmm(0), *x);
-                self.ldx(Xmm(1), *y);
-                let sse = match op {
-                    FBinOp::Add => Sse::Add,
-                    FBinOp::Sub => Sse::Sub,
-                    FBinOp::Mul => Sse::Mul,
-                    FBinOp::Div => Sse::Div,
-                };
-                self.a.sse(sse, Xmm(0), Xmm(1));
-                self.stx(d.unwrap(), Xmm(0));
+                let dst = self.xmm(d.unwrap()).unwrap_or(Xmm(0));
+                self.ldx(dst, *x);
+                let rhs = self.srcx(*y, Xmm(1));
+                let sse = (*op).into();
+                self.a.sse(sse, dst, rhs);
+                self.stx(d.unwrap(), dst);
             }
             Op::Icmp(c, x, y) => {
                 self.ld(RAX, *x);
@@ -362,6 +517,49 @@ impl<'a> Emitter<'a> {
                 self.a.movzx8(RAX, RAX);
                 self.st(d.unwrap(), RAX);
             }
+            Op::FMadd(a, b, c) => {
+                self.ldx(Xmm(0), *a);
+                self.ldx(Xmm(1), *b);
+                self.ldx(Xmm(2), *c);
+                if self.cpu.contract && matches!(self.cpu.simd, Simd::Avx2 | Simd::Avx512) {
+                    self.a.fma213(1);
+                } else {
+                    self.a.sse(Sse::Mul, Xmm(0), Xmm(1));
+                    self.a.sse(Sse::Add, Xmm(0), Xmm(2));
+                }
+                self.stx(d.unwrap(), Xmm(0));
+            }
+            Op::FMap(m) => self.float_map(Plan::simple(
+                *m,
+                self.ty(m.rhs) == Type::I64,
+                self.cpu.contract && matches!(self.cpu.simd, Simd::Avx2 | Simd::Avx512),
+            )),
+            Op::Kernel(k) => self.float_map(Plan::expression(k)),
+            Op::FloorInt(x) => {
+                self.ldx(Xmm(0), *x);
+                let round = matches!(self.cpu.simd, Simd::Avx2 | Simd::Avx512);
+                if round {
+                    self.a.round_down();
+                }
+                self.a.cvttsd2si(RAX, Xmm(0));
+                if !round {
+                    // SSE2 truncates toward zero. Subtract one only when
+                    // the converted integer lies strictly above the input.
+                    let keep = self.a.new_label();
+                    self.a.cvtsi2sd(Xmm(1), RAX);
+                    self.a.ucomisd(Xmm(1), Xmm(0));
+                    self.a.jcc(Cond::BE, keep);
+                    self.a.lea(RAX, RAX, -1);
+                    self.a.bind(keep);
+                }
+                self.st(d.unwrap(), RAX);
+            }
+            Op::FSqrt(x) => {
+                let src = self.srcx(*x, Xmm(0));
+                let dst = self.xmm(d.unwrap()).unwrap_or(Xmm(1));
+                self.a.sse(Sse::Sqrt, dst, src);
+                self.stx(d.unwrap(), dst);
+            }
             Op::Sitofp(x) => {
                 self.ld(RAX, *x);
                 self.a.cvtsi2sd(Xmm(0), RAX);
@@ -375,6 +573,17 @@ impl<'a> Emitter<'a> {
             Op::Bitcast(x) => {
                 self.ld(RAX, *x);
                 self.st(d.unwrap(), RAX);
+            }
+            Op::Load(MemTy::F64, p, off) => {
+                self.ld(RAX, *p);
+                let x = self.xmm(d.unwrap()).unwrap_or(Xmm(0));
+                self.a.load_sd(x, RAX, *off);
+                self.stx(d.unwrap(), x);
+            }
+            Op::Store(MemTy::F64, p, off, v) => {
+                self.ld(RAX, *p);
+                let x = self.srcx(*v, Xmm(0));
+                self.a.store_sd(RAX, *off, x);
             }
             Op::Load(t, p, off) => {
                 self.ld(RAX, *p);

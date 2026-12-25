@@ -144,6 +144,10 @@ reverse @s :: String -> String =
 
 # -- numbers -----------------------------------------------------------------
 
+# Hardware square root. A negative input gives NaN.
+native sqrt x :: Float -> Float
+sqrt x :: Int -> Float = sqrt (x + 0.0)
+
 # The distance from zero: `abs (-3)` is 3.
 abs x :: Numeric -> Numeric = check x < 0:
     true -> -x;
@@ -402,6 +406,9 @@ repeat @s n :: String, Int -> String =
 # (`src/runtime/core.lir`, each through a function of the same name, such as
 # `rt.read_line`), since they reach outside the program. Like the rest of
 # the library, they borrow what they only read.
+
+# Monotonic microseconds. Subtract readings to measure an interval.
+native clock_us :: Int
 
 # The next line of the input (stdin), without its line ending, or void
 # when the input has ended.

@@ -1,0 +1,128 @@
+| raster
+
+# 三维坐标或向量。相机朝向 Z 轴正方向，Y 轴正方向朝上。
+trail Vec follow Copy:
+    x :: Float
+    y :: Float
+    z :: Float
+
+# 用三个分量构造一个三维向量，也可用来表示顶点位置。
+vec x y z = Vec {x = x, y = y, z = z}
+
+# 计算 a 减 b。若两者是顶点，结果就是从 b 指向 a 的向量。
+sub @a @b = vec (a.x - b.x) (a.y - b.y) (a.z - b.z)
+
+# 计算点积。向量与自身的点积等于长度的平方。
+dot @a @b = a.x * b.x + a.y * b.y + a.z * b.z
+
+# 按右手定则计算叉积。对三角形的两条边做叉积即可得到面法线。
+cross @a @b = vec (a.y * b.z - a.z * b.y) (a.z * b.x - a.x * b.z) (a.x * b.y - a.y * b.x)
+
+# 将向量缩放到单位长度。零向量没有方向，直接返回零向量。
+unit @v =
+    d = dot v v
+    if d == 0.0:
+        ret vec 0.0 0.0 0.0
+    s = sqrt d
+    vec (v.x / s) (v.y / s) (v.z / s)
+
+# 先利用周期性和对称性将弧度折叠到 [-π/2, π/2]，再用泰勒多项式近似正弦。
+sin t =
+    x = t - 2.0 * PI * floor ((t + PI) / (2.0 * PI))
+    if x > PI * 0.5:
+        x = PI - x
+    if x < -0.5 * PI:
+        x = -PI - x
+    u = x * x
+    x * (1.0 - u / 6.0 * (1.0 - u / 20.0 * (1.0 - u / 42.0 * (1.0 - u / 72.0 * (1.0 - u / 110.0)))))
+
+# 利用 cos(t) = sin(t + π/2) 计算余弦，输入为弧度。
+cos t = sin (t + PI * 0.5)
+
+# 三角面只保存三个顶点索引和色调，多个面可以共用顶点。
+trail Face:
+    a :: Int
+    b :: Int
+    c :: Int
+    tint :: Float
+
+# 按给定顺序创建三角面。顶点顺序决定法线朝向，tint 控制青色到紫色的过渡。
+face a b c tint = Face {a = a, b = b, c = c, tint = tint}
+
+# 索引网格。每个面的 a、b、c 都是 vertices 中从 0 开始的下标。
+trail Mesh:
+    vertices :: [Vec]
+    faces :: [Face]
+
+# 将顶点先绕 Y 轴、再绕 X 轴旋转，最后沿 Z 轴平移到相机前方。
+# sy、cy 和 sx、cx 是每帧预先算好的两组正弦和余弦。
+rotate @p sy cy sx cx distance =
+    x = p.x * cy + p.z * sy
+    z = p.z * cy - p.x * sy
+    vec x (p.y * cx - z * sx) (distance + p.y * sx + z * cx)
+
+# 根据单位法线和色调计算整个面的颜色。叠加主光的漫反射、冷色轮廓光和镜面高光，
+# 再将各颜色通道限制在 255 以内。
+shade @n tint =
+    key = max 0.0 (n.y * 0.64 - n.x * 0.48 - n.z * 0.60)
+    rim = max 0.0 (n.x * 0.8 + n.y * 0.2 + n.z * 0.45)
+    h = max 0.0 (n.y * 0.358 - n.x * 0.268 - n.z * 0.894)
+    h = h * h * h * h
+    shine = 125.0 * h * h * h * h * h * h
+    light = 0.24 + 0.76 * key
+    r = 7.0 + light * (33.0 + 144.0 * tint) + 57.0 * rim + shine
+    g = 9.0 + light * (226.0 - 140.0 * tint) + 111.0 * rim + shine
+    b = 26.0 + light * 210.0 + 140.0 * rim + shine
+    rgb (min 255 (round r)) (min 255 (round g)) (min 255 (round b))
+
+# cx、cy 是投影中心，focal 是以像素为单位的焦距，near 是近裁剪面到相机的距离。
+trail Camera:
+    cx :: Float
+    cy :: Float
+    focal :: Float
+    near :: Float = 0.25
+
+# 用焦距和深度之比缩放坐标，翻转 Y 轴以适配屏幕，并保留深度倒数供光栅化使用。
+project @cam @p =
+    q = 1.0 / p.z
+    raster.Point {x = cam.cx + p.x * cam.focal * q, y = cam.cy - p.y * cam.focal * q, q = q}
+
+# 裁剪从 a 到 b 的有向边。保留可见的起点，若边穿过近裁剪面，再追加交点。
+# 终点交给下一条边处理，依次拼接三条边的结果就能得到裁剪后的多边形。
+edge @a @b near =
+    out = []
+    if a.z >= near:
+        out = [copy a]
+    if (a.z >= near) != (b.z >= near):
+        t = (near - a.z) / (b.z - a.z)
+        out = out ++ [vec (a.x + t * (b.x - a.x)) (a.y + t * (b.y - a.y)) near]
+    out
+
+# 剔除背向相机的三角面并计算光照。完全可见的面直接投影，跨越近裁剪面的面
+# 先裁剪，再以第一个顶点为公共顶点拆成三角形，最后生成扫描带。
+emit @cam @a @b @c tint =
+    normal = cross (sub b a) (sub c a)
+    if dot normal a >= 0.0:
+        ret []
+    color = shade (unit normal) tint
+    if a.z >= cam.near && b.z >= cam.near && c.z >= cam.near:
+        ret raster.triangle (project cam a) (project cam b) (project cam c) color
+    poly = edge a b cam.near ++ edge b c cam.near ++ edge c a cam.near
+    bands = []
+    loop i in [2..len poly]:
+        bands = bands ++ raster.triangle (project cam (at poly 0)) (project cam (at poly (i - 1))) (project cam (at poly i)) color
+    bands
+
+# 绘制一帧。按画布尺寸设置投影，每个共享顶点只变换一次，
+# 再汇总所有面的扫描带，统一处理不同面之间的遮挡。
+render @canvas @mesh yaw pitch distance =
+    sy = sin yaw
+    cy = cos yaw
+    sx = sin pitch
+    cx = cos pitch
+    cam = Camera {cx = canvas.width * 0.5, cy = canvas.height * 0.5, focal = 1.08 * min canvas.width canvas.height}
+    points = [rotate v sy cy sx cx distance | v in @mesh.vertices]
+    bands = []
+    loop f in @mesh.faces:
+        bands = bands ++ emit cam (at points f.a) (at points f.b) (at points f.c) f.tint
+    raster.draw canvas bands

@@ -1,0 +1,59 @@
+| engine > e
+| raster > r
+
+# 断言失败时打印对应的测试名称，并以非零状态退出。
+expect ok @message =
+    if !ok:
+        echo message
+        exit 1
+
+# 只计算指定行的可见区间，返回第 x 列的颜色。未覆盖时返回 0，无需打开窗口。
+pixel @bands x y =
+    active = [copy b | b in @bands, b.start <= y, y < b.stop]
+    spans = r.row active y 32
+    loop run in r.visible spans 32:
+        if run.x <= x && x < run.x + run.width:
+            ret run.color
+    0
+
+# 用屏幕坐标和深度倒数构造测试顶点。
+point x y q = r.Point {x = x, y = y, q = q}
+
+# 验证三角函数、透视投影、深度交叉、绘制顺序、共边覆盖、近裁剪和背面剔除。
+main =
+    expect (abs (e.sin (PI / 2) - 1.0) < 0.00001) "sine"
+    expect (abs (e.cos (3.0 * PI) + 1.0) < 0.00001) "cosine"
+    cam = e.Camera {cx = 16.0, cy = 16.0, focal = 8.0}
+    p = e.project cam (e.vec 1.0 1.0 2.0)
+    expect (p.x == 20.0 && p.y == 12.0 && p.q == 0.5) "perspective divide"
+
+    # 两个三角形的轮廓相同，深度梯度相反。x = 8 处没有区间端点，但前后关系会交换。
+    a = point 0.0 0.0 1.0
+    b = point 16.0 0.0 3.0
+    c = point 0.0 16.0 1.0
+    d = point 0.0 0.0 3.0
+    f = point 16.0 0.0 1.0
+    g = point 0.0 16.0 3.0
+    bands = r.triangle a b c red ++ r.triangle d f g blue
+    expect (pixel bands 7 1 == blue && pixel bands 8 1 == red) "depth crossing"
+    reverse = r.triangle g d f blue ++ r.triangle b c a red
+    expect (pixel reverse 7 1 == blue && pixel reverse 8 1 == red) "draw order"
+    expect (pixel bands 15 1 == 0) "outside triangle"
+    expect (len (r.triangle a b a red) == 0) "degenerate triangle"
+
+    # 共用对角线上的每个像素都应恰好属于一个三角形。
+    square = r.triangle a b c red ++ r.triangle c b (point 16.0 16.0 1.0) blue
+    loop y in [0..16]:
+        total = 0
+        loop span in r.row square y 32:
+            total = total + span.last - span.first
+        expect (total == 16) "shared edge"
+
+    left = e.vec (-1.0) (-1.0) 2.0
+    right = e.vec 1.0 (-1.0) 2.0
+    top = e.vec 0.0 1.0 (-1.0)
+    clipped = e.emit cam left top right 0.5
+    expect (pixel clipped 16 16 != 0) "near-plane clipping"
+    expect (len (e.emit cam left right top 0.5) == 0) "back-face culling"
+    expect (len (e.edge top top cam.near) == 0) "behind camera"
+    echo "Renderer tests passed"

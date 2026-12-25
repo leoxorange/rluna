@@ -20,6 +20,10 @@ lunac hello.luna --emit=ast,ir,asm     # 同时输出语法树、中间表示（
 
 目标平台有 `macos-arm64`（Apple 芯片的 Mac）和 `windows-x64`。不写 `--target` 时，lunac 为它当前运行的系统编译。
 
+使用 `--cpu=native` 可针对当前 CPU 生成机器码。分发程序时建议使用默认设置，以兼容目标平台上的其他处理器。详见 [SIMD、FMA 和性能测试](docs/compiler.md#numeric-code-generation)。
+
+用两次 `clock_us` 的差值测量耗时（微秒）。编译时加 `--profile` 可在程序正常退出后从标准错误读取函数调用次数和耗时。大型独立浮点数组运算默认最多分为 4 个任务，可用 `--threads=1` 对照单任务性能。
+
 ### 编辑器支持
 
 `editors/vscode` 是一个 Visual Studio Code 扩展，可以为 luna 代码提供语法高亮。使用时，在这个仓库的根目录把它链接到 VS Code 的扩展文件夹，然后重新加载 VS Code（Windows 和其他方式见 `editors/vscode/README.md`）：
@@ -792,6 +796,7 @@ main =
 
 | 函数 | 结果 | 它的数组或字符串 |
 |---|---|---|
+| `sqrt x` | 计算 Int 或 Float 的平方根，返回 Float。负数返回 NaN | |
 | `abs x` | 与零的距离 | |
 | `max a b`、`min a b` | 两个可以比较的值中较大的、较小的 | |
 | `sum a`、`product a` | 总和（空数组为 0）、乘积（空数组为 1） | 借用 |

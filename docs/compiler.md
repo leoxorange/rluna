@@ -25,6 +25,102 @@ lunac hello.luna --target=windows-x64   # writes hello.exe from any system
 lunac app.luna --console               # a program with windows keeps its console
 ```
 
+## Numeric code generation
+
+The default executable uses SSE2 on Windows x64 and NEON on Apple silicon.
+Use `--cpu=native` to select the widest supported backend on the build host.
+This selects instructions at compile time. Distribute the generic build
+when the destination CPU is unknown.
+
+| Option | Packed Float64 values per operation |
+| --- | --- |
+| `--cpu=scalar` | 1, useful for measuring the effect of vectorization |
+| `--cpu=generic` (default) | 2 |
+| `--cpu=native` | 2, 4 or 8 depending on the host |
+| `--features=avx2` | 4, Windows x64 only |
+| `--features=avx512f` | 8, Windows x64 only |
+
+Choose one CPU option. Explicit features allow cross-compilation.
+`-r` checks the host before running an explicitly targeted build. Running
+an executable directly on an incompatible CPU can fault.
+
+```luna
+transform @xs scale bias :: [Float], Float, Float -> [Float] =
+    [x * scale + bias | x in @xs]
+```
+
+The compiler recognizes unguarded maps over contiguous `[Float]` data.
+Alongside `x op k` and `x * k + b`, a single input can feed a tree of
+additions, subtractions, multiplications, divisions and square roots.
+For example, `[sqrt (x * x + a) / (x + 1.0) | x in @xs]` can run as a
+single packed loop. The expression must fit six scratch registers and
+at most 48 postfix operations. Equal-length Float arrays also use packed
+multiplication for `**`. Filters, reductions and calls that remain after
+inlining keep their scalar loops.
+
+For a counted loop over `[0..len xs]`, a primitive `at xs i` in the
+direct loop body can become a load once the compiler proves the index
+is in range for that exact array. Other indices keep their checks.
+The compiler moves invariant arithmetic out of simple loops and can
+combine adjacent maps when the intermediate array has no other users.
+Short packed loops process two vectors per trip and handle the tail
+without reading past the input. Both backends can also pack matching
+operations on the first two adjacent Float fields of records when the
+loaded values have no other uses. When adjacent comprehensions extract
+Float columns from the same borrowed record array, such as `[p.x | p in @ps]`
+and `[p.y | p in @ps]`, the compiler can populate both arrays in one
+traversal. It preserves the original record layout and skips fusion across
+calls, filters or other observable work.
+
+`--fast-math` permits scalar and packed multiply-add contraction. On x64
+use it with `--cpu=native` on an FMA-capable host, or explicitly select
+`--features=avx2,fma` or `--features=avx512f,fma`. ARM64 supports FMA
+with the generic and native modes. Fused operations round once, which
+can change comparisons and final results. The default keeps separate
+rounding. No general reassociation or approximate division is enabled.
+
+To compare the two loops in [numeric.luna](../benchmarks/numeric.luna),
+build the same file with each mode and measure several runs on the same
+machine. Each timing is followed by a result to check for numerical changes.
+
+```
+lunac benchmarks/numeric.luna --cpu=scalar -o scalar -r
+lunac benchmarks/numeric.luna --cpu=native --emit=ir,asm -o native -r
+lunac benchmarks/numeric.luna --cpu=native --fast-math -o fused -r
+```
+
+### Timing and parallel execution
+
+Subtract two `clock_us` readings to measure elapsed microseconds. The GUI
+`clock` still uses milliseconds. Compile a Luna source file with `--profile`
+for a tab-separated report on stderr at normal exit. It lists each
+executed function's name, call count and inclusive wall time in
+microseconds. Nested calls count towards the caller's time, so summing
+rows double counts work. Inlined code and time spent waiting for workers
+belong to the caller. The runtime and generated workers have no counters.
+Use an uninstrumented build for throughput measurements.
+
+`--threads=N` sets a compile-time limit of 1 to 16 tasks per eligible
+array map. The default is 4. With 1 the compiler omits the dispatcher.
+A map needs at least `max(262144, N * 65536)` elements to launch tasks.
+The owner allocates the output and waits for all contiguous slices.
+Workers have disjoint writes and perform only numeric operations. The
+Windows thread pool and macOS dispatch queue choose how many tasks run
+at once. If scheduling resources are unavailable, the map runs locally.
+The GUI depth pass uses the same task limit for independent groups of eight scanlines. It joins before returning to the caller.
+General loops with I/O, shared state or dependencies stay sequential.
+Emitted LIR already contains the selected dispatch and profiling code.
+
+[parallel.luna](../benchmarks/parallel.luna) times 48 passes over
+1,048,583 elements and prints elapsed microseconds followed by the last
+result. Compare that result and the median time from several runs.
+
+```sh
+lunac benchmarks/parallel.luna --cpu=native --threads=1 -o serial -r
+lunac benchmarks/parallel.luna --cpu=native --threads=4 -o parallel -r
+lunac benchmarks/parallel.luna --cpu=native --profile -o timed -r
+```
+
 ## Pipeline
 
 ```
@@ -991,6 +1087,11 @@ Heap objects come from `rt.alloc` and can be returned with `rt.free`
 | `≥ 8`    | large block of that many bytes, from and back to the OS            |
 | `< 0`    | immortal, never freed (string literals in the data section)         |
 
+The runtime caches one freed OS allocation of at most 1 MiB, including
+its header. A matching large request reuses it. A different large request
+releases it first. This avoids repeated OS mappings when alternating
+between two same-sized arrays. Freed objects leave the live count immediately.
+
 Small blocks are carved from 4 MiB chunks and recycled through one free
 list per size class, so `rt.alloc` and `rt.free` are O(1). Compiled
 programs free values as described under Ownership.
@@ -1048,9 +1149,9 @@ Instructions:
 |--------------|----------------------------------------------------------------------|
 | constants    | `iconst N`, `fconst X`                                               |
 | integer      | `iadd isub imul sdiv srem udiv urem and or xor shl shr sar`          |
-| float        | `fadd fsub fmul fdiv`                                                |
+| float        | `fadd fsub fmul fdiv fsqrt fmadd fmap`                                                |
 | compare      | `icmp eq/ne/slt/sle/sgt/sge/ult/ule/ugt/uge`, `fcmp eq/ne/lt/le/gt/ge` (→ i64 0/1) |
-| conversion   | `sitofp`, `fptosi`, `bitcast %v to T`                                |
+| conversion   | `sitofp`, `fptosi`, `floori`, `bitcast %v to T`                                |
 | memory       | `load i64/f64/u8 %p, off`, `store i64/f64/u8 %p, off, %v`, `alloca N`, `addr @sym` |
 | calls        | `call T @f(args)` (T is `i64`, `f64` or `void`)                      |
 | terminators  | `jmp b(args)`, `br %c, b1(args), b2(args)`, `ret [%v]`, `unreachable` |
@@ -1070,8 +1171,34 @@ extern @libobjc.objc_msgSend as @objc.send_f(i64, i64, f64) -> i64
 
 `addr` of an import gives the slot that holds its address (the GOT on
 macOS), so an imported variable is two loads away. Every module is checked by
-`lir::verify` before code generation. `lir::opt` currently runs dead code
-elimination inside each function and, once the program and runtime are
+`lir::verify` before code generation.
+
+`fsqrt` takes and returns an f64. `floori` rounds an f64 down to an i64.
+`fmadd %x, %a, %b` permits a fused operation when contraction is enabled.
+`fmap fmul %dst, %src, %len, %rhs` writes a fresh array of doubles.
+The first two pointers address array length fields. Elements follow
+at offset 8. The RHS is either a broadcast f64 or an i64 pointer to a
+second array. Both inputs must have at least `len` elements. Use
+`fadd`, `fsub`, `fmul`, `fdiv` or `madd` as the operation, supplying one
+additional f64 bias for `madd`. Each backend handles the remaining elements
+with scalar instructions, including the empty input case.
+
+`kernel %dst, %src, %len ( x x fmul scalar %a fadd fsqrt )` computes
+`sqrt (x * x + a)` in postfix order. The pointers and count use the same
+convention as `fmap`. The verifier checks operand types, stack depth and
+register demand before either backend emits a loop.
+
+`lir::opt` runs two inlining passes for straight-line functions including
+simple constructors. Each pass limits candidates to 32 instructions and
+allows 256 inserted instructions per caller. Escape analysis replaces
+eligible local field reads with SSA values. A record passed to a proven
+read-only consumer can instead use stack storage (up to 256 bytes per
+object and 512 bytes per function). Escaping references and objects with
+unresolved ownership keep heap storage. Small heap allocations look up
+the size class directly for payloads up to 2,040 bytes.
+
+The optimizer runs dead code elimination inside each function and,
+once the program and runtime are
 combined, removes every function, data object and import that `rt.start`
 cannot reach, so a program only carries the parts of the runtime it uses
 (`--emit=ir` still shows the whole runtime; `--emit=asm` shows what was
@@ -1127,17 +1254,17 @@ interoperate:
 
 - **AArch64** (`macos-arm64`): integer arguments in x0–x7 and float
   arguments in d0–d7, counted separately, then 8-byte stack slots; frames
-  are built with x29/x30; scratch registers are x9, x10, x16, d0 and d1;
-  values get x19–x28 and d8–d15.
+  are built with x29/x30. Scratch registers include x9–x14, x16 and v0–v3.
+  Values get x19–x28 and d8–d15.
   Data addresses use `adrp` + `add`; imported functions are called through
   the GOT.
 - **x86-64** (`windows-x64`): the Windows x64 convention (rcx, rdx, r8, r9 /
   xmm0–3 by position, 32 bytes of shadow space). Data addresses are
   RIP-relative; imported functions are called through the import address
-  table. Integer values get rbx, rsi, rdi and r12–r15; floats stay in stack
-  slots, since Windows asks a function to keep all 128 bits of the
-  callee-saved xmm6–xmm15. Instructions still compute in rax, rcx, rdx,
-  xmm0 and xmm1.
+  table. Integer values get rbx, rsi, rdi and r12–r15. Float values get
+  xmm6–xmm15. Functions save and restore all 128 bits of each used XMM
+  register. Packed loops use volatile registers and issue `vzeroupper`
+  after wide vector operations.
 
 On arm64, the benchmarks of this change run 1.3 to 3 times faster than
 with a stack slot per value (calls, integer and float loops, sorting,
@@ -1200,10 +1327,9 @@ to the window's is tested without the user's mouse or keyboard.
 - taking apart an owned value of a trail (moving its fields out), which a
   balanced tree would need for an O(log n) `put`
 
-- more LIR optimizations (constant folding, inlining), and in the
+- more LIR optimizations (constant folding, multi-block inlining), and in the
   backends: block arguments moved register to register instead of through
-  the scratch area, x86-64 instructions that use registers directly, float
-  registers on x86-64, caller-saved registers for values that live across
+  the scratch area, caller-saved registers for values that live across
   no call
 - more of the standard library
 - lazy list comprehensions (infinite lists such as `[x | x in [0..infinite]]`)

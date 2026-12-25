@@ -25,7 +25,8 @@
 //! values in caller-saved registers would have to be saved around each of
 //! those calls. The backends keep their scratch registers for computing.
 
-use crate::lir::{Function, Op, Terminator, Type, Value};
+use crate::lir::opt::operands as op_uses;
+use crate::lir::{Function, Terminator, Type, Value};
 
 /// Where each value lives.
 pub struct Allocation {
@@ -33,6 +34,8 @@ pub struct Allocation {
     /// or float register list (by the value's type), or `None` for a stack
     /// slot.
     pub regs: Vec<Option<usize>>,
+    /// Number of reads, saturated because selection only needs to detect single uses.
+    pub uses: Vec<u8>,
     /// How many registers of each list are used (the first ones), which the
     /// prologue saves and the epilogue restores.
     pub used_int: usize,
@@ -42,19 +45,6 @@ pub struct Allocation {
 impl Allocation {
     pub fn reg(&self, v: Value) -> Option<usize> {
         self.regs[v.0 as usize]
-    }
-}
-
-/// The values an instruction reads.
-fn op_uses(op: &Op) -> Vec<Value> {
-    match op {
-        Op::Iconst(_) | Op::Fconst(_) | Op::Alloca(_) | Op::Addr(_) => Vec::new(),
-        Op::IBin(_, a, b) | Op::FBin(_, a, b) | Op::Icmp(_, a, b) | Op::Fcmp(_, a, b) => {
-            vec![*a, *b]
-        }
-        Op::Sitofp(a) | Op::Fptosi(a) | Op::Bitcast(a) | Op::Load(_, a, _) => vec![*a],
-        Op::Store(_, p, _, v) => vec![*p, *v],
-        Op::Call(_, args) => args.clone(),
     }
 }
 
@@ -95,6 +85,7 @@ pub fn allocate(f: &Function, int_regs: usize, float_regs: usize) -> Allocation 
     let has = |s: &[u64], i: usize| s[i / 64] >> (i % 64) & 1 == 1;
     let mut gen_ = vec![vec![0u64; words]; nb];
     let mut kill = vec![vec![0u64; words]; nb];
+    let mut reads = vec![0u8; n];
     let mut succs = vec![Vec::new(); nb];
     for (b, block) in f.blocks.iter().enumerate() {
         for &p in &block.params {
@@ -112,6 +103,8 @@ pub fn allocate(f: &Function, int_regs: usize, float_regs: usize) -> Allocation 
             .collect::<Vec<_>>();
         for (used, result) in uses {
             for u in used {
+                let count = &mut reads[u.0 as usize];
+                *count = count.saturating_add(1);
                 if !has(&kill[b], u.0 as usize) {
                     set(&mut gen_[b], u);
                 }
@@ -213,6 +206,7 @@ pub fn allocate(f: &Function, int_regs: usize, float_regs: usize) -> Allocation 
     }
     Allocation {
         regs,
+        uses: reads,
         used_int: used[0],
         used_float: used[1],
     }

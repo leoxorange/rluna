@@ -20,6 +20,10 @@ lunac hello.luna --emit=ast,ir,asm     # also writes the syntax tree, the IR and
 
 The targets are `macos-arm64` (Apple silicon Macs) and `windows-x64`. Without `--target`, lunac builds for the system it runs on.
 
+Use `--cpu=native` to optimize for the current CPU. The default build is portable within its target. See [numeric code generation](docs/compiler.md#numeric-code-generation) for SIMD, FMA and benchmark instructions.
+
+Use `clock_us` for elapsed microseconds and `--profile` for function timings on stderr. Large independent Float maps use up to four tasks by default. Set `--threads=1` to compare serial execution.
+
 ### editor support
 
 `editors/vscode` is a Visual Studio Code extension that highlights luna code. To use it, link it into VS Code's extensions folder from the root of this repository, then reload VS Code (see `editors/vscode/README.md` for Windows and other ways):
@@ -792,6 +796,7 @@ These functions are written in luna itself (`src/std/std.luna`) and come with ev
 
 | function | what it gives | its array or string |
 |---|---|---|
+| `sqrt x` | square root of an Int or Float, returned as a Float. A negative input gives NaN | |
 | `abs x` | the distance from zero | |
 | `max a b`, `min a b` | the larger, the smaller of two values that can be compared | |
 | `sum a`, `product a` | the sum (0 if empty), the product (1 if empty) | borrowed |

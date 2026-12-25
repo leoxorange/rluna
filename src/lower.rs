@@ -653,7 +653,11 @@ impl<'a> FnLower<'a> {
         } else {
             ret_repr(self.f.ret)
         };
-        let result = self.b.call(symbol, args, ret);
+        let result = match symbol {
+            "rt.sqrt" => ret.map(|_| self.b.fsqrt(self.b.param(0))),
+            "rt.gui_floor" => ret.map(|_| self.b.floor_int(self.b.param(0))),
+            _ => self.b.call(symbol, args, ret),
+        };
         self.drop_owned(&self.owned.clone(), None);
         self.b.ret(result);
         self.b.finish()
@@ -1173,6 +1177,65 @@ impl<'a> FnLower<'a> {
         }
     }
 
+    /// Recognize only unguarded Float maps with invariant scalars.
+    /// Never hoist a call or an expression that might fail on an empty input.
+    fn float_map(&mut self, body: &TExpr, var: usize, src: Value, dst: Value, len: Value) -> bool {
+        let TExprKind::Binary { op, lhs, rhs } = &body.kind else {
+            return false;
+        };
+        let mut op = match op {
+            BinOp::Add => FBinOp::Add,
+            BinOp::Sub => FBinOp::Sub,
+            BinOp::Mul => FBinOp::Mul,
+            BinOp::Div => FBinOp::Div,
+            _ => return false,
+        };
+        let (x, other, add) = match (&lhs.kind, op) {
+            (
+                TExprKind::Binary {
+                    op: BinOp::Mul,
+                    lhs: a,
+                    rhs: b,
+                },
+                FBinOp::Add,
+            ) => {
+                op = FBinOp::Mul;
+                (a, b, Some(rhs.as_ref()))
+            }
+            _ => (lhs, rhs, None),
+        };
+        let element = |e: &TExpr| matches!(e.kind, TExprKind::Local(i) if i == var);
+        let invariant = |e: &TExpr| {
+            (e.ty == Ty::FLOAT || e.ty == Ty::INT)
+                && matches!(
+                    e.kind,
+                    TExprKind::Float(_) | TExprKind::Int(_) | TExprKind::Local(_)
+                )
+                && !element(e)
+        };
+        if !element(x)
+            || !(element(other) || invariant(other))
+            || add.is_some_and(|v| !invariant(v))
+        {
+            return false;
+        }
+        let mut scalar = |e: &TExpr| {
+            let v = self.expr(e, Use::Borrow);
+            if e.ty == Ty::INT { self.b.sitofp(v) } else { v }
+        };
+        let rhs = if element(other) { src } else { scalar(other) };
+        let bias = add.map(scalar);
+        self.b.fmap(lir::FloatMap {
+            dst,
+            src,
+            len,
+            op,
+            rhs,
+            bias,
+        });
+        true
+    }
+
     /// `[body | var in source, guard...]`: an array with `body` for each
     /// element that passes the guards. The array is allocated for every
     /// element; with guards, its length is set at the end to the number of
@@ -1193,6 +1256,15 @@ impl<'a> FnLower<'a> {
             .call("rt.array_new", vec![n], Some(Type::I64))
             .unwrap();
         let elem = ty.elem().expect("an array type");
+        if let IterKind::Array { array, .. } = it.kind
+            && it.elem == Ty::FLOAT
+            && elem == Ty::FLOAT
+            && guards.is_empty()
+            && self.float_map(body, var, array, result, n)
+        {
+            self.iter_end(&it, false);
+            return result;
+        }
         let header = self.b.new_block("each");
         let state = self.b.block_param(header, Type::I64);
         let k = self.b.block_param(header, Type::I64);
@@ -1506,6 +1578,29 @@ impl<'a> FnLower<'a> {
             .b
             .call("rt.array_new", vec![len], Some(Type::I64))
             .unwrap();
+        // Equal-size Float arrays need no per-element bounds branches.
+        // Preserve longer-tail semantics in the general loop.
+        let done = if ea == Ty::FLOAT && eb == Ty::FLOAT && elem == Ty::FLOAT {
+            let same = self.b.icmp(ICond::Eq, la, lb);
+            let fast = self.b.new_block("float_pairs");
+            let slow = self.b.new_block("unequal");
+            let end = self.b.new_block("pairs_end");
+            self.b.br(same, fast, vec![], slow, vec![]);
+            self.b.switch_to(fast);
+            self.b.fmap(lir::FloatMap {
+                dst: r,
+                src: a,
+                len,
+                op: FBinOp::Mul,
+                rhs: b,
+                bias: None,
+            });
+            self.b.jmp(end, vec![]);
+            self.b.switch_to(slow);
+            Some(end)
+        } else {
+            None
+        };
         self.count_loop(len, |this, i| {
             let in_a = this.b.icmp(ICond::Slt, i, la);
             let in_b = this.b.icmp(ICond::Slt, i, lb);
@@ -1539,6 +1634,10 @@ impl<'a> FnLower<'a> {
             this.b.switch_to(store);
             store_elem(&mut this.b, r, i, elem, v);
         });
+        if let Some(end) = done {
+            self.b.jmp(end, vec![]);
+            self.b.switch_to(end);
+        }
         r
     }
 

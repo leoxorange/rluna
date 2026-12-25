@@ -1,0 +1,19 @@
+# Time a scalar recurrence separately from contiguous Float array maps.
+step x scale bias :: Float, Float, Float -> Float = x * scale + bias
+
+transform @xs scale bias :: [Float], Float, Float -> [Float] =
+    [x * scale + bias | x in @xs]
+
+main =
+    x = 1.0
+    start = clock
+    loop i in [0..100000000]:
+        x = step x 0.999999 0.000002
+    echo ("scalar ms " + text (clock - start))
+    echo x
+    xs = [i * 1.0 | i in [0..16387]]
+    start = clock
+    loop i in [0..60000]:
+        xs = transform xs 0.9999 0.1
+    echo ("map ms " + text (clock - start))
+    echo (at xs 16386)

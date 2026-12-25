@@ -13,9 +13,53 @@
 
 pub mod aarch64;
 pub mod regalloc;
+mod vector;
 pub mod x86_64;
 
 use std::fmt::Write;
+
+/// Portable by default. Wider x86 targets require an explicit selection.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Simd {
+    Scalar,
+    #[default]
+    Baseline,
+    Avx2,
+    Avx512,
+}
+
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Cpu {
+    pub simd: Simd,
+    /// The caller has opted into single rounding and the target supports FMA.
+    pub contract: bool,
+}
+
+impl Cpu {
+    pub fn native(fast_math: bool) -> Self {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let simd = if std::is_x86_feature_detected!("avx512f") {
+                Simd::Avx512
+            } else if std::is_x86_feature_detected!("avx2") {
+                Simd::Avx2
+            } else {
+                Simd::Baseline
+            };
+            Self {
+                simd,
+                contract: fast_math
+                    && simd != Simd::Baseline
+                    && std::is_x86_feature_detected!("fma"),
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        Self {
+            simd: Simd::Baseline,
+            contract: fast_math && cfg!(target_arch = "aarch64"),
+        }
+    }
+}
 
 /// How the linker patches a symbol reference at `Reloc::offset`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

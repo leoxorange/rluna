@@ -24,6 +24,8 @@ pub fn ibin_name(op: IBinOp) -> &'static str {
         IBinOp::Xor => "xor",
         IBinOp::Shl => "shl",
         IBinOp::Shr => "shr",
+        IBinOp::SMin => "smin",
+        IBinOp::SMax => "smax",
         IBinOp::Sar => "sar",
     }
 }
@@ -193,6 +195,40 @@ pub fn print_function(f: &Function) -> String {
                 Op::Fcmp(c, a, b) => {
                     write!(out, "fcmp {} {}, {}", fcond_name(*c), v(*a), v(*b)).unwrap()
                 }
+                Op::FMadd(a, b, c) => write!(out, "fmadd {}, {}, {}", v(*a), v(*b), v(*c)).unwrap(),
+                Op::Kernel(k) => {
+                    write!(out, "kernel {}, {}, {} (", v(k.dst), v(k.src), v(k.len)).unwrap();
+                    for op in &k.ops {
+                        match op {
+                            Lane::Input => out.push_str(" x"),
+                            Lane::Scalar(s) => write!(out, " scalar {}", v(*s)).unwrap(),
+                            Lane::Bin(op) => write!(out, " {}", fbin_name(*op)).unwrap(),
+                            Lane::Sqrt => out.push_str(" fsqrt"),
+                        }
+                    }
+                    out.push_str(" )");
+                }
+                Op::FMap(m) => {
+                    let op = if m.bias.is_some() {
+                        "madd"
+                    } else {
+                        fbin_name(m.op)
+                    };
+                    write!(
+                        out,
+                        "fmap {op} {}, {}, {}, {}",
+                        v(m.dst),
+                        v(m.src),
+                        v(m.len),
+                        v(m.rhs)
+                    )
+                    .unwrap();
+                    if let Some(b) = m.bias {
+                        write!(out, ", {}", v(b)).unwrap();
+                    }
+                }
+                Op::FloorInt(a) => write!(out, "floori {}", v(*a)).unwrap(),
+                Op::FSqrt(a) => write!(out, "fsqrt {}", v(*a)).unwrap(),
                 Op::Sitofp(a) => write!(out, "sitofp {}", v(*a)).unwrap(),
                 Op::Fptosi(a) => write!(out, "fptosi {}", v(*a)).unwrap(),
                 Op::Bitcast(a) => {

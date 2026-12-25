@@ -35,6 +35,12 @@ data @rt.heap_ptr = { i64 0 }
 data @rt.heap_end = { i64 0 }
 ; free list heads for the 8 small size classes (see @rt.alloc)
 data @rt.free_lists = { zero 64 }
+; ceil(log2(i+1)) for i = (requested_bytes + 7) >> 4.
+; Each entry selects a power-of-two block, including its header.
+data @rt.small_class = { bytes "\x00\x01\x02\x02\x03\x03\x03\x03\x04\x04\x04\x04\x04\x04\x04\x04\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x05\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x06\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07\x07" }
+; One exact-size large allocation, including its header. Alternating
+; input and output arrays can reuse it without another OS mapping.
+data @rt.spare_block = { i64 0 }
 ; number of objects allocated and not freed yet; tests use it to find leaks
 data @rt.live = { i64 0 }
 ; the one void, for values of maybe types (`int?`): an immortal box
@@ -97,6 +103,55 @@ data @rt.s_index_has = { i64 9, bytes " (it has " }
 data @rt.s_index_end = { i64 1, bytes ")" }
 
 ; ---------------------------------------------------------------------------
+; Monotonic time. Keep the original clock API in milliseconds.
+; ---------------------------------------------------------------------------
+
+func @rt.sys_clock() -> i64 {
+entry:
+  %us = call i64 @rt.clock_us()
+  %scale = iconst 1000
+  %ms = udiv %us, %scale
+  ret %ms
+}
+
+; Each profiled function owns {calls, inclusive_us, name_length, name}.
+func @rt.profile_leave(%slot: i64, %start: i64) {
+entry:
+  %end = call i64 @rt.clock_us()
+  %elapsed = isub %end, %start
+  %calls = load i64 %slot, 0
+  %time = load i64 %slot, 8
+  %one = iconst 1
+  %n = iadd %calls, %one
+  %total = iadd %time, %elapsed
+  store i64 %slot, 0, %n
+  store i64 %slot, 8, %total
+  ret
+}
+
+data @rt.profile_tab = { i64 1, bytes "\t" }
+func @rt.profile_row(%slot: i64) {
+entry:
+  %calls = load i64 %slot, 0
+  br %calls, show, done
+show:
+  %time = load i64 %slot, 8
+  %offset = iconst 16
+  %name = iadd %slot, %offset
+  %tab = addr @rt.profile_tab
+  %nl = addr @rt.s_newline
+  call void @rt.err_str(%name)
+  call void @rt.err_str(%tab)
+  call void @rt.err_int(%calls)
+  call void @rt.err_str(%tab)
+  call void @rt.err_int(%time)
+  call void @rt.err_str(%nl)
+  ret
+done:
+  ret
+}
+
+; ---------------------------------------------------------------------------
 ; Process exit
 ; ---------------------------------------------------------------------------
 
@@ -146,8 +201,8 @@ entry:
 ; link of its free list in its own object area, so the lists cost no extra
 ; memory. Fresh small blocks are carved from 4 MiB chunks taken from the OS.
 ;
-; Large blocks (more than 2040 bytes) are rare and big, so each gets its own
-; memory from the OS and goes straight back to the OS when freed.
+; Large blocks use OS mappings. Keep at most one freed mapping of up
+; to 1 MiB. Release it on a size mismatch before requesting new storage.
 ;
 ; Memory from @rt.alloc is not zeroed: a reused block holds old data.
 
@@ -163,17 +218,16 @@ entry:
   %sixteen = iconst 16
   %max_small = iconst 2040
   %small = icmp sle %size, %max_small
-  br %small, find_class(%zero, %sixteen), large
-; smallest class c whose block (16 << c) holds size + 8 header bytes
-find_class(%c: i64, %block: i64):
-  %capacity = isub %block, %eight
-  %fits = icmp sle %size, %capacity
-  br %fits, have_class, next_class
-next_class:
-  %c_next = iadd %c, %one
-  %block_next = shl %block, %one
-  jmp find_class(%c_next, %block_next)
-have_class:
+  br %small, small_class, large
+small_class:
+  %seven = iconst 7
+  %four = iconst 4
+  %last_byte = iadd %size, %seven
+  %units = shr %last_byte, %four
+  %table = addr @rt.small_class
+  %entry = iadd %table, %units
+  %c = load u8 %entry, 0
+  %block = shl %sixteen, %c
   %lists = addr @rt.free_lists
   %three = iconst 3
   %list_off = shl %c, %three
@@ -193,6 +247,22 @@ carve:
   ret %object
 large:
   %total = iadd %size, %eight
+  %slot = addr @rt.spare_block
+  %spare = load i64 %slot, 0
+  %missing = icmp eq %spare, %zero
+  br %missing, map_new, check_spare
+check_spare:
+  store i64 %slot, 0, %zero
+  %old_size = load i64 %spare, 0
+  %same = icmp eq %old_size, %total
+  br %same, reuse_large, release_spare
+reuse_large:
+  %recycled = iadd %spare, %eight
+  ret %recycled
+release_spare:
+  call void @rt.sys_free(%spare, %old_size)
+  jmp map_new
+map_new:
   %mem = call i64 @rt.sys_alloc(%total)
   %failed = icmp eq %mem, %zero
   br %failed, oom, mapped
@@ -246,6 +316,17 @@ push:
   ret
 large:
   %block = isub %p, %eight
+  %limit = iconst 1048576
+  %fits = icmp ule %header, %limit
+  %slot = addr @rt.spare_block
+  %spare = load i64 %slot, 0
+  %empty = icmp eq %spare, %zero
+  %keep = and %fits, %empty
+  br %keep, cache, release
+cache:
+  store i64 %slot, 0, %block
+  ret
+release:
   call void @rt.sys_free(%block, %header)
   ret
 done:

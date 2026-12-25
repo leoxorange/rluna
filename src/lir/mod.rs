@@ -30,9 +30,13 @@
 //! function. This is how SSA handles "variables that change"; LLVM does the
 //! same with *phi nodes*, which are equivalent but harder to read.
 
+mod local;
+mod loops;
 pub mod opt;
+pub mod parallel;
 pub mod parse;
 pub mod print;
+pub mod profile;
 pub mod verify;
 
 use std::fmt;
@@ -85,6 +89,8 @@ pub enum IBinOp {
     Shl,
     Shr,
     Sar,
+    SMin,
+    SMax,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +143,63 @@ impl MemTy {
     }
 }
 
+/// Independent operations on Luna arrays (8-byte length, then doubles).
+/// dst must be fresh. An i64 rhs is an array, an f64 is broadcast.
+/// Bias is only valid for multiplication, with two roundings by default.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FloatMap {
+    pub dst: Value,
+    pub src: Value,
+    pub len: Value,
+    pub op: FBinOp,
+    pub rhs: Value,
+    pub bias: Option<Value>,
+}
+
+/// Postfix expression for one element of a pure, contiguous Float loop.
+/// The same program runs on a vector or one scalar at the tail.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lane {
+    Input,
+    Scalar(Value),
+    Bin(FBinOp),
+    Sqrt,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Kernel {
+    pub dst: Value,
+    pub src: Value,
+    pub len: Value,
+    pub ops: Vec<Lane>,
+}
+
+impl Kernel {
+    /// Scratch register budget common to both ABIs. The stack grows
+    /// upward from register zero, broadcasts downward from register five.
+    pub fn fits(&self) -> bool {
+        let mut depth = 0;
+        let mut peak = 0;
+        let mut params = Vec::new();
+        for op in &self.ops {
+            match op {
+                Lane::Input => depth += 1,
+                Lane::Scalar(v) => {
+                    depth += 1;
+                    if !params.contains(v) {
+                        params.push(*v);
+                    }
+                }
+                Lane::Bin(_) if depth >= 2 => depth -= 1,
+                Lane::Sqrt if depth >= 1 => {}
+                _ => return false,
+            }
+            peak = peak.max(depth);
+        }
+        depth == 1 && peak + params.len() <= 6 && self.ops.len() <= 48
+    }
+}
+
 /// An instruction. Each does one small thing a CPU can do in one or a few
 /// machine instructions, and operands are always values, never nested
 /// expressions. That is the gap lowering closes: `a + b * c` is a tree,
@@ -151,6 +214,13 @@ pub enum Op {
     Fcmp(FCond, Value, Value),
     /// Signed int -> float.
     Sitofp(Value),
+    FSqrt(Value),
+    /// Round down to an integer, as in the GUI pixel coordinate conversion.
+    FloorInt(Value),
+    FMap(FloatMap),
+    Kernel(Kernel),
+    /// Multiply followed by add. May contract only on opt-in targets.
+    FMadd(Value, Value, Value),
     /// Float -> signed int, truncating.
     Fptosi(Value),
     /// Reinterpret bits between i64 and f64.
@@ -450,6 +520,18 @@ impl FunctionBuilder {
 
     pub fn fcmp(&mut self, c: FCond, a: Value, b: Value) -> Value {
         self.push_val(Op::Fcmp(c, a, b), Type::I64)
+    }
+
+    pub fn fmap(&mut self, map: FloatMap) {
+        self.push(Op::FMap(map), None);
+    }
+
+    pub fn floor_int(&mut self, v: Value) -> Value {
+        self.push_val(Op::FloorInt(v), Type::I64)
+    }
+
+    pub fn fsqrt(&mut self, v: Value) -> Value {
+        self.push_val(Op::FSqrt(v), Type::F64)
     }
 
     pub fn sitofp(&mut self, a: Value) -> Value {

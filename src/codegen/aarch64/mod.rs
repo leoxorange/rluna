@@ -42,18 +42,34 @@ pub mod asm;
 
 use std::collections::HashMap;
 
+use super::vector::{Plan, Step};
 use crate::codegen::regalloc::{self, Allocation};
-use crate::codegen::{CodeFunc, import_symbol};
+use crate::codegen::{CodeFunc, Cpu, Simd, import_symbol};
 use crate::lir::{
     BlockId, FBinOp, FCond, Function, IBinOp, ICond, MemTy, Module, Op, Terminator, Type, Value,
 };
 use asm::*;
 
+impl From<FBinOp> for FAlu {
+    fn from(op: FBinOp) -> Self {
+        match op {
+            FBinOp::Add => FAlu::Add,
+            FBinOp::Sub => FAlu::Sub,
+            FBinOp::Mul => FAlu::Mul,
+            FBinOp::Div => FAlu::Div,
+        }
+    }
+}
+
 pub fn compile_module(m: &Module) -> Vec<CodeFunc> {
+    compile_for(m, Cpu::default())
+}
+
+pub fn compile_for(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
     let externs: HashMap<&str, ()> = m.externs.iter().map(|e| (e.name.as_str(), ())).collect();
     m.funcs
         .iter()
-        .map(|f| compile_function(f, &externs))
+        .map(|f| compile_function(f, &externs, cpu))
         .collect()
 }
 
@@ -177,18 +193,20 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
 struct Emitter<'a> {
     f: &'a Function,
     alloc: Allocation,
+    cpu: Cpu,
     frame: Frame,
     a: Asm,
     labels: Vec<Label>,
     externs: &'a HashMap<&'a str, ()>,
 }
 
-fn compile_function(f: &Function, externs: &HashMap<&str, ()>) -> CodeFunc {
+fn compile_function(f: &Function, externs: &HashMap<&str, ()>, cpu: Cpu) -> CodeFunc {
     let alloc = regalloc::allocate(f, INT_REGS as usize, FLOAT_REGS as usize);
     let frame = layout(f, &alloc);
     let mut e = Emitter {
         f,
         alloc,
+        cpu,
         frame,
         a: Asm::default(),
         labels: Vec::new(),
@@ -204,8 +222,24 @@ fn compile_function(f: &Function, externs: &HashMap<&str, ()>) -> CodeFunc {
     for (i, block) in f.blocks.iter().enumerate() {
         e.a.bind(e.labels[i]);
         e.a.comment(format!("block {}", block.name));
-        for inst in &block.insts {
-            e.inst(inst.result, &inst.op);
+        let mut code = block.insts.as_slice();
+        while let Some((inst, rest)) = code.split_first() {
+            if cpu.simd != Simd::Scalar
+                && let Some(p) = super::vector::pair(code, &e.alloc.uses)
+            {
+                e.ld(X9, p.left);
+                e.ld(X10, p.right);
+                e.a.neon_mem(0, X9, false);
+                e.a.neon_mem(1, X10, false);
+                e.a.neon_op(p.op.into(), 0, 1);
+                e.std(p.low, D(0));
+                e.a.high_double();
+                e.std(p.high, D(0));
+                code = &code[6..];
+            } else {
+                e.inst(inst.result, &inst.op);
+                code = rest;
+            }
         }
         e.terminator(block.term.as_ref().expect("block without terminator"), i);
     }
@@ -388,6 +422,100 @@ impl<'a> Emitter<'a> {
         ints.chain(floats).collect()
     }
 
+    // x9..11 point at the first unprocessed doubles. x12 counts
+    // the scalar remainder, x13 counts full pairs. All are volatile.
+    fn float_map(&mut self, m: Plan) {
+        for (reg, val) in [(X9, Some(m.src)), (X10, Some(m.dst)), (X(11), m.other)] {
+            if let Some(v) = val {
+                self.ld(reg, v);
+                self.a.add_imm(reg, reg, 8);
+            }
+        }
+        self.ld(X(12), m.len);
+        for &(r, v) in &m.constants {
+            self.ldd(D(r), v);
+        }
+        if self.cpu.simd != Simd::Scalar {
+            let head = self.a.new_label();
+            let tail = self.a.new_label();
+            self.a.mov_imm(X(14), 1);
+            self.a.alu(Alu::Lsr, X(13), X(12), X(14));
+            self.a.alu(Alu::And, X(12), X(12), X(14));
+            self.a.cbz(X(13), false, tail);
+            for &(r, _) in &m.constants {
+                self.a.neon_dup(r);
+            }
+            // Consume an odd pair first, then process two pairs per trip.
+            let short = m.steps.len() <= 8;
+            if short {
+                self.a.alu(Alu::And, X(15), X(13), X(14));
+                self.a.cbz(X(15), false, head);
+                self.map_step(&m, true);
+                self.a.add_imm(X(13), X(13), -1);
+                self.a.cbz(X(13), false, tail);
+            }
+            self.a.bind(head);
+            self.map_step(&m, true);
+            if short {
+                self.map_step(&m, true);
+            }
+            self.a.add_imm(X(13), X(13), if short { -2 } else { -1 });
+            self.a.cbz(X(13), true, head);
+            self.a.bind(tail);
+        }
+        let scalar = self.a.new_label();
+        let end = self.a.new_label();
+        self.a.cbz(X(12), false, end);
+        self.a.bind(scalar);
+        self.map_step(&m, false);
+        self.a.add_imm(X(12), X(12), -1);
+        self.a.cbz(X(12), true, scalar);
+        self.a.bind(end);
+    }
+
+    fn map_step(&mut self, m: &Plan, packed: bool) {
+        let mut dst = 0;
+        for step in &m.steps {
+            match *step {
+                Step::Input(r) if packed => self.a.neon_mem(r, X9, false),
+                Step::Input(r) => self.a.ldr_d(D(r), X9, 0),
+                Step::Other if packed => self.a.neon_mem(1, X(11), false),
+                Step::Other => self.a.ldr_d(D(1), X(11), 0),
+                Step::Copy(d, r) if packed => self.a.neon_copy(d, r),
+                Step::Copy(d, r) => self.a.fmov_dd(D(d), D(r)),
+                Step::Fma if packed => {
+                    self.a.neon_madd();
+                    dst = 3;
+                }
+                Step::Fma => self.a.scalar_madd(),
+                Step::Sqrt(d) if packed => self.a.neon_sqrt(d),
+                Step::Sqrt(d) => self.a.fsqrt(D(d), D(d)),
+                Step::Binary(op, d, r) => {
+                    let op = op.into();
+                    if packed {
+                        self.a.neon_op(op, d, r);
+                    } else {
+                        self.a.falu(op, D(d), D(d), D(r));
+                    }
+                }
+            }
+        }
+        if packed {
+            self.a.neon_mem(dst, X10, true);
+        } else {
+            self.a.str_d(D(dst), X10, 0);
+        }
+        self.advance_map(m.other.is_some(), if packed { 16 } else { 8 });
+    }
+
+    fn advance_map(&mut self, array: bool, bytes: i64) {
+        self.a.add_imm(X9, X9, bytes);
+        self.a.add_imm(X10, X10, bytes);
+        if array {
+            self.a.add_imm(X(11), X(11), bytes);
+        }
+    }
+
     fn inst(&mut self, result: Option<Value>, op: &Op) {
         let d = result;
         match op {
@@ -416,6 +544,21 @@ impl<'a> Emitter<'a> {
                     IBinOp::Xor => Alu::Eor,
                     IBinOp::Shl => Alu::Lsl,
                     IBinOp::Shr => Alu::Lsr,
+                    IBinOp::SMin | IBinOp::SMax => {
+                        self.a.cmp(xs, ys);
+                        self.a.csel(
+                            r,
+                            xs,
+                            ys,
+                            if *op == IBinOp::SMin {
+                                Cond::Lt
+                            } else {
+                                Cond::Gt
+                            },
+                        );
+                        self.done(d.unwrap(), r);
+                        return;
+                    }
                     IBinOp::Sar => Alu::Asr,
                     IBinOp::SDiv | IBinOp::SRem => Alu::Sdiv,
                     IBinOp::UDiv | IBinOp::URem => Alu::Udiv,
@@ -436,12 +579,7 @@ impl<'a> Emitter<'a> {
             Op::FBin(op, x, y) => {
                 let (xs, ys) = (self.srcd(*x, D(0)), self.srcd(*y, D(1)));
                 let r = self.outd(d.unwrap(), D(0));
-                let falu = match op {
-                    FBinOp::Add => FAlu::Add,
-                    FBinOp::Sub => FAlu::Sub,
-                    FBinOp::Mul => FAlu::Mul,
-                    FBinOp::Div => FAlu::Div,
-                };
+                let falu = (*op).into();
                 self.a.falu(falu, r, xs, ys);
                 self.std(d.unwrap(), r);
             }
@@ -484,6 +622,34 @@ impl<'a> Emitter<'a> {
                 let r = self.out(d.unwrap(), X9);
                 self.a.cset(r, cc);
                 self.done(d.unwrap(), r);
+            }
+            Op::FMadd(a, b, c) => {
+                self.ldd(D(0), *a);
+                self.ldd(D(1), *b);
+                self.ldd(D(2), *c);
+                if self.cpu.contract {
+                    self.a.scalar_madd();
+                } else {
+                    self.a.falu(FAlu::Mul, D(0), D(0), D(1));
+                    self.a.falu(FAlu::Add, D(0), D(0), D(2));
+                }
+                self.std(d.unwrap(), D(0));
+            }
+            Op::FMap(m) => self.float_map(Plan::simple(
+                *m,
+                self.ty(m.rhs) == Type::I64,
+                self.cpu.contract,
+            )),
+            Op::Kernel(k) => self.float_map(Plan::expression(k)),
+            Op::FloorInt(x) => {
+                let src = self.srcd(*x, D(0));
+                self.a.fcvtms(X9, src);
+                self.st(d.unwrap(), X9);
+            }
+            Op::FSqrt(x) => {
+                let src = self.srcd(*x, D(0));
+                self.a.fsqrt(D(0), src);
+                self.std(d.unwrap(), D(0));
             }
             Op::Sitofp(x) => {
                 self.ld(X9, *x);

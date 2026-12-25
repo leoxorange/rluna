@@ -59,6 +59,16 @@ round x :: Float -> Int = gui_floor (x + 0.5)
 # A window is known by a number. Drawing changes its pixels, inside its
 # clip rectangle; `gui_present` shows them. See `src/runtime/gui.lir`.
 
+# A horizontal interval with linear inverse depth. Field order is part
+# of the interface to rt.gui_depth_row. The right edge is exclusive.
+trail DepthSpan:
+    first :: Int
+    last :: Int
+    q :: Float
+    dx :: Float
+    color :: Int
+
+native gui_depth_rows win left top @rows :: Int, Int, Int, [[DepthSpan]] -> Void
 native gui_floor x :: Float -> Int
 native gui_window_open @title width height :: String, Int, Int -> Int
 native gui_window_close win :: Int -> Void

@@ -1,0 +1,26 @@
+# Check depth ties, changing order, clipping and a partial final tile.
+scanline y =
+    if y % 7 == 0:
+        ret []
+    a = DepthSpan {first = -6, last = 78, q = 1.0, dx = 0.0, color = 123 + y}
+    b = DepthSpan {first = 5, last = 59, q = 0.0, dx = 0.0625, color = 1000 + y}
+    c = DepthSpan {first = 60, last = 72, q = -1.0, dx = 0.0, color = 1}
+    [a, b, c]
+
+main =
+    w = open_window "Depth rows" 240 120
+    c = canvas_of w
+    c.fill 7
+    rows = [scanline y | y in [0..67]]
+    gui_depth_rows w.id 3 2 rows
+    loop y in [0..67]:
+        loop x in [0..90]:
+            expected = 7
+            if y % 7 != 0 && x < 81:
+                expected = 123 + y
+                if x > 19 && x < 62:
+                    expected = 1000 + y
+            if gui_pixel w.id x (y + 2) != expected:
+                exit 1
+    close_window w
+    echo "ok"

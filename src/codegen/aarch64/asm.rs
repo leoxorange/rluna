@@ -532,6 +532,18 @@ impl Asm {
     /// `cset` is not a real instruction but an alias: `csinc rd, xzr, xzr,
     /// !cond` ("rd = !cond ? 0 : 0 + 1"). Hence the inverted condition in
     /// the encoding.
+    pub fn csel(&mut self, dst: X, a: X, b: X, cond: Cond) {
+        self.emit(
+            0x9a80_0000 | b.n() << 16 | (cond as u32) << 12 | a.n() << 5 | dst.n(),
+            format!(
+                "csel {}, {}, {}, {}",
+                dst.name(),
+                a.name(),
+                b.name(),
+                cond.name()
+            ),
+        );
+    }
     pub fn cset(&mut self, rd: X, cond: Cond) {
         let inverted = cond as u32 ^ 1;
         self.emit(
@@ -553,6 +565,71 @@ impl Asm {
         self.emit(
             op as u32 | (dm.0 as u32) << 16 | (dn.0 as u32) << 5 | dd.0 as u32,
             format!("{name} d{}, d{}, d{}", dd.0, dn.0, dm.0),
+        );
+    }
+
+    pub fn neon_mem(&mut self, r: u8, ptr: X, store: bool) {
+        let (base, name) = if store {
+            (0x3d80_0000, "str")
+        } else {
+            (0x3dc0_0000, "ldr")
+        };
+        self.emit(
+            base | ptr.n() << 5 | r as u32,
+            format!("{name} q{r}, [{}]", ptr.name()),
+        );
+    }
+    pub fn high_double(&mut self) {
+        self.emit(0x4e18_0400, "dup v0.2d, v0.d[1]".into());
+    }
+    pub fn neon_dup(&mut self, r: u8) {
+        self.emit(
+            0x4e08_0400 | (r as u32) << 5 | r as u32,
+            format!("dup v{r}.2d, v{r}.d[0]"),
+        );
+    }
+    pub fn neon_copy(&mut self, d: u8, r: u8) {
+        self.emit(
+            0x4ea0_1c00 | (r as u32) << 16 | (r as u32) << 5 | d as u32,
+            format!("mov v{d}.16b, v{r}.16b"),
+        );
+    }
+    pub fn neon_sqrt(&mut self, d: u8) {
+        self.emit(
+            0x6ee1_f800 | (d as u32) << 5 | d as u32,
+            format!("fsqrt v{d}.2d, v{d}.2d"),
+        );
+    }
+    pub fn neon_op(&mut self, op: FAlu, d: u8, rhs: u8) {
+        let (base, name) = match op {
+            FAlu::Add => (0x4e60_d400, "fadd"),
+            FAlu::Sub => (0x4ee0_d400, "fsub"),
+            FAlu::Mul => (0x6e60_dc00, "fmul"),
+            FAlu::Div => (0x6e60_fc00, "fdiv"),
+        };
+        self.emit(
+            base | (rhs as u32) << 16 | (d as u32) << 5 | d as u32,
+            format!("{name} v{d}.2d, v{d}.2d, v{rhs}.2d"),
+        );
+    }
+    pub fn neon_madd(&mut self) {
+        self.emit(0x4ea2_1c43, "mov v3.16b, v2.16b".into());
+        self.emit(0x4e61_cc03, "fmla v3.2d, v0.2d, v1.2d".into());
+    }
+    pub fn scalar_madd(&mut self) {
+        self.emit(0x1f41_0800, "fmadd d0, d0, d1, d2".into());
+    }
+
+    pub fn fcvtms(&mut self, dst: X, src: D) {
+        self.emit(
+            0x9e70_0000 | (src.0 as u32) << 5 | dst.n(),
+            format!("fcvtms {}, d{}", dst.name(), src.0),
+        );
+    }
+    pub fn fsqrt(&mut self, dst: D, src: D) {
+        self.emit(
+            0x1e61_c000 | (src.0 as u32) << 5 | dst.0 as u32,
+            format!("fsqrt d{}, d{}", dst.0, src.0),
         );
     }
 
@@ -713,6 +790,28 @@ mod tests {
         assert_eq!(words(|a| a.blr(X16)), vec![0xD63F0200]);
         assert_eq!(words(|a| a.ret()), vec![0xD65F03C0]);
         assert_eq!(words(|a| a.brk()), vec![0xD4200020]);
+    }
+
+    #[test]
+    fn neon_doubles() {
+        assert_eq!(
+            words(|a| {
+                a.neon_mem(0, X9, false);
+                a.neon_dup(1);
+                a.neon_op(FAlu::Add, 0, 1);
+                a.neon_op(FAlu::Sub, 0, 1);
+                a.neon_op(FAlu::Mul, 0, 1);
+                a.neon_op(FAlu::Div, 0, 1);
+                a.neon_mem(0, X10, true);
+                a.neon_madd();
+                a.scalar_madd();
+                a.fsqrt(D(0), D(4));
+            }),
+            [
+                0x3dc00120, 0x4e080421, 0x4e61d400, 0x4ee1d400, 0x6e61dc00, 0x6e61fc00, 0x3d800140,
+                0x4ea21c43, 0x4e61cc03, 0x1f410800, 0x1e61c080
+            ]
+        );
     }
 
     #[test]

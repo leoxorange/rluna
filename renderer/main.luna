@@ -1,0 +1,219 @@
+| engine > e
+
+# 在三叶结曲线的参数 t 处取一个截面。用垂直于切线的两个单位向量作为基底，
+# 沿圆周均匀生成 sides 个顶点，构成管道的一圈。
+ring t sides =
+    x = e.sin t + 2.0 * e.sin (2.0 * t)
+    y = e.cos t - 2.0 * e.cos (2.0 * t)
+    z = 0.95 * e.sin (3.0 * t)
+    dx = e.cos t + 4.0 * e.cos (2.0 * t)
+    dy = 4.0 * e.sin (2.0 * t) - e.sin t
+    tangent = e.unit (e.vec dx dy (2.85 * e.cos (3.0 * t)))
+    u = e.unit (e.vec dy (-dx) 0.0)
+    v = e.cross tangent u
+    vertices = []
+    loop j in [0..sides]:
+        a = 2.0 * PI * j / sides
+        s = 0.47 * e.cos a
+        t2 = 0.47 * e.sin a
+        vertices = vertices ++ [e.vec (x + s * u.x + t2 * v.x) (y + s * u.y + t2 * v.y + 0.38) (z + t2 * v.z)]
+    vertices
+
+# 沿三叶结曲线生成 rings 个截面，用两个三角形连接相邻截面上的每对对应边。
+# 两个方向的索引都用取余回到起点，使管道首尾和截面圆周都闭合。
+knot rings sides =
+    vertices = []
+    faces = []
+    loop i in [0..rings]:
+        t = 2.0 * PI * i / rings
+        vertices = vertices ++ ring t sides
+        tint = 0.5 + 0.5 * e.sin (2.0 * t)
+        base = i * sides
+        next = ((i + 1) % rings) * sides
+        loop j in [0..sides]:
+            k = (j + 1) % sides
+            faces = faces ++ [e.face (base + j) (base + k) (next + j) tint, e.face (base + k) (next + k) (next + j) tint]
+    e.Mesh {vertices = vertices, faces = faces}
+
+# 画布底色，同时用于像素回读测试。
+background = rgb 10 15 28
+
+# 标题旁状态圆点的颜色。
+accent = rgb 95 226 218
+
+# 辅助文字的颜色。
+muted = rgb 155 174 205
+
+# 在模型上方绘制标题、三角形数量、帧率或暂停状态。窗口较小时隐藏放不下的提示。
+overlay @c spinning fps triangles =
+    if c.width < 430 || c.height < 220:
+        ret
+    c.circle 30 34 5 accent
+    c.write 45 21 "LUNA" 20 white
+    c.write 112 24 "Trefoil" 16 muted
+    info = text triangles + " triangles    /    " + text fps + " fps"
+    if !spinning:
+        info = text triangles + " triangles    /    paused"
+    c.write (c.width - 26 - measure info 15) 24 info 15 muted
+    controls = "Drag to orbit      Wheel to zoom      Space to pause      R to reset      H to hide"
+    width = measure controls 15
+    if c.width > width + 48:
+        c.write ((c.width - width) / 2) (c.height - 40) controls 15 muted
+
+# 从三个角度绘制模型，在窗口内按网格采样并统计非背景像素。
+# 覆盖量过小或过大时以错误码 1 退出，便于自动检测空白画面或异常填充。
+smoke @w @mesh =
+    c = canvas_of w
+    start = clock
+    loop i in [0..3]:
+        c.fill background
+        e.render c mesh (0.2 + i * 0.7) 0.1 10.0
+        present w
+        hits = 0
+        loop y in [0..40]:
+            loop x in [0..60]:
+                pixel = gui_pixel w.id (floor (x * c.width / 60)) (floor (y * c.height / 40))
+                if pixel >= 0 && pixel != background:
+                    hits = hits + 1
+        echo hits
+        if hits < 100 || hits > 1200:
+            exit 1
+    echo ("Three frames in " + text (clock - start) + " ms")
+
+# 默认不限帧。--fps=60 等参数指定每帧的目标间隔，单位为微秒。
+frame_interval =
+    loop arg in args:
+        parts = split arg "="
+        if len parts == 2 && at parts 0 == "--fps":
+            rate = to_int (at parts 1)
+            check rate:
+                void -> ret 0;
+                else -> if rate > 0:
+                    ret round (1000000 / rate)
+    0
+
+# 处理窗口事件并按经过时间更新旋转角。旋转时定时重绘，暂停时等待输入或窗口变化，
+# 只在画面需要更新时重新渲染。
+viewer @w @mesh =
+    yaw = 0.2
+    pitch = 0.1
+    distance = 10.0
+    spinning = true
+    dragging = false
+    hud = true
+    mx = 0
+    my = 0
+    interval = frame_interval
+    benchmark = contains args "--benchmark"
+    total = 0
+    last = clock_us
+    started = last
+    deadline = last
+    sample = last
+    frames = 0
+    fps = 0
+    dirty = true
+    loop step in [0..infinite]:
+        now = clock_us
+        elapsed = now - last
+        if spinning && now >= deadline:
+            yaw = yaw + 0.00000048 * min 80000 elapsed
+            dirty = true
+        if dirty:
+            if spinning && now >= deadline:
+                deadline = deadline + interval
+                if deadline <= now:
+                    deadline = now + interval
+            last = now
+            frames = frames + 1
+            if now - sample >= 500000:
+                fps = round (frames * 1000000 / (now - sample))
+                sample = now
+                frames = 0
+            c = canvas_of w
+            c.fill background
+            e.render c mesh yaw pitch distance
+            if hud:
+                overlay c spinning fps (len mesh.faces)
+            present w
+            # 基准模式统计实际提交的帧，包含绘图、窗口显示和主动限帧的等待时间。
+            if benchmark:
+                total = total + 1
+                duration = clock_us - started
+                if duration >= 3000000:
+                    echo (total * 1000000 / duration)
+                    over
+            dirty = false
+        timeout = -1
+        if spinning:
+            remaining = deadline - clock_us
+            timeout = max 0 (floor ((remaining + 999) / 1000))
+        event = next_event w timeout
+        if event.kind == "close" || (event.kind == "key_down" && event.key == "escape"):
+            over
+        if event.kind == "resize":
+            dirty = true
+        if event.kind == "mouse_down" && event.button == 1:
+            dragging = true
+            spinning = false
+            mx = event.x
+            my = event.y
+            dirty = true
+        if event.kind == "mouse_up":
+            dragging = false
+        if event.kind == "mouse_move" && dragging:
+            yaw = yaw + (mx - event.x) * 0.009
+            pitch = pitch + (event.y - my) * 0.009
+            mx = event.x
+            my = event.y
+            dirty = true
+        if event.kind == "wheel":
+            distance = max 3.0 (min 24.0 (distance - event.delta / 240))
+            dirty = true
+        if event.kind == "key_down":
+            dirty = true
+            if event.key == "space" && !event.repeat:
+                spinning = !spinning
+                sample = clock_us
+                deadline = sample
+                last = sample
+                frames = 0
+            if event.key == "h" && !event.repeat:
+                hud = !hud
+            if event.key == "r":
+                yaw = 0.2
+                pitch = 0.1
+                distance = 10.0
+                spinning = true
+                last = clock_us
+                deadline = last
+                sample = last
+                frames = 0
+                dragging = false
+            if event.key == "left":
+                yaw = yaw + 0.1
+            if event.key == "right":
+                yaw = yaw - 0.1
+            if event.key == "up":
+                pitch = pitch - 0.1
+            if event.key == "down":
+                pitch = pitch + 0.1
+
+# 创建三叶结网格和窗口。带 --smoke 参数时先做像素测试并排入模拟事件，
+# 随后进入查看器，退出事件循环后关闭窗口。
+main =
+    mesh = knot 60 10
+    w = open_window "Luna  /  Software 3D" 960 680
+    if contains args "--smoke":
+        smoke w mesh
+        # 依次模拟暂停、拖动、滚轮缩放、切换提示、重置和退出。
+        gui_post w.id 6 32 0 0
+        gui_post w.id 2 100 100 1
+        gui_post w.id 4 180 140 0
+        gui_post w.id 3 180 140 1
+        gui_post w.id 5 180 140 120
+        gui_post w.id 6 72 0 0
+        gui_post w.id 6 82 0 0
+        gui_post w.id 6 27 0 0
+    viewer w mesh
+    close_window w

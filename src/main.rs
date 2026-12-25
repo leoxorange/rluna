@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use rluna::codegen::{Cpu, Simd};
 use rluna::diag::SourceFile;
 use rluna::driver::{self, Input};
 use rluna::target::Target;
@@ -16,6 +17,11 @@ Options:
   --target=<name>   Compile for another system (default: this one):
                       macos-arm64   Apple silicon Mac (Mach-O)
                       windows-x64   64-bit Windows (PE .exe)
+  --cpu=<mode>      generic (default SSE2/NEON), scalar, or native
+  --features=<set>  x64 target avx2 or avx512f, optionally followed by ,fma
+  --threads=<n>     Map and depth tasks (1..16, default 4, 1 runs serially)
+  --profile         Report function calls and inclusive microseconds on stderr
+  --fast-math       Allow fused multiply-add on supported targets
   --emit=<kinds>    Also write intermediate files next to the output,
                     comma-separated:
                       ast   parsed syntax tree      (<name>.ast)
@@ -34,6 +40,9 @@ struct Options {
     input: PathBuf,
     output: Option<PathBuf>,
     target: Target,
+    cpu: Cpu,
+    profile: bool,
+    threads: usize,
     emit_ast: bool,
     emit_ir: bool,
     emit_asm: bool,
@@ -46,10 +55,15 @@ struct Options {
 fn parse_args() -> Result<Option<Options>, String> {
     let mut args = std::env::args().skip(1);
     let mut input = None;
+    let mut cpu_mode = None;
+    let mut fast = false;
     let mut opts = Options {
         input: PathBuf::new(),
         output: None,
         target: Target::default(),
+        cpu: Cpu::default(),
+        profile: false,
+        threads: 4,
         emit_ast: false,
         emit_ir: false,
         emit_asm: false,
@@ -69,6 +83,20 @@ fn parse_args() -> Result<Option<Options>, String> {
             }
             "-o" => opts.output = Some(args.next().ok_or("`-o` needs a path")?.into()),
             "-r" | "--run" => opts.run = true,
+            _ if arg.starts_with("--threads=") => {
+                opts.threads = arg["--threads=".len()..]
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=16).contains(n))
+                    .ok_or("--threads requires 1..16")?
+            }
+            "--profile" => opts.profile = true,
+            "--fast-math" => fast = true,
+            _ if arg.starts_with("--cpu=") || arg.starts_with("--features=") => {
+                if cpu_mode.replace(arg).is_some() {
+                    return Err("select only one of --cpu and --features".into());
+                }
+            }
             "--console" => opts.console = true,
             "--" => {
                 opts.program_args = args.by_ref().collect();
@@ -103,6 +131,40 @@ fn parse_args() -> Result<Option<Options>, String> {
         }
     }
     opts.input = input.ok_or("no input file")?;
+    opts.cpu = match cpu_mode.as_deref() {
+        None | Some("--cpu=generic") => Cpu {
+            simd: Simd::Baseline,
+            contract: fast && opts.target == Target::MacosArm64,
+        },
+        Some("--cpu=scalar") => Cpu {
+            simd: Simd::Scalar,
+            contract: false,
+        },
+        Some("--cpu=native") if Target::host() == Some(opts.target) => Cpu::native(fast),
+        Some("--cpu=native") => return Err("--cpu=native requires the host target".into()),
+        Some(mode) => {
+            let features = mode
+                .strip_prefix("--features=")
+                .ok_or_else(|| format!("unknown CPU option {mode}"))?;
+            let simd = match features.strip_suffix(",fma").unwrap_or(features) {
+                "avx2" => Simd::Avx2,
+                "avx512f" => Simd::Avx512,
+                _ => return Err(format!("unsupported features {features}")),
+            };
+            let contract = fast && features.ends_with(",fma");
+            if opts.run && opts.target == Target::WindowsX64 && Target::host() == Some(opts.target)
+            {
+                let host = Cpu::native(true);
+                if (simd == Simd::Avx512 && host.simd != Simd::Avx512)
+                    || host.simd == Simd::Baseline
+                    || (contract && !host.contract)
+                {
+                    return Err("cannot run requested CPU features on this host".into());
+                }
+            }
+            Cpu { simd, contract }
+        }
+    };
     Ok(Some(opts))
 }
 
@@ -137,6 +199,9 @@ fn run() -> Result<ExitCode, String> {
         .unwrap_or_else(|| "luna".into());
     let is_lir = opts.input.extension().is_some_and(|e| e == "lir");
 
+    if is_lir && opts.profile {
+        return Err("--profile requires a .luna input".into());
+    }
     let source = SourceFile::new(opts.input.display().to_string(), text);
     let input = if is_lir {
         Input::Lir(&source.text)
@@ -148,10 +213,13 @@ fn run() -> Result<ExitCode, String> {
     let load = move |path: &str| std::fs::read_to_string(folder.join(path)).ok();
     let compile_opts = driver::Options {
         target: opts.target,
+        cpu: opts.cpu,
+        profile: opts.profile,
+        threads: opts.threads,
         want_asm: opts.emit_asm,
         name: &name,
         files: Some(&load),
-        console: opts.console,
+        console: opts.console || opts.profile,
     };
     let artifacts = match driver::compile(input, &compile_opts) {
         Ok(a) => a,

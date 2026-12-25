@@ -9,6 +9,10 @@
 ; C declares to return a BOOL or an int leave only the low 32 bits of rax
 ; defined, so those results are masked before use.
 
+extern @kernel32.CreateThreadpoolWork(i64,i64,i64) -> i64
+extern @kernel32.SubmitThreadpoolWork(i64)
+extern @kernel32.WaitForThreadpoolWorkCallbacks(i64,i64)
+extern @kernel32.CloseThreadpoolWork(i64)
 extern @kernel32.GetStdHandle(i64) -> i64
 extern @kernel32.WriteFile(i64, i64, i64, i64, i64) -> i64
 extern @kernel32.ReadFile(i64, i64, i64, i64, i64) -> i64
@@ -23,6 +27,65 @@ extern @kernel32.GetCurrentThreadStackLimits(i64, i64)
 extern @kernel32.VirtualAlloc(i64, i64, i64, i64) -> i64
 extern @kernel32.VirtualFree(i64, i64, i64) -> i64
 extern @shell32.CommandLineToArgvW(i64, i64) -> i64
+
+; Adapt the Windows thread-pool signature to the shared GUI worker.
+func @rt.gui_depth_callback(%instance: i64, %job: i64, %work: i64) {
+entry:
+  %ctx = load i64 %job, 0
+  %index = load i64 %job, 8
+  call void @rt.gui_depth_worker(%ctx, %index)
+  ret
+}
+
+; At most 16 independent jobs. Each entry is {shared, index, work}.
+; Prepare all handles before submitting any. On failure release the
+; prepared handles and let the caller execute its ordinary serial loop.
+func @rt.parallel(%callback: i64, %shared: i64, %n: i64) -> i64 {
+entry:
+  %jobs = alloca 384
+  %stride = iconst 24
+  %zero = iconst 0
+  %one = iconst 1
+  jmp make(%zero)
+make(%i: i64):
+  %off = imul %i, %stride
+  %slot = iadd %jobs, %off
+  store i64 %slot, 0, %shared
+  store i64 %slot, 8, %i
+  %work = call i64 @kernel32.CreateThreadpoolWork(%callback, %slot, %zero)
+  %failed = icmp eq %work, %zero
+  br %failed, release(%i, %zero), keep
+keep:
+  store i64 %slot, 16, %work
+  %next = iadd %i, %one
+  %more = icmp ult %next, %n
+  br %more, make(%next), submit(%zero)
+submit(%j: i64):
+  %delta = imul %j, %stride
+  %job = iadd %jobs, %delta
+  %w = load i64 %job, 16
+  call void @kernel32.SubmitThreadpoolWork(%w)
+  %jnext = iadd %j, %one
+  %again = icmp ult %jnext, %n
+  br %again, submit(%jnext), release(%n, %one)
+release(%left: i64, %submitted: i64):
+  %done = icmp eq %left, %zero
+  br %done, finish, take
+take:
+  %index = isub %left, %one
+  %offset = imul %index, %stride
+  %p = iadd %jobs, %offset
+  %handle = load i64 %p, 16
+  br %submitted, wait, close
+wait:
+  call void @kernel32.WaitForThreadpoolWorkCallbacks(%handle, %zero)
+  jmp close
+close:
+  call void @kernel32.CloseThreadpoolWork(%handle)
+  jmp release(%index, %submitted)
+finish:
+  ret %submitted
+}
 
 data @rt.stdin = { i64 0 }
 data @rt.stdout = { i64 0 }
@@ -335,7 +398,8 @@ extern @gdi32.ExtTextOutW(i64, i64, i64, i64, i64, i64, i64, i64) -> i64
 extern @gdi32.GetTextExtentPoint32W(i64, i64, i64, i64) -> i64
 extern @gdi32.GdiFlush() -> i64
 extern @kernel32.GetModuleHandleW(i64) -> i64
-extern @kernel32.GetTickCount64() -> i64
+extern @kernel32.QueryPerformanceFrequency(i64) -> i64
+extern @kernel32.QueryPerformanceCounter(i64) -> i64
 extern @kernel32.AttachConsole(i64) -> i64
 
 ; 1 once the window class is registered
@@ -902,13 +966,56 @@ done:
   ret %zero
 }
 
+extern @kernel32.CreateWaitableTimerExW(i64,i64,i64,i64) -> i64
+extern @kernel32.SetWaitableTimer(i64,i64,i64,i64,i64,i64) -> i64
+
+; Wait for input OR a one-shot timer. A high resolution counter alone
+; does not change the granularity of the ordinary Win32 wait timeout.
+func @rt.win_timed_wait(%us: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %high_res = iconst 2
+  %access = iconst 1048578
+  %input = iconst 1279
+  %flags = iconst 4
+  %mask = iconst 4294967295
+  %handle = call i64 @kernel32.CreateWaitableTimerExW(%zero, %zero, %high_res, %access)
+  %missing = icmp eq %handle, %zero
+  br %missing, fallback, arm
+arm:
+  %buf = alloca 16
+  %ticks = iconst -10
+  %due = imul %us, %ticks
+  store i64 %buf, 0, %due
+  %raw = call i64 @kernel32.SetWaitableTimer(%handle, %buf, %zero, %zero, %zero, %zero)
+  %ok = and %raw, %mask
+  br %ok, wait, close
+wait:
+  store i64 %buf, 0, %handle
+  %woke = call i64 @user32.MsgWaitForMultipleObjectsEx(%one, %buf, %mask, %input, %flags)
+  jmp close
+close:
+  %closed = call i64 @kernel32.CloseHandle(%handle)
+  br %ok, done, fallback
+fallback:
+  %scale = iconst 1000
+  %extra = iconst 999
+  %rounded = iadd %us, %extra
+  %ms = udiv %rounded, %scale
+  %result = call i64 @user32.MsgWaitForMultipleObjectsEx(%zero, %zero, %ms, %input, %flags)
+  ret
+done:
+  ret
+}
+
 func @rt.sys_window_pump(%win: i64, %timeout: i64) {
 entry:
   %zero = iconst 0
   %mask = iconst 4294967295
   ; MSG
   %msg = alloca 48
-  %start = call i64 @kernel32.GetTickCount64()
+  %start = call i64 @rt.clock_us()
   jmp drain
 drain:
   %pm_remove = iconst 1
@@ -928,13 +1035,16 @@ timing:
   %forever = icmp slt %timeout, %zero
   br %forever, wait(%mask), timed
 timed:
-  %now = call i64 @kernel32.GetTickCount64()
+  %us_scale = iconst 1000
+  %target_us = imul %timeout, %us_scale
+  %now = call i64 @rt.clock_us()
   %spent = isub %now, %start
-  %over = icmp sge %spent, %timeout
+  %over = icmp sge %spent, %target_us
   br %over, done, left
 left:
-  %rest = isub %timeout, %spent
-  jmp wait(%rest)
+  %rest = isub %target_us, %spent
+  call void @rt.win_timed_wait(%rest)
+  jmp drain
 wait(%ms: i64):
   ; QS_ALLINPUT, MWMO_INPUTAVAILABLE: also wake for messages already seen
   %all_input = iconst 1279
@@ -1099,10 +1209,32 @@ measure(%dc: i64):
   ret %w
 }
 
-func @rt.sys_clock() -> i64 {
+; Convert the whole seconds and remaining ticks separately to avoid
+; overflowing ticks * 1000000 on long-running machines.
+data @rt.perf_frequency = { zero 8 }
+func @rt.clock_us() -> i64 {
 entry:
-  %t = call i64 @kernel32.GetTickCount64()
-  ret %t
+  %buf = alloca 8
+  %slot = addr @rt.perf_frequency
+  %cached = load i64 %slot, 0
+  %zero = iconst 0
+  %cold = icmp eq %cached, %zero
+  br %cold, init, counter(%cached)
+init:
+  %ok = call i64 @kernel32.QueryPerformanceFrequency(%slot)
+  %initial = load i64 %slot, 0
+  jmp counter(%initial)
+counter(%freq: i64):
+  %read = call i64 @kernel32.QueryPerformanceCounter(%buf)
+  %ticks = load i64 %buf, 0
+  %million = iconst 1000000
+  %sec = udiv %ticks, %freq
+  %rem = urem %ticks, %freq
+  %base = imul %sec, %million
+  %part = imul %rem, %million
+  %fraction = udiv %part, %freq
+  %us = iadd %base, %fraction
+  ret %us
 }
 
 ; The scale for a screen of %dpi dots per inch (96 is 100%).

@@ -1,0 +1,26 @@
+trail Point:
+    x :: Float
+    y :: Float
+    z :: Float
+
+project @ps =
+    xs = [p.x | p in @ps]
+    ys = [p.y | p in @ps]
+    zs = [p.z | p in @ps]
+    loop i in [0..len xs]:
+        if at xs i != i + 0.25 || at ys i != i - 1.5 || at zs i != i * 0.5:
+            exit 1
+
+separate @ps =
+    xs = [p.x | p in @ps]
+    echo len xs
+    ys = [p.y | p in @ps]
+    echo len ys
+
+main =
+    loop n in [0..18]:
+        ps = [Point {x = i + 0.25, y = i - 1.5, z = i * 0.5} | i in [0..n]]
+        project ps
+        if n == 17:
+            separate ps
+    echo "ok"

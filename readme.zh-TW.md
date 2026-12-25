@@ -20,6 +20,10 @@ lunac hello.luna --emit=ast,ir,asm     # 同時輸出語法樹、中介表示（
 
 目標平台有 `macos-arm64`（Apple 晶片的 Mac）和 `windows-x64`。不寫 `--target` 時，lunac 會為它目前執行的系統編譯。
 
+使用 `--cpu=native` 可針對目前的 CPU 產生機器碼。發佈程式時建議使用預設設定，以相容目標平台上的其他處理器。詳見 [SIMD、FMA 和效能測試](docs/compiler.md#numeric-code-generation)。
+
+用兩次 `clock_us` 的差值測量耗時（微秒）。編譯時加 `--profile` 可在程式正常結束後從標準錯誤讀取函式呼叫次數和耗時。大型獨立浮點陣列運算預設最多分成 4 個工作，可用 `--threads=1` 比較單一工作的效能。
+
 ### 編輯器支援
 
 `editors/vscode` 是一個 Visual Studio Code 擴充功能，可以為 luna 程式碼提供語法高亮。使用時，在這個儲存庫的根目錄把它連結到 VS Code 的擴充功能資料夾，然後重新載入 VS Code（Windows 和其他方式見 `editors/vscode/README.md`）：
@@ -792,6 +796,7 @@ main =
 
 | 函式 | 結果 | 它的陣列或字串 |
 |---|---|---|
+| `sqrt x` | 計算 Int 或 Float 的平方根，傳回 Float。負數傳回 NaN | |
 | `abs x` | 與零的距離 | |
 | `max a b`、`min a b` | 兩個可以比較的值中較大的、較小的 | |
 | `sum a`、`product a` | 總和（空陣列為 0）、乘積（空陣列為 1） | 借用 |

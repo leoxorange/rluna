@@ -539,6 +539,201 @@ done:
   ret
 }
 
+; A depth pass owns its scratch buffers until the last callback returns.
+; --threads sets the maximum task count for generated Luna programs.
+data @rt.gui_depth_tasks = { i64 4 }
+
+; Draw the rows of a canvas in eight-scanline tiles. All jobs read the
+; same immutable lists, but write to disjoint logical and physical rows.
+func @rt.gui_depth_rows(%win: i64, %left: i64, %top: i64, %rows: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %three = iconst 3
+  %four = iconst 4
+  %w = call i64 @rt.gui_width(%win)
+  %h = load i64 %rows, 0
+  %no_x = icmp sle %w, %zero
+  %no_y = icmp sle %h, %zero
+  %empty = or %no_x, %no_y
+  br %empty, done, prepare
+prepare:
+  %slot = addr @rt.gui_depth_tasks
+  %limit = load i64 %slot, 0
+  %tiles = shr %h, %three
+  %available = smax %one, %tiles
+  %n = smin %limit, %available
+  %pitch = shl %w, %four
+  %size = imul %pitch, %n
+  %mem = call i64 @rt.alloc(%size)
+  %ctx = alloca 56
+  store i64 %ctx, 0, %win
+  store i64 %ctx, 8, %left
+  store i64 %ctx, 16, %top
+  store i64 %ctx, 24, %rows
+  store i64 %ctx, 32, %w
+  store i64 %ctx, 40, %mem
+  store i64 %ctx, 48, %n
+  %multi = icmp sgt %n, %one
+  br %multi, launch, serial
+launch:
+  %callback = addr @rt.gui_depth_callback
+  %ok = call i64 @rt.parallel(%callback, %ctx, %n)
+  br %ok, release, serial
+serial:
+  store i64 %ctx, 48, %one
+  call void @rt.gui_depth_worker(%ctx, %zero)
+  jmp release
+release:
+  call void @rt.free(%mem)
+  jmp done
+done:
+  ret
+}
+
+; Interleave tiles so that empty rows above and below a centered object
+; do not leave half the workers idle. No allocation or OS calls here.
+func @rt.gui_depth_worker(%ctx: i64, %index: i64) {
+entry:
+  %win = load i64 %ctx, 0
+  %left = load i64 %ctx, 8
+  %top = load i64 %ctx, 16
+  %rows = load i64 %ctx, 24
+  %width = load i64 %ctx, 32
+  %base = load i64 %ctx, 40
+  %count = load i64 %ctx, 48
+  %height = load i64 %rows, 0
+  %zero = iconst 0
+  %one = iconst 1
+  %three = iconst 3
+  %four = iconst 4
+  %eight = iconst 8
+  %cell = imul %index, %width
+  %offset = shl %cell, %four
+  %buf = iadd %base, %offset
+  %start = shl %index, %three
+  %step = shl %count, %three
+  jmp tile(%start)
+tile(%first: i64):
+  %end = iadd %first, %eight
+  %limit = smin %end, %height
+  jmp row(%first)
+row(%i: i64):
+  %off = shl %i, %three
+  %slot = iadd %rows, %off
+  %spans = load i64 %slot, 8
+  %len = load i64 %spans, 0
+  %empty = icmp eq %len, %zero
+  br %empty, next, draw
+draw:
+  %y = iadd %top, %i
+  call void @rt.gui_depth_row(%win, %left, %y, %spans, %width, %buf)
+  jmp next
+next:
+  %j = iadd %i, %one
+  %more = icmp slt %j, %limit
+  br %more, row(%j), advance
+advance:
+  %next_tile = iadd %first, %step
+  %again = icmp slt %next_tile, %height
+  br %again, tile(%next_tile), done
+done:
+  ret
+}
+
+; A scanline reuses one {inverse depth, RGB} cell per logical pixel.
+; Interpolate from the original intercept to avoid accumulated rounding.
+; Strict comparison preserves the first span on equal positive depths.
+func @rt.gui_depth_row(%win: i64, %left: i64, %y: i64, %spans: i64, %w: i64, %buf: i64) {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %three = iconst 3
+  %four = iconst 4
+  %cell = iconst 16
+  %none = iconst -1
+  %mask = iconst 16777215
+  %n = load i64 %spans, 0
+  %size = shl %w, %four
+  %end = iadd %buf, %size
+  jmp clear(%buf)
+clear(%p: i64):
+  store i64 %p, 0, %zero
+  store i64 %p, 8, %none
+  %after = iadd %p, %cell
+  %clearing = icmp ult %after, %end
+  br %clearing, clear(%after), span(%zero)
+span(%i: i64):
+  %off = shl %i, %three
+  %item = iadd %spans, %off
+  %s = load i64 %item, 8
+  %a = load i64 %s, 0
+  %b = load i64 %s, 8
+  %lo = iadd %a, %left
+  %hi = iadd %b, %left
+  %first = smax %lo, %zero
+  %last = smin %hi, %w
+  %valid = icmp slt %first, %last
+  br %valid, setup, advance
+setup:
+  %q = load f64 %s, 16
+  %dx = load f64 %s, 24
+  %rgb = load i64 %s, 32
+  %color = and %rgb, %mask
+  jmp pixel(%first)
+pixel(%x: i64):
+  %delta = shl %x, %four
+  %ptr = iadd %buf, %delta
+  %local = isub %x, %left
+  %xf = sitofp %local
+  %slope = fmul %xf, %dx
+  %depth = fadd %q, %slope
+  %old = load f64 %ptr, 0
+  %near = fcmp gt %depth, %old
+  br %near, replace, next
+replace:
+  store f64 %ptr, 0, %depth
+  store i64 %ptr, 8, %color
+  jmp next
+next:
+  %x1 = iadd %x, %one
+  %more = icmp slt %x1, %last
+  br %more, pixel(%x1), advance
+advance:
+  %j = iadd %i, %one
+  %again = icmp slt %j, %n
+  br %again, span(%j), start
+start:
+  %initial = load i64 %buf, 8
+  jmp run(%zero, %one, %initial)
+run(%begin: i64, %at: i64, %c: i64):
+  %finished = icmp eq %at, %w
+  br %finished, change(%none), read
+read:
+  %pos = shl %at, %four
+  %address = iadd %buf, %pos
+  %value = load i64 %address, 8
+  %same = icmp eq %value, %c
+  br %same, keep, change(%value)
+keep:
+  %step = iadd %at, %one
+  jmp run(%begin, %step, %c)
+change(%new: i64):
+  %blank = icmp eq %c, %none
+  br %blank, check, paint
+paint:
+  %length = isub %at, %begin
+  call void @rt.gui_fill_rect(%win, %begin, %y, %length, %one, %c)
+  jmp check
+check:
+  br %finished, done, resume
+resume:
+  %after_change = iadd %at, %one
+  jmp run(%at, %after_change, %new)
+done:
+  ret
+}
+
 ; The color of the pixel at x, y, or -1 outside the window.
 func @rt.gui_pixel(%win: i64, %lx: i64, %ly: i64) -> i64 {
 entry:

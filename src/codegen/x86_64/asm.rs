@@ -129,6 +129,7 @@ pub enum Sse {
     Mul = 0x59,
     Sub = 0x5C,
     Div = 0x5E,
+    Sqrt = 0x51,
 }
 
 #[derive(Default)]
@@ -428,7 +429,176 @@ impl Asm {
         self.note(s, format!("movzx {}, {}", dst.name(), src.name8()));
     }
 
+    // Packed map kernels use only vector registers 0..5, low base
+    // registers without displacements. The left input is also the destination.
+    fn encoded(&mut self, bytes: &[u8], text: String) {
+        let s = self.code.len();
+        self.code.extend_from_slice(bytes);
+        self.note(s, text);
+    }
+    pub fn broadcast(&mut self, lanes: usize, r: u8) {
+        let rr = 0xc0 | r << 3 | r;
+        match lanes {
+            2 => self.encoded(&[0x66, 0x0f, 0x14, rr], format!("unpcklpd xmm{r}, xmm{r}")),
+            4 => self.encoded(
+                &[0xc4, 0xe2, 0x7d, 0x19, rr],
+                format!("vbroadcastsd ymm{r}, xmm{r}"),
+            ),
+            8 => self.encoded(
+                &[0x62, 0xf2, 0xfd, 0x48, 0x19, rr],
+                format!("vbroadcastsd zmm{r}, xmm{r}"),
+            ),
+            _ => unreachable!(),
+        }
+    }
+    fn packed_prefix(&mut self, lanes: usize) -> (&'static str, &'static str) {
+        let (bytes, v, reg): (&[u8], _, _) = match lanes {
+            2 => (&[0x66, 0x0f], "", "xmm"),
+            4 => (&[0xc5, 0xfd], "v", "ymm"),
+            8 => (&[0x62, 0xf1, 0xfd, 0x48], "v", "zmm"),
+            _ => unreachable!(),
+        };
+        self.code.extend_from_slice(bytes);
+        (v, reg)
+    }
+    pub fn packed_mem(&mut self, lanes: usize, r: u8, base: Reg, store: bool) {
+        debug_assert!(r < 6 && base.0 < 3);
+        let s = self.code.len();
+        let (v, reg) = self.packed_prefix(lanes);
+        self.byte(if store { 0x11 } else { 0x10 });
+        self.byte(r << 3 | base.0);
+        let ptr = base.name();
+        self.note(
+            s,
+            if store {
+                format!("{v}movupd [{ptr}], {reg}{r}")
+            } else {
+                format!("{v}movupd {reg}{r}, [{ptr}]")
+            },
+        );
+    }
+    pub fn packed_copy(&mut self, lanes: usize, d: u8, r: u8) {
+        let s = self.code.len();
+        let (v, reg) = self.packed_prefix(lanes);
+        self.byte(0x28);
+        self.modrm_rr(d, r);
+        self.note(s, format!("{v}movapd {reg}{d}, {reg}{r}"));
+    }
+    pub fn packed_op(&mut self, lanes: usize, op: Sse, d: u8, rhs: u8) {
+        let s = self.code.len();
+        let (v, reg) = self.packed_prefix(lanes);
+        // The inverted vvvv field selects the first source. Unary
+        // instructions reserve that field and keep its all-ones encoding.
+        if lanes > 2 && op != Sse::Sqrt {
+            self.code[s + if lanes == 4 { 1 } else { 2 }] ^= d << 3;
+        }
+        self.byte(op as u8);
+        self.modrm_rr(d, rhs);
+        let name = match op {
+            Sse::Add => "add",
+            Sse::Mul => "mul",
+            Sse::Sub => "sub",
+            Sse::Div => "div",
+            Sse::Sqrt => "sqrt",
+        };
+        let args = if lanes == 2 || op == Sse::Sqrt {
+            String::new()
+        } else {
+            format!("{reg}{d}, ")
+        };
+        self.note(s, format!("{v}{name}pd {reg}{d}, {args}{reg}{rhs}"));
+    }
+    pub fn high_double(&mut self) {
+        self.encoded(&[0x66, 0x0f, 0x15, 0xc0], "unpckhpd xmm0, xmm0".into());
+    }
+    pub fn round_down(&mut self) {
+        // Immediate 1 selects rounding toward negative infinity.
+        self.encoded(
+            &[0x66, 0x0f, 0x3a, 0x0b, 0xc0, 1],
+            "roundsd xmm0, xmm0, 1".into(),
+        );
+    }
+    pub fn select_bound(&mut self, min: bool) {
+        // cmp rax, rcx followed by conditional replacement from rcx.
+        self.alu(Alu::Cmp, RAX, RCX);
+        let (opcode, name) = if min {
+            (0x4f, "cmovg")
+        } else {
+            (0x4c, "cmovl")
+        };
+        self.encoded(&[0x48, 0x0f, opcode, 0xc1], format!("{name} rax, rcx"));
+    }
+    pub fn fma213(&mut self, lanes: usize) {
+        match lanes {
+            1 => self.encoded(
+                &[0xc4, 0xe2, 0xf1, 0xa9, 0xc2],
+                "vfmadd213sd xmm0, xmm1, xmm2".into(),
+            ),
+            4 => self.encoded(
+                &[0xc4, 0xe2, 0xf5, 0xa8, 0xc2],
+                "vfmadd213pd ymm0, ymm1, ymm2".into(),
+            ),
+            8 => self.encoded(
+                &[0x62, 0xf2, 0xf5, 0x48, 0xa8, 0xc2],
+                "vfmadd213pd zmm0, zmm1, zmm2".into(),
+            ),
+            _ => unreachable!(),
+        }
+    }
+    pub fn vzeroupper(&mut self) {
+        self.encoded(&[0xc5, 0xf8, 0x77], "vzeroupper".into());
+    }
+
     // -- SSE2 ------------------------------------------------------------------
+
+    // Windows preserves the entire low 128 bits of xmm6..15, even
+    // when the function only computes on the low double.
+    pub fn save_xmm(&mut self, x: Xmm, off: i32, restore: bool) {
+        let s = self.code.len();
+        self.byte(0xf3);
+        self.rex(false, x.high(), 0, 0, false);
+        self.byte(0x0f);
+        self.byte(if restore { 0x6f } else { 0x7f });
+        self.modrm_mem(x.0, RBP, off);
+        let addr = mem(RBP, off);
+        self.note(
+            s,
+            if restore {
+                format!("movdqu xmm{}, {addr}", x.0)
+            } else {
+                format!("movdqu {addr}, xmm{}", x.0)
+            },
+        );
+    }
+
+    pub fn movq(&mut self, x: Xmm, r: Reg, to_xmm: bool) {
+        let s = self.code.len();
+        self.byte(0x66);
+        self.rex(true, x.high(), 0, r.high(), false);
+        self.byte(0x0f);
+        self.byte(if to_xmm { 0x6e } else { 0x7e });
+        self.modrm_rr(x.0, r.0);
+        self.note(
+            s,
+            if to_xmm {
+                format!("movq xmm{}, {}", x.0, r.name())
+            } else {
+                format!("movq {}, xmm{}", r.name(), x.0)
+            },
+        );
+    }
+
+    pub fn mov_xmm(&mut self, dst: Xmm, src: Xmm) {
+        if dst == src {
+            return;
+        }
+        let s = self.code.len();
+        self.rex(false, dst.high(), 0, src.high(), false);
+        self.byte(0x0f);
+        self.byte(0x28);
+        self.modrm_rr(dst.0, src.0);
+        self.note(s, format!("movaps xmm{}, xmm{}", dst.0, src.0));
+    }
 
     /// movsd xmm, [base + disp]
     pub fn load_sd(&mut self, dst: Xmm, base: Reg, disp: i32) {
@@ -465,6 +635,7 @@ impl Asm {
             Sse::Mul => "mulsd",
             Sse::Sub => "subsd",
             Sse::Div => "divsd",
+            Sse::Sqrt => "sqrtsd",
         };
         self.note(s, format!("{name} xmm{}, xmm{}", dst.0, src.0));
     }
@@ -672,6 +843,34 @@ mod tests {
         assert_eq!(bytes(|a| a.mov_rr(R9, RAX)), vec![0x49, 0x89, 0xC1]);
         // test rax, rax
         assert_eq!(bytes(|a| a.test(RAX, RAX)), vec![0x48, 0x85, 0xC0]);
+    }
+
+    #[test]
+    fn packed_doubles() {
+        // Reference encodings assembled independently with clang.
+        assert_eq!(
+            bytes(|a| a.movq(Xmm(15), RAX, true)),
+            [0x66, 0x4c, 0x0f, 0x6e, 0xf8]
+        );
+        assert_eq!(bytes(|a| a.broadcast(4, 1)), [0xc4, 0xe2, 0x7d, 0x19, 0xc9]);
+        assert_eq!(
+            bytes(|a| a.packed_mem(4, 0, RAX, false)),
+            [0xc5, 0xfd, 0x10, 0]
+        );
+        assert_eq!(
+            bytes(|a| a.packed_op(4, Sse::Mul, 0, 1)),
+            [0xc5, 0xfd, 0x59, 0xc1]
+        );
+        assert_eq!(
+            bytes(|a| a.packed_op(8, Sse::Add, 0, 2)),
+            [0x62, 0xf1, 0xfd, 0x48, 0x58, 0xc2]
+        );
+        assert_eq!(
+            bytes(|a| a.packed_mem(8, 0, RCX, true)),
+            [0x62, 0xf1, 0xfd, 0x48, 0x11, 1]
+        );
+        assert_eq!(bytes(|a| a.fma213(8)), [0x62, 0xf2, 0xf5, 0x48, 0xa8, 0xc2]);
+        assert_eq!(bytes(|a| a.fma213(4)), [0xc4, 0xe2, 0xf5, 0xa8, 0xc2]);
     }
 
     #[test]

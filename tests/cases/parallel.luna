@@ -1,0 +1,31 @@
+# 3 and 4 tasks both end with uneven ranges and partial vectors.
+curve x a = sqrt (x * x + a) / (x + 1.0)
+run @xs a = [curve x a | x in @xs]
+nested @xs a = [a / (x * x + (x + a) * (x + a)) | x in @xs]
+indexed @xs = [at xs i + 2.0 | i in [0..len xs]]
+fused @xs =
+    y = [x * 3.0 | x in @xs]
+    [z + 1.0 | z in y]
+
+verify n =
+    xs = [i + 0.5 | i in [0..n]]
+    ys = run xs 3.0
+    zs = [x * 2.0 + 1.0 | x in @xs]
+    prod = copy xs ** zs
+    ns = nested xs 3.0
+    ix = indexed xs
+    fs = fused xs
+    loop i in [0..len xs]:
+        x = at xs i
+        if at ys i != curve x 3.0 || at prod i != x * (x * 2.0 + 1.0):
+            exit 1
+        if at ns i != 3.0 / (x * x + (x + 3.0) * (x + 3.0)):
+            exit 2
+        if at ix i != x + 2.0 || at fs i != x * 3.0 + 1.0:
+            exit 3
+
+main =
+    loop n in [0..18]:
+        verify n
+    verify 262151
+    echo "ok"

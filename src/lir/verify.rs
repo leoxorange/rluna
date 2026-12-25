@@ -140,11 +140,49 @@ fn verify_function(
                     expect(*c, Type::F64, "float operand")?;
                     want(Type::I64)?;
                 }
+                Op::FMadd(a, b, c) => {
+                    for v in [a, b, c] {
+                        expect(*v, Type::F64, "fmadd operand")?;
+                    }
+                    want(Type::F64)?;
+                }
+                Op::Kernel(k) => {
+                    if !k.fits() || res_ty.is_some() {
+                        return Err("invalid vector expression or register demand".into());
+                    }
+                    for v in [k.dst, k.src, k.len] {
+                        expect(v, Type::I64, "kernel pointer/count")?;
+                    }
+                    for op in &k.ops {
+                        if let Lane::Scalar(v) = op {
+                            expect(*v, Type::F64, "kernel scalar")?;
+                        }
+                    }
+                }
+                Op::FMap(m) => {
+                    for a in [m.dst, m.src, m.len] {
+                        expect(a, Type::I64, "fmap pointer or count")?;
+                    }
+                    ty(m.rhs)?;
+                    if let Some(b) = m.bias {
+                        if m.op != FBinOp::Mul {
+                            return Err("fmap bias requires multiplication".into());
+                        }
+                        expect(b, Type::F64, "fmap bias")?;
+                    }
+                    if res_ty.is_some() {
+                        return Err("fmap returns no value".into());
+                    }
+                }
+                Op::FSqrt(a) => {
+                    expect(*a, Type::F64, "fsqrt operand")?;
+                    want(Type::F64)?;
+                }
                 Op::Sitofp(a) => {
                     expect(*a, Type::I64, "sitofp operand")?;
                     want(Type::F64)?;
                 }
-                Op::Fptosi(a) => {
+                Op::FloorInt(a) | Op::Fptosi(a) => {
                     expect(*a, Type::F64, "fptosi operand")?;
                     want(Type::I64)?;
                 }

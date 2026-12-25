@@ -167,8 +167,15 @@ main =
   middle), `key` ("a", "enter", "left", "f1", ...), `typed` (the
   character typed, in any language), `delta` (of the wheel: 120 for one
   notch), `width` and `height` (of a resize).
-- `clock` is a time in milliseconds: the difference of two tells how much
-  time went by.
+- `gui_depth_rows w.id left top rows` draws an array of scanlines at the
+  given logical origin. Each row contains `DepthSpan` records covering
+  `[first, last)`. At local column `x`, the largest positive `q + x * dx`
+  wins, with ties going to the earliest span. Uncovered pixels retain
+  their color. The call respects window clipping and joins all workers
+  before returning. See the [software renderer](../renderer/README.en.md).
+- `clock` measures milliseconds. The standard library also provides
+  `clock_us` in microseconds for shorter intervals, including in console
+  programs. Subtract two readings of the same clock to get elapsed time.
 
 ## For now
 

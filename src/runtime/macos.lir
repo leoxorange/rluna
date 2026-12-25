@@ -1576,12 +1576,36 @@ none:
   ret %zero
 }
 
-; Milliseconds since the machine started (CLOCK_UPTIME_RAW).
-func @rt.sys_clock() -> i64 {
+; dispatch_apply_f joins every task before returning to the caller.
+extern @libSystem.dispatch_get_global_queue(i64,i64) -> i64
+extern @libSystem.dispatch_apply_f(i64,i64,i64,i64)
+; dispatch_apply_f passes the shared context and iteration index.
+func @rt.gui_depth_callback(%ctx: i64, %index: i64) {
+entry:
+  call void @rt.gui_depth_worker(%ctx, %index)
+  ret
+}
+
+func @rt.parallel(%callback: i64, %shared: i64, %n: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %queue = call i64 @libSystem.dispatch_get_global_queue(%zero, %zero)
+  %missing = icmp eq %queue, %zero
+  br %missing, fallback, launch
+launch:
+  call void @libSystem.dispatch_apply_f(%n, %queue, %shared, %callback)
+  %ok = iconst 1
+  ret %ok
+fallback:
+  ret %zero
+}
+
+; Microseconds since the machine started (CLOCK_UPTIME_RAW).
+func @rt.clock_us() -> i64 {
 entry:
   %uptime_raw = iconst 8
   %ns = call i64 @libSystem.clock_gettime_nsec_np(%uptime_raw)
-  %million = iconst 1000000
-  %ms = udiv %ns, %million
-  ret %ms
+  %thousand = iconst 1000
+  %us = udiv %ns, %thousand
+  ret %us
 }

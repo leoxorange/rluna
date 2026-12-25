@@ -1,0 +1,16 @@
+# A compute-heavy Float map with an uneven tail. Use the same CPU target
+# for --threads=1 and --threads=4. Timings exclude setup and printing.
+curve x a =
+    u = sqrt (x * x + a) / (x + 1.0)
+    v = sqrt (u + a)
+    sqrt (sqrt (v + a) + 1.0)
+
+transform @xs a = [curve x a | x in @xs]
+
+main =
+    xs = [i + 0.5 | i in [0..1048583]]
+    start = clock_us
+    loop i in [0..48]:
+        xs = transform xs 3.0
+    echo (clock_us - start)
+    echo at xs 1048582

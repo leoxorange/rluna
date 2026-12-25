@@ -1,0 +1,39 @@
+# Exercise both whole vectors and remainders, including an empty source.
+affine @xs k b :: [Float], Float, Float -> [Float] = [x * k + b | x in @xs]
+
+check_maps n =
+    xs = [i + 0.5 | i in [0..n]]
+    ys = [i + 1.0 | i in [0..n]]
+    a = affine xs 2.0 1.0
+    b = [x - 2.0 | x in @xs]
+    c = [x / 2.0 | x in @xs]
+    d = [x * x | x in @xs]
+    e = [x + 0.5 | x in @xs]
+    f = copy xs ** ys
+    g = [x * 3.0 | x in xs]
+    if len a != n || len f != n:
+        exit 1
+    loop i in [0..n]:
+        x = i + 0.5
+        if at a i != x * 2.0 + 1.0 || at b i != x - 2.0 || at c i != x / 2.0:
+            exit 2
+        if at d i != x * x || at e i != x + 0.5 || at f i != x * (i + 1.0) || at g i != x * 3.0:
+            exit 3
+
+# More live doubles than saved registers, including stack arguments.
+combine a b c d e f g h i j k l =
+    if a < 0.0:
+        ret a
+    a + b + c + d + e + f + g + h + i + j + k + l
+
+main =
+    # Reuse and evict different sizes of large, contiguous arrays.
+    check_maps 1025
+    check_maps 1025
+    check_maps 1027
+    loop n in [0..20]:
+        check_maps n
+    echo ([2.0, 3.0, 4.0] ** [5.0, 6.0] == [10.0, 18.0, 4.0])
+    echo ([x * 2.0 | x in [1.0, 2.0, 3.0], x > 1.0] == [4.0, 6.0])
+    echo (sqrt 81 == 9.0 && sqrt 2.25 == 1.5)
+    echo (combine 1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 12.0 == 78.0)
