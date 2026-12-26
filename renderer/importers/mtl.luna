@@ -1,4 +1,4 @@
-| model/mesh > m
+| scene/mesh > m
 
 # 按空格或制表符切分 OBJ 行，忽略空字段、回车和行尾注释。
 fields @line =
@@ -95,7 +95,23 @@ color @rows @key level =
 scalar @rows @key level = at (property rows key 1 [level]) 0
 
 # 合并 MTL 的不透明度、折射率和透射色，支持透明介质之间的命名界面。
-material @name @rows =
+material @name @rows = describe name rows ""
+
+# 从材质文件所在目录解析贴图，支持带空格的文件名。
+texture @rows @key @directory =
+    loop row in @rows:
+        k = at row 0
+        if len row > 1 && (k == key || (key == "norm" && (k == "map_Bump" || k == "bump" || k == "map_bump"))):
+            path = join (slice row 1 (len row)) " "
+            if slice path 0 1 == "-" && len row > 2:
+                path = copy (at row (len row - 1))
+            if slice path 1 2 == ":" || slice path 0 1 == "/":
+                ret path
+            ret directory + path
+    ""
+
+# 将扩展 MTL 的各项值按内核 Material 布局排列，保留旧材质的光泽指数。
+describe @name @rows @directory =
     boundary = []
     loop row in @rows:
         if at row 0 == "luna_boundary" && len row == 3:
@@ -105,10 +121,35 @@ material @name @rows =
     if illum == 4.0 || illum == 6.0 || illum == 7.0 || illum == 9.0:
         base = 0.0
     opacity = scalar rows "d" (1.0 - scalar rows "Tr" (1.0 - base))
-    m.Material {name = copy name, diffuse = color rows "Kd" 0.6, specular = color rows "Ks" 0.12, emission = color rows "Ke" 0.0, filter = color rows "Tf" 1.0, gloss = max 1.0 (scalar rows "Ns" 32.0), index = max 1.0 (scalar rows "Ni" 1.5), opacity = min 1.0 (max 0.0 opacity), bump = property rows "luna_bump" 3 [0.0, 0.0, 0.0], boundary = boundary, dispersion = property rows "luna_dispersion" 2 [0.0, 0.0]}
+    maps = [texture rows k directory | k in ["map_Kd", "map_Pr", "map_Pm", "norm", "map_Ke", "map_d", "map_AO", "map_Ks"]]
+    strength = scalar rows "luna_normal" 1.0
+    loop row in @rows:
+        if contains ["bump", "map_bump", "map_Bump"] (at row 0):
+            if len row > 3 && at row 1 == "-bm":
+                amount = number (at row 2)
+                strength = check amount:
+                    void -> strength;
+                    else -> amount
+            strength = 0.0 - abs strength
+    base_level = 0.6
+    emission_level = 0.0
+    metal = 0.0
+    if at maps 0 != "":
+        base_level = 1.0
+    if at maps 2 != "":
+        metal = 1.0
+    if at maps 4 != "":
+        emission_level = 1.0
+    pbr = [scalar rows "Pr" (-1.0), scalar rows "Pm" metal, scalar rows "Pc" 0.0, scalar rows "Pcr" 0.1, scalar rows "Ps" 0.0, scalar rows "aniso" 0.0, scalar rows "luna_alpha" 1.0, strength]
+    pbr = pbr ++ property rows "luna_sss" 4 [0.0, 0.1, 0.05, 0.025]
+    opacity = 1.0 - scalar rows "luna_transmission" (1.0 - opacity)
+    m.Material {maps = maps, pbr = pbr, name = copy name, diffuse = color rows "Kd" base_level, specular = color rows "Ks" 0.12, emission = color rows "Ke" emission_level, filter = color rows "Tf" 1.0, gloss = max 1.0 (scalar rows "Ns" 32.0), index = max 1.0 (scalar rows "Ni" 1.5), opacity = min 1.0 (max 0.0 opacity), bump = property rows "luna_bump" 3 [0.0, 0.0, 0.0], boundary = boundary, dispersion = property rows "luna_dispersion" 2 [0.0, 0.0]}
 
 # 解析所有 newmtl 块，保留原顺序供三角面通过索引共享材质。
-parse @source =
+parse @source = library source ""
+
+# 按 newmtl 划分各个材质块，并保存纹理相对路径的基准目录。
+library @source @directory =
     materials = []
     name = ""
     rows = []
@@ -117,13 +158,13 @@ parse @source =
         if len row > 0:
             if at row 0 == "newmtl" && len row > 1:
                 if name != "":
-                    materials = materials ++ [material name rows]
+                    materials = materials ++ [describe name rows directory]
                 name = join (slice row 1 (len row)) " "
                 rows = []
             else:
                 rows = rows ++ [row]
     if name != "":
-        materials = materials ++ [material name rows]
+        materials = materials ++ [describe name rows directory]
     materials
 
 # 零是保留的无材质索引，显式声明的材质从一开始。

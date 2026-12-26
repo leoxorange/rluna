@@ -1,5 +1,6 @@
-| render/interop > dx
-| model/mesh > m
+| platform/windows > win
+| platform/interop > dx
+| scene/mesh > m
 
 # 只使用通用动态库接口。显存和驱动句柄由同一个会话持有，关闭时统一释放。
 # state 前 160 字节与 scene.cu 的 Frame 对齐，后面依次放上下文、模块、
@@ -13,6 +14,7 @@ trail Session:
     download :: Int
     clear :: Int
     launch :: Int
+    cpu :: Boolean = false
 
 # CUresult 为 32 位，忽略返回寄存器的高位。
 success code =
@@ -21,47 +23,21 @@ success code =
         echo ("CUDA driver error " + text result)
     result == 0
 
-# 从可执行文件位置寻找受信任的 PTX，避免把启动时的任意工作目录当作代码目录。
-directory =
-    system = dyn_open "kernel32.dll"
-    get_path = dyn_symbol system "GetModuleFileNameW"
-    convert = dyn_symbol system "WideCharToMultiByte"
-    if get_path == 0 || convert == 0:
-        dyn_close system
-        ret ""
-    wide = dyn_alloc 65536
-    utf = dyn_alloc 131072
-    n = (dyn_call get_path 0 wide 32768) % 4294967296
-    path = ""
-    if n > 0 && n < 32768:
-        written = dyn_call convert 65001 0 wide n utf 131071 0 0
-        if written % 4294967296 > 0:
-            path = dyn_text utf
-    dyn_free wide
-    dyn_free utf
-    dyn_close system
-    end = 0
-    loop i, c in @path:
-        if c == "\\" || c == "/":
-            end = i + 1
-    slice path 0 end
+# 从程序配套目录读取 PTX。
+device_code @file = read_file (win.resource ("bin/" + file))
 
-# 发布时将 scene.ptx 放在程序旁。源码目录和仓库 target 目录也可直接运行。
-device_code @file =
-    folder = directory
-    if folder == "":
-        ret void
-    files = [copy file]
-    if slice folder (max 0 (len folder - 7)) (len folder) == "target\\":
-        files = files ++ ["../renderer/render/" + file]
-    if slice folder (max 0 (len folder - 9)) (len folder) == "renderer\\":
-        files = files ++ ["render/" + file]
-    loop suffix in files:
-        source = read_file (folder + suffix)
-        check source:
-            void -> void;
-            else -> ret source
-    void
+# CPU 后端与 GPU 共用场景布局，仅替换分配与内核调用。
+cpu_session =
+    lib = dyn_open (win.resource "bin/luna_cpu.dll")
+    Session {cpu = true, lib = lib, state = dyn_alloc 440, alloc = 0, free_mem = 0, upload = 0, download = 0, clear = 0, launch = dyn_symbol lib "RenderRange"}
+
+# 在会话拥有的槽位分配并清零像素、累积或场景缓冲。
+allocate @g offset bytes =
+    slot = g.state + offset
+    if g.cpu:
+        dyn_write slot (dyn_alloc bytes)
+        ret dyn_read slot != 0
+    success (dyn_call g.alloc slot bytes) && success (dyn_call g.clear (dyn_read slot) 0 (floor (bytes / 4)))
 
 # 根据入口名找到驱动函数，调用 cuModuleGetFunction 将内核句柄留在会话中。
 lookup get_function module slot @name =
@@ -258,6 +234,12 @@ frame @g @canvas yaw pitch distance background =
 
 # 保证先销毁驱动对象，再释放会话存储并卸载动态库。
 close @g =
-    disable g
+    if g.cpu:
+        loop i in [0..6]:
+            address = dyn_read (g.state + i * 8)
+            if address != 0:
+                dyn_free address
+    else:
+        disable g
     dyn_free g.state
     dyn_close g.lib

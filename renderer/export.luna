@@ -1,5 +1,5 @@
-| model/glass
-| model/mesh > m
+| examples/glass
+| scene/mesh > m
 
 # 输出坐标或平滑法线。每个位置分配一个同号法线，材料分界可拥有不同法线。
 line @tag @v = tag + " " + text v.x + " " + text v.y + " " + text v.z + "\n"

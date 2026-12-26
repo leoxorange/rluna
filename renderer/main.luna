@@ -1,23 +1,23 @@
-| model/obj
-| render/offline
-| model/trefoil
-| render/render > r
-| window/viewer
+| importers/obj
+| importers/blend
+| offline/offline
+| examples/trefoil
+| viewport/render > r
+| viewport/viewer
 
 # 列出模型位置、计算后端和独立的检查模式。
 usage =
-    echo "main.exe --still [model.obj] [--scene=file.scene] [--output=image.png] [--draft] [--preview]"
-    echo "Usage: main.exe [model.obj] [--backend=auto|cpu|cuda] [--fps=N] [--no-hud] [--smoke|--verify|--benchmark]"
+    echo "main.exe --still [model.obj|model.blend] [--backend=auto|cpu|cuda] [--bounces=N] [--scene=file.scene] [--output=image.png] [--draft] [--preview]"
+    echo "Usage: main.exe [model.obj|model.blend] [--backend=auto|cpu|cuda] [--fps=N] [--no-hud] [--smoke|--verify|--benchmark]"
 
-# 每个模型只创建一个渲染会话。先关闭窗口和计算资源，再返回进程状态。
-start @mesh @mode @label @test interval =
+# 为初始模型创建渲染会话，窗口接管模型和会话的生命周期。
+start mesh @mode @label @source @test interval =
     g = r.open mesh mode
     if g.required && r.name g != "CUDA":
         echo "CUDA unavailable. Check NVIDIA driver and scene.ptx."
         r.close g
         exit 1
-    ok = viewer.run mesh g ("Luna  /  " + label) test interval
-    r.close g
+    ok = viewer.run mesh g label source test interval
     if !ok:
         exit 1
 
@@ -47,7 +47,7 @@ main =
         if arg == "--help":
             usage
             ret
-        if arg == "--benchmark" || arg == "--verify" || arg == "--smoke":
+        if arg == "--benchmark" || arg == "--verify" || arg == "--smoke" || arg == "--ui-test":
             if test != "":
                 usage
                 exit 2
@@ -70,9 +70,12 @@ main =
     if test == "--verify":
         mode = "cuda"
     if path == "":
-        start (trefoil.knot 60 10) mode "Trefoil" test interval
+        start (trefoil.knot 60 10) mode "Trefoil" "" test interval
         ret
-    mesh = obj.load path
+    source = blend.resolve path
+    if source == "":
+        exit 2
+    mesh = obj.load source
     check mesh:
         void -> exit 2;
-        else -> start mesh mode path test interval
+        else -> start mesh mode path source test interval

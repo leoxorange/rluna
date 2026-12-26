@@ -1,5 +1,5 @@
-| render/raster > raster
-| model/mesh#base_color, vec, dot, cross, sub, unit, sin, cos
+| viewport/raster > raster
+| scene/mesh#base_color, vec, dot, cross, sub, unit, sin, cos
 
 # 将顶点先绕 Y 轴、再绕 X 轴旋转，最后沿 Z 轴平移到相机前方。
 # sy、cy 和 sx、cx 是每帧预先算好的两组正弦和余弦。

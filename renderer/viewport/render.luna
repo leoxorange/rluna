@@ -1,6 +1,6 @@
-| render/cuda > gpu
-| render/cpu
-| render/interop > dx
+| platform/cuda > gpu
+| viewport/cpu
+| platform/interop > dx
 
 # 渲染会话只和当前网格对应。强制 CUDA 时禁止悄悄切换到 CPU。
 trail Renderer:

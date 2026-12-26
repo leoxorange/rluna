@@ -1,8 +1,9 @@
-| model/mesh > m
-| model/mtl
-| model/lighting > light
-| render/bvh
-| render/cuda > gpu
+| offline/textures
+| scene/mesh > m
+| importers/mtl
+| scene/lighting > light
+| offline/bvh
+| platform/cuda > gpu
 
 # 传输通用材质记录。编号零用于默认漫反射表面，同时也是光线初始所在的空气。
 material @mesh @mat id p =
@@ -26,6 +27,8 @@ material @mesh @mat id p =
     dyn_write_float (p + 152) (at mat.dispersion 1)
     dyn_write (p + 160) inside
     dyn_write (p + 168) outside
+    loop i, value in @mat.pbr:
+        dyn_write_float (p + 176 + i * 8) value
     true
 
 # 按照设备端 Settings 和 Light 的布局打包相机、环境色和光源数组。
@@ -55,13 +58,13 @@ lighting @setup p @center radius =
 # 计算透明网格的光子发射范围，并按接收面积分配各三角面的独立焦散图。
 pack @mesh @setup data p grid =
     n = len mesh.faces
-    nodes = data + 176 * n
+    nodes = data + 224 * n
     mats = nodes + 144 * n
-    settings = mats + 176 * (1 + len mesh.materials)
+    settings = mats + 400 * (1 + len mesh.materials)
     if !material mesh (mtl.material "" []) 0 mats:
         ret false
     loop i, mat in @mesh.materials:
-        if !material mesh mat (i + 1) (mats + 176 * (i + 1)):
+        if !material mesh mat (i + 1) (mats + 400 * (i + 1)):
             ret false
     items = []
     lo = m.vec 0.0 0.0 0.0
@@ -103,11 +106,25 @@ pack @mesh @setup data p grid =
 # 几何、BVH、材质和灯光共用一次显存分配，缓存只在初始化时上传一次。
 scene @g @mesh @setup grid =
     p = g.state
-    size = 320 * len mesh.faces + 176 * (1 + len mesh.materials) + 224 + 72 * len setup.lights
-    if !gpu.success (dyn_call g.alloc (p + 24) size):
-        ret false
-    data = dyn_alloc size
-    ok = pack mesh setup data p grid
-    ok = ok && gpu.success (dyn_call g.upload (dyn_read (p + 24)) data size)
-    dyn_free data
+    names = textures.paths mesh
+    images = [textures.load path | path in @names]
+    header = 368 * len mesh.faces + 400 * (1 + len mesh.materials) + 224 + 72 * len setup.lights
+    size = header
+    loop img in @images:
+        size = size + img.width * img.height * 4
+    ok = gpu.allocate g 24 size
+    if ok:
+        base = dyn_read (p + 24)
+        data = base
+        if !g.cpu:
+            data = dyn_alloc size
+        ok = pack mesh setup data p grid
+        if ok:
+            textures.pack mesh names images (data + 368 * len mesh.faces) (data + header) (base + header)
+        if !g.cpu:
+            ok = ok && gpu.success (dyn_call g.upload base data size)
+            dyn_free data
+    loop img in @images:
+        if img.pixels != 0:
+            dyn_free img.pixels
     ok

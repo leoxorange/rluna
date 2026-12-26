@@ -1,5 +1,5 @@
-| model/mesh > m
-| model/mtl
+| scene/mesh > m
+| importers/mtl
 
 # 读取 v、v/vt、v//vn 和 v/vt/vn 中的位置索引。负数从当前顶点表末尾倒数。
 position @word count =
@@ -40,11 +40,14 @@ fit @vertices =
     [m.vec ((v.x - center.x) * scale) ((v.y - center.y) * scale) ((v.z - center.z) * scale) | v in @vertices]
 
 # 角点可单独使用相对法线索引，缺失法线时保留面法线。
-normal @word count =
+normal @word count = attribute word 2 count
+
+# 分别解析角点的 UV 和法线索引，允许负数和省略值。
+attribute @word slot count =
     parts = split word "/"
-    if len parts < 3 || at parts 2 == "" || count == 0:
+    if len parts <= slot || at parts slot == "" || count == 0:
         ret -1
-    k = position (at parts 2) count
+    k = position (at parts slot) count
     if k < 0 || k >= count:
         ret -2
     k
@@ -52,6 +55,7 @@ normal @word count =
 # 读取 OBJ 几何、法线与材质组。查看器统一适配窗口，离线摄影场景保留原始坐标。
 decode @source @directory offline @override =
     vertices = []
+    uv = []
     normals = []
     faces = []
     materials = []
@@ -69,12 +73,17 @@ decode @source @directory offline @override =
                 lib = read_file (directory + file)
                 materials = check lib:
                     void -> ret echo ("Cannot read material library: " + directory + file);
-                    else -> materials ++ mtl.parse lib
+                    else -> materials ++ mtl.library lib (folder (directory + file))
             if kind == "usemtl":
                 name = join (slice words 1 n) " "
                 selected = mtl.find materials name
                 if selected == 0:
                     echo ("OBJ: using default material for " + name)
+            if kind == "vt":
+                xy = mtl.values words 2
+                if len xy != 2:
+                    ret echo ("OBJ: invalid UV at line " + text (i + 1))
+                uv = uv ++ [m.vec (at xy 0) (at xy 1) 0.0]
             if kind == "v" || kind == "vn":
                 xyz = mtl.values words 3
                 if len xyz != 3:
@@ -93,19 +102,24 @@ decode @source @directory offline @override =
                 prev = 0
                 first_n = -1
                 prev_n = -1
+                first_t = -1
+                prev_t = -1
                 loop j in [1..n]:
                     k = position (at words j) (len vertices)
+                    vt = attribute (at words j) 1 (len uv)
                     vn = normal (at words j) (len normals)
-                    if k < 0 || k >= len vertices || vn == -2:
-                        echo ("OBJ: invalid vertex or normal index at line " + text (i + 1))
+                    if k < 0 || k >= len vertices || vn == -2 || vt == -2:
+                        echo ("OBJ: invalid vertex, UV or normal index at line " + text (i + 1))
                         ret void
                     if j == 1:
                         first = k
                         first_n = vn
+                        first_t = vt
                     if j >= 3:
-                        faces = faces ++ [m.Face {a = first, b = prev, c = k, na = first_n, nb = prev_n, nc = vn, tint = 0.5, material = selected}]
+                        faces = faces ++ [m.Face {a = first, b = prev, c = k, na = first_n, nb = prev_n, nc = vn, ta = first_t, tb = prev_t, tc = vt, tint = 0.5, material = selected}]
                     prev = k
                     prev_n = vn
+                    prev_t = vt
     if len vertices == 0 || len faces == 0:
         echo "OBJ: expected vertices and faces"
         ret void
@@ -124,21 +138,25 @@ decode @source @directory offline @override =
                 # Z 向上的场景在交互预览中转换为 Y 向上。
                 vertices = [m.vec v.x v.z (-v.y) | v in @vertices]
                 normals = [m.vec v.x v.z (-v.y) | v in @normals]
-    m.Mesh {vertices = vertices, faces = faces, normals = normals, materials = materials, lighting = lighting, two_sided = true}
+    m.Mesh {uv = uv, vertices = vertices, faces = faces, normals = normals, materials = materials, lighting = lighting, two_sided = true}
 
 # 保留字符串解析入口，便于不依赖文件的几何测试。
 parse @source = decode source "" false ""
 
 # 相对路径从 OBJ 所在目录解析，避免受当前工作目录影响。
-read_model @path offline @override =
+folder @path =
     end = 0
     loop i, c in @path:
         if c == "\\" || c == "/":
             end = i + 1
+    slice path 0 end
+
+# 加载 OBJ 文本，并为材质库及场景文件传入相对路径。
+read_model @path offline @override =
     source = read_file path
     check source:
         void -> echo ("Cannot read model: " + path);
-        else -> decode source (slice path 0 end) offline override
+        else -> decode source (folder path) offline override
 
 # 查看器和离线入口共享解码器，仅坐标适配方式不同。
 load @path = read_model path false ""

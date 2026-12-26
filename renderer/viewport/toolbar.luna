@@ -1,0 +1,82 @@
+| scene/mesh > m
+
+accent = rgb 120 224 197
+muted = rgb 174 182 198
+panel = rgb 28 31 38
+button = rgb 49 54 65
+
+# 主工具栏和下拉项共享一套点击区域。空白区不会触发视角旋转。
+hit width x y menu =
+    if menu:
+        if x >= width - 270 && x < width - 158 && y >= 53 && y < 127:
+            if y < 90:
+                ret "cpu"
+            ret "cuda"
+        ret "hide"
+    if y >= 54:
+        ret "orbit"
+    if y >= 10 && y < 44:
+        if x >= width - 146 && x < width - 14:
+            ret "render"
+        if x >= width - 270 && x < width - 158:
+            ret "menu"
+        if x >= 100 && x < 202:
+            ret "open"
+    "hide"
+
+# 画出当前相机坐标下的轴向，支持跟随拖动和自动旋转。
+axis @c x y dx dy @letter color =
+    end_x = x + dx * 30
+    end_y = y + dy * 30
+    c.line x y end_x end_y 2 color
+    c.circle end_x end_y 9 color
+    c.write (end_x - 4) (end_y - 7) letter 12 panel
+
+# 根据窗口宽度隐藏次要信息，保留后端选择和渲染按钮。
+draw @c @label @backend menu @status triangles yaw pitch =
+    w = c.width
+    h = c.height
+    c.rect 0 0 w 54 panel
+    c.rect 0 54 w 1 (rgb 67 72 85)
+    if w >= 490:
+        c.circle 26 27 10 accent
+        c.circle 30 23 8 panel
+        c.write 44 17 "LUNA" 17 white
+        c.round_rect 100 10 102 34 6 button
+        c.write 114 18 "Open file" 15 white
+        c.line 183 27 193 27 2 muted
+        c.line 188 22 188 32 2 muted
+    if w > 580:
+        title = copy label
+        if measure title 15 > w - 512:
+            title = "..." + slice title (max 0 (len title - floor ((w - 540) / 16))) (len title)
+        c.write 224 18 title 15 muted
+    left = w - 270
+    c.round_rect left 10 112 34 6 button
+    c.write (left + 15) 18 backend 15 white
+    c.line (left + 86) 25 (left + 91) 30 2 muted
+    c.line (left + 91) 30 (left + 96) 25 2 muted
+    c.round_rect (w - 146) 10 132 34 6 accent
+    c.write (w - 130) 18 "Render" 15 panel
+    c.round_rect (w - 64) 16 38 22 4 (rgb 92 194 168)
+    c.write (w - 56) 19 "F12" 13 panel
+    if h > 240:
+        sy = m.sin yaw
+        cy = m.cos yaw
+        sx = m.sin pitch
+        axis c (w - 62) 118 cy (-sy * sx) "X" (rgb 244 127 127)
+        axis c (w - 62) 118 0.0 (-m.cos pitch) "Y" (rgb 143 212 145)
+        axis c (w - 62) 118 sy (cy * sx) "Z" (rgb 115 180 255)
+    c.rect 0 (h - 34) w 34 panel
+    c.write 16 (h - 26) status 14 muted
+    info = text triangles + " triangles"
+    if w > measure status 14 + measure info 14 + 64:
+        c.write (w - 18 - measure info 14) (h - 26) info 14 accent
+    if menu:
+        c.round_rect left 53 112 74 6 panel
+        loop i, item in ["CPU", "CUDA"]:
+            y = 55 + i * 36
+            if backend == item:
+                c.round_rect (left + 3) y 106 34 5 button
+                c.circle (left + 92) (y + 17) 4 accent
+            c.write (left + 15) (y + 8) item 15 white

@@ -1,4 +1,4 @@
-| model/mesh > m
+| scene/mesh > m
 
 # 构建阶段只移动包围盒和面索引。权重是漫反射表面的两倍面积。
 trail Item follow Copy:
@@ -57,6 +57,11 @@ triangle @mesh @box p texels scale =
     put (p + 96) (normal mesh f.nb n)
     put (p + 120) (normal mesh f.nc n)
     dyn_write (p + 144) f.material
+    loop i, idx in [f.ta, f.tb, f.tc]:
+        if idx >= 0:
+            tex = at mesh.uv idx
+            dyn_write_float (p + 176 + i * 16) tex.x
+            dyn_write_float (p + 184 + i * 16) tex.y
     if box.area > 0.0 && scale > 0.0:
         side = max 1 (floor (sqrt (box.area * scale)))
         dyn_write (p + 152) (dyn_read texels)
@@ -80,7 +85,7 @@ build @mesh items nodes faces texels scale index start :: m.Mesh, [Item], Int, I
         dyn_write (ptr + 56) start
         dyn_write (ptr + 64) (start + len items)
         loop i, box in @items:
-            triangle mesh box (faces + (start + i) * 176) texels scale
+            triangle mesh box (faces + (start + i) * 224) texels scale
     else:
         extent = m.sub hi lo
         sorted = check true:

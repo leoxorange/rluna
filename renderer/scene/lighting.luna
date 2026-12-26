@@ -1,5 +1,5 @@
-| model/mesh > m
-| model/mtl
+| scene/mesh > m
+| importers/mtl
 
 # 光源方向或位置、RGB 颜色、半径、焦散权重。0 为太阳，1 为点光，2 为环境亮斑。
 trail Light follow Copy:
@@ -93,3 +93,15 @@ load @path =
     check source:
         void -> echo ("Cannot read scene: " + path);
         else -> parse source
+
+# 将视口两次旋转的逆矩阵转换为方形画幅的相机，适用于无场景文件的模型。
+orbit @setup @angles =
+    sy = m.sin (at angles 0)
+    cy = m.cos (at angles 0)
+    sx = m.sin (at angles 1)
+    cx = m.cos (at angles 1)
+    forward = m.vec (-sy * cx) (cy * cx) sx
+    eye = scale forward (-0.46 * at angles 2)
+    right = scale (m.vec cy sy 0.0) (1.0 / 1.08)
+    down = scale (m.vec (-sy * sx) (cy * sx) (-cx)) (1.0 / 1.08)
+    Setup {eye = eye, forward = forward, right = right, down = down, sx = 0.5, sy = 0.5, sky = copy setup.sky, ground = copy setup.ground, ambient = copy setup.ambient, lights = copy setup.lights}

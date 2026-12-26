@@ -1,6 +1,6 @@
-| render/interop > dx
-| render/cuda > gpu
-| model/trefoil
+| platform/interop > dx
+| platform/cuda > gpu
+| examples/trefoil
 
 # 测试专用的反向复制。重新映射 D3D11 纹理，将每个物理像素与原始设备帧比较。
 compare @g w h =

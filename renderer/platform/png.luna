@@ -1,5 +1,5 @@
 # 调用系统 GDI+ 将连续 BGRA 像素无损编码为 PNG，不需要图像处理依赖。
-encode lib pixels side path =
+encode lib pixels width height path =
     create = dyn_symbol lib "GdipCreateBitmapFromScan0"
     save = dyn_symbol lib "GdipSaveImageToFile"
     dispose = dyn_symbol lib "GdipDisposeImage"
@@ -11,7 +11,7 @@ encode lib pixels side path =
     dyn_write32 (data + 4) 299047428
     dyn_write32 (data + 8) 29594
     dyn_write32 (data + 12) 787685112
-    ok = (dyn_call create side side (side * 4) 139273 pixels (data + 16)) % 4294967296 == 0
+    ok = (dyn_call create width height (width * 4) 139273 pixels (data + 16)) % 4294967296 == 0
     if ok:
         bitmap = dyn_read (data + 16)
         ok = (dyn_call save bitmap path data 0) % 4294967296 == 0
@@ -20,7 +20,10 @@ encode lib pixels side path =
     ok
 
 # 转换 UTF-8 文件名并管理 GDI+ 会话。保存结束后像素仍归调用者所有。
-save @filename pixels side =
+save @filename pixels side = save_frame filename pixels side side
+
+# 支持非方形窗口缓冲，便于测试工具栏和结果窗口。
+save_frame @filename pixels width height =
     lib = dyn_open "gdiplus.dll"
     system = dyn_open "kernel32.dll"
     convert = dyn_symbol system "MultiByteToWideChar"
@@ -34,7 +37,7 @@ save @filename pixels side =
         dyn_write config 1
         if (dyn_call convert 65001 0 path (-1) wide 32768) % 4294967296 > 0:
             if (dyn_call start (config + 24) config 0) % 4294967296 == 0:
-                ok = encode lib pixels side wide
+                ok = encode lib pixels width height wide
                 dyn_call stop (dyn_read (config + 24))
         dyn_free config
         dyn_free wide

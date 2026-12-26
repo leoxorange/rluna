@@ -172,7 +172,7 @@ main =
   `[first, last)`. At local column `x`, the largest positive `q + x * dx`
   wins, with ties going to the earliest span. Uncovered pixels retain
   their color. The call respects window clipping and joins all workers
-  before returning. See the [CPU renderer](../renderer/render/cpu.luna).
+  before returning. See the [CPU renderer](../renderer/viewport/cpu.luna).
 - `gui_pixel_address w.id` borrows the writable physical pixel buffer
   for synchronous native image producers. On Windows this is tightly
   packed, top-down BGRA, with four bytes per pixel. Use

@@ -50,13 +50,18 @@ trail Material:
     bump :: [Float]
     boundary :: [String]
     dispersion :: [Float]
+    pbr :: [Float]
+    maps :: [String]
 
 # 三个顶点分别引用位置和法线。缺失的法线用面法线替代，材质零为默认材质。
-trail Face:
+trail Face follow Copy:
     a :: Int
     b :: Int
     c :: Int
     tint :: Float
+    ta :: Int = -1
+    tb :: Int = -1
+    tc :: Int = -1
     na :: Int = -1
     nb :: Int = -1
     nc :: Int = -1
@@ -70,6 +75,7 @@ trail Mesh:
     vertices :: [Vec]
     faces :: [Face]
     two_sided :: Boolean = false
+    uv :: [Vec] = []
     normals :: [Vec] = []
     materials :: [Material] = []
     lighting :: String = ""
