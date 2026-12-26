@@ -4,10 +4,10 @@ Kd 0.56 0.73 0.94
 Ks 0.95 0.95 0.99
 Ns 800
 Ni 1.516
-Tf 0.58275 0.71892 0.86071
-d 0.04
+Tf 0.706 0.785 0.89
+d 0.014
 illum 7
-#luna_finish fluted
+#luna_bump 0.028 143 1.1
 #luna_dispersion 0.005 0.007
 
 newmtl Water
@@ -16,7 +16,7 @@ Ks 1 1 1
 Ns 1000
 Ni 1.333
 Tf 0.95409 0.98118 0.98906
-d 0.02
+d 0.008
 illum 7
 #luna_dispersion 0.003 0.004
 
@@ -24,14 +24,17 @@ newmtl WetGlass
 Kd 0.52 0.68 0.82
 Ks 0.95 0.95 0.99
 Ni 1.516
-d 0.04
+d 0.014
 illum 7
 #luna_boundary Glass Water
-#luna_finish fluted
+#luna_bump 0.028 143 1.1
 
 newmtl Ceramic
 Kd 0.383 0.426 0.418
-Ks 0.55 0.55 0.55
-Ns 32
+Ks 0.39 0.39 0.39
+Ns 69
 illum 2
-#luna_finish ceramic
+newmtl Slate
+Kd 0.005 0.012 0.011
+Ks 0 0 0
+illum 1

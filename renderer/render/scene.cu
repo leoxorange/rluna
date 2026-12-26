@@ -9,7 +9,7 @@ struct Vec {
 };
 struct Face {
     U64 a, b, c;
-    double tint;
+    Vec base;
 };
 struct Frame {
     Vec *vertices;
@@ -22,7 +22,7 @@ struct Frame {
     double sy, cy, sx, cx, distance;
     U64 twoSided;
 };
-static_assert(sizeof(Frame) == 160 && sizeof(Vec) == 24 && sizeof(Face) == 32);
+static_assert(sizeof(Frame) == 160 && sizeof(Vec) == 24 && sizeof(Face) == 48);
 
 // 读取线程在一维启动网格中的位置。
 DEVICE U32 lane() { return __nvvm_read_ptx_sreg_tid_x(); }
@@ -66,7 +66,7 @@ ENTRY void transform(Frame f) {
 }
 
 // 与 CPU 路径相同的平面着色，叠加漫反射、轮廓光和镜面高光。
-DEVICE U32 shade(Vec v, double tint) {
+DEVICE U32 shade(Vec v, Vec base) {
     double d = root(dot(v, v));
     Vec n = {v.x / d, v.y / d, v.z / d};
     double key = positive(n.y * 0.64 - n.x * 0.48 - n.z * 0.60);
@@ -74,9 +74,9 @@ DEVICE U32 shade(Vec v, double tint) {
     double h = positive(n.y * 0.358 - n.x * 0.268 - n.z * 0.894);
     h = h * h * h * h;
     double shine = 125.0 * h * h * h * h * h * h, light = 0.24 + 0.76 * key;
-    U32 r = channel(7.0 + light * (33.0 + 144.0 * tint) + 57.0 * rim + shine);
-    U32 g = channel(9.0 + light * (226.0 - 140.0 * tint) + 111.0 * rim + shine);
-    U32 b = channel(26.0 + light * 210.0 + 140.0 * rim + shine);
+    U32 r = channel(7.0 + light * base.x + 57.0 * rim + shine);
+    U32 g = channel(9.0 + light * base.y + 111.0 * rim + shine);
+    U32 b = channel(26.0 + light * base.z + 140.0 * rim + shine);
     return (r << 16) | (g << 8) | b;
 }
 
@@ -174,7 +174,7 @@ ENTRY void rasterize(Frame f) {
             k += clip(poly + k, c, a, f);
             for (int j = 2; j < k; ++j)
                 size += triangle(bands + size, poly[0], poly[j - 1], poly[j], int(f.height));
-            f.colors[id] = shade(n, face.tint);
+            f.colors[id] = shade(n, face.base);
         }
         count = size;
     }

@@ -47,7 +47,7 @@ trail Material:
     gloss :: Float
     index :: Float
     opacity :: Float
-    finish :: String
+    bump :: [Float]
     boundary :: [String]
     dispersion :: [Float]
 
@@ -72,6 +72,14 @@ trail Mesh:
     two_sided :: Boolean = false
     normals :: [Vec] = []
     materials :: [Material] = []
-    camera :: [Float] = []
-    sun :: [Float] = []
-    studio :: Boolean = false
+    lighting :: String = ""
+
+# 光栅预览使用材质的漫反射底色。没有材质的模型继续使用原来的青紫色调。
+base_color @mesh @face =
+    if face.material > 0:
+        mat = at mesh.materials (face.material - 1)
+        r = max 0.0 (min 1.0 mat.diffuse.x)
+        g = max 0.0 (min 1.0 mat.diffuse.y)
+        b = max 0.0 (min 1.0 mat.diffuse.z)
+        ret vec (255.0 * r) (255.0 * g) (255.0 * b)
+    vec (33.0 + 144.0 * face.tint) (226.0 - 140.0 * face.tint) 210.0

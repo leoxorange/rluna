@@ -1,5 +1,5 @@
-// 玻璃静物。主机传入旋转剖面和摄影参数，设备端只处理光线与能量累积。
-// 不依赖 CUDA Toolkit，所有数学内建指令直接由 PTX 提供。
+// 通用离线三角网格渲染。几何、材质、相机和光源均来自 Luna 上传的数据。
+// 使用 PTX 内建指令，不依赖 CUDA Toolkit。
 #define D __attribute__((device)) inline
 #define K extern "C" __attribute__((global))
 using U = unsigned;
@@ -7,19 +7,50 @@ using I = unsigned long long;
 struct V {
     float x, y, z;
 };
-struct Segment {
-    double r, z, R, Z, dr, dz, Dr, Dz, a, b, kind, pad;
+
+// 主机端以双精度传输，求交与着色使用单精度。
+struct P {
+    double x, y, z;
+};
+struct Triangle {
+    P a, u, v, na, nb, nc;
+    I material, offset, res;
+    double area;
+};
+struct Node {
+    P low, high;
+    I skip, first, end;
+};
+struct Material {
+    P kd, ks, ke, tf, bump;
+    double gloss, ior, opacity, red, blue;
+    I inside, outside;
+};
+struct Settings {
+    P eye, forward, right, down, sky, ground, ambient, center;
+    double radius, sx, sy;
+    I lights;
+};
+struct Light {
+    P vector, color;
+    double radius, weight;
+    I kind;
 };
 struct Scene {
     float *map;
     U *pixels;
     V *sum;
-    Segment *profile;
+    Triangle *tri;
     U *preview;
-    I spare, count, grid, side, samples, batch, start, photons;
-    double sunX, sunY, angle, aim, zoom, glass, water;
+    I spare, count, texels, side, samples, batch, start, photons;
+    Node *nodes;
+    Material *mats;
+    Settings *view;
+    Light *lights;
+    I emitters, pad[2];
 };
-static_assert(sizeof(Scene) == 160 && sizeof(Segment) == 96);
+static_assert(sizeof(Scene) == 160 && sizeof(Triangle) == 176 && sizeof(Node) == 72);
+static_assert(sizeof(Material) == 176 && sizeof(Settings) == 224 && sizeof(Light) == 72);
 // 返回一维工作项编号。
 D U id() {
     return __nvvm_read_ptx_sreg_ctaid_x() * __nvvm_read_ptx_sreg_ntid_x() +
@@ -55,7 +86,7 @@ D float ex(float v) {
     asm("ex2.approx.f32 %0,%1;" : "=f"(r) : "f"(v * 1.442695f));
     return r;
 }
-// 正弦用于玻璃细纹。
+// 正弦用于圆盘采样和可选的表面扰动。
 D float wave(float v) {
     float r;
     asm("sin.approx.f32 %0,%1;" : "=f"(r) : "f"(v));
@@ -86,114 +117,118 @@ D float rng(U &s) {
 // 取当前波段的颜色分量，按红、绿、蓝顺序采样。
 D float rgb(int c, float r, float g, float b) { return c == 0 ? r : c == 1 ? g : b; }
 
+// 从主机记录读取坐标。
+D V vec(P p) { return {float(p.x), float(p.y), float(p.z)}; }
+// 按波段提取光源或材质颜色。
+D float channel(P p, int c) { return rgb(c, p.x, p.y, p.z); }
+// 求叉积。
+D V cross(V a, V b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+// 非负数乘方用于高光指数和透射衰减。
+D float power(float x, float k) {
+    if (x <= 0)
+        return 0;
+    float log;
+    asm("lg2.approx.f32 %0,%1;" : "=f"(log) : "f"(x));
+    return ex(log * k * .69314718f);
+}
+// 返回与给定方向垂直的稳定切向量。
+D V tangent(V d) { return unit(cross(d, ab(d.z) < .95f ? V{0, 0, 1} : V{0, 1, 0})); }
+// 在垂直于轴的平面内均匀采样圆盘。
+D V disk(V d, float radius, U &seed) {
+    V t = tangent(d);
+    float a = rng(seed) * 6.2831853f, r = root(rng(seed)) * radius;
+    return (t * wave(a) + cross(d, t) * wave(a + 1.5707963f)) * r;
+}
+// 保护平行射线，避免包围盒边界上出现 0 乘无穷大。
+D float inv(float x) { return ab(x) > 1e-19f ? 1 / x : (x < 0 ? -1e19f : 1e19f); }
+// 对包围盒的一对平行面收紧有效距离区间。
+D void slab(float lo, float hi, float o, float r, float &a, float &b) {
+    float x = (lo - o) * r, y = (hi - o) * r;
+    if (x > y) {
+        float t = x;
+        x = y;
+        y = t;
+    }
+    a = a > x ? a : x;
+    b = b < y ? b : y;
+}
 struct Hit {
-    float t;
-    V n;
-    int next, kind;
+    float t, u, v;
+    int face;
 };
-// 求圆台侧壁或圆环平面的最近交点。通过介质编号排除当前区域无法到达的界面。
-D Hit intersect(const Scene &s, V o, V d, int medium) {
-    Hit h = {100.f, {}, 0, 0};
-    float radial = o.x * d.x + o.y * d.y, rr = o.x * o.x + o.y * o.y, v = d.x * d.x + d.y * d.y;
-    if ((o.z > 1.902f && d.z >= 0) || (o.z < 0.002f && d.z <= 0) ||
-        (rr > 1.12f && (radial >= 0 || sq(radial) < v * (rr - 1.12f))))
-        return h;
-    for (int k = 0; k < s.count; k++) {
-        const Segment &q = s.profile[k];
-        int a = q.a, b = q.b;
-        if (a != medium && b != medium)
+constexpr float eps = 0.000025f;
+// 按深度优先顺序无栈遍历 BVH。叶子使用 Möller–Trumbore 求重心坐标。
+D Hit intersect(const Scene &s, V p, V d, float limit = 1e20f, bool shadow = false) {
+    Hit h = {limit, 0, 0, -1};
+    V invD = {inv(d.x), inv(d.y), inv(d.z)};
+    for (U j = 0; j < s.count;) {
+        const Node &n = s.nodes[j];
+        float a = eps, b = h.t;
+        slab(n.low.x, n.high.x, p.x, invD.x, a, b);
+        slab(n.low.y, n.high.y, p.y, invD.y, a, b);
+        slab(n.low.z, n.high.z, p.z, invD.z, a, b);
+        if (a > b + eps) {
+            j = n.skip;
             continue;
-        float z = q.z, Z = q.Z, r = q.r, R = q.R;
-        if ((d.z > 0 && o.z > z && o.z > Z) || (d.z < 0 && o.z < z && o.z < Z))
-            continue;
-        float dz = Z - z, dr = R - r, t, f;
-        if (dz == 0) {
-            if (d.z == 0)
-                continue;
-            t = (z - o.z) / d.z;
-            if (t <= 0.000025f || t >= h.t)
-                continue;
-            float radius = root(sq(o.x + t * d.x) + sq(o.y + t * d.y));
-            f = (radius - r) / dr;
-            if (f < 0 || f > 1)
-                continue;
-        } else {
-            float b0 = r * dz + dr * (o.z - z), bd = dr * d.z;
-            float A = v * dz * dz - bd * bd, B = radial * dz * dz - b0 * bd,
-                  C = rr * dz * dz - b0 * b0;
-            float disc = B * B - A * C;
-            if (disc < 0)
-                continue;
-            float Q = -B + (B > 0 ? -1 : 1) * root(disc);
-            float u = Q / A, w = C / Q;
-            if (u > w) {
-                float swap = u;
-                u = w;
-                w = swap;
-            }
-            t = u;
-            f = (o.z + t * d.z - z) / dz;
-            if (t <= 0.000025f || f < 0 || f > 1) {
-                t = w;
-                f = (o.z + t * d.z - z) / dz;
-                if (t <= 0.000025f || f < 0 || f > 1)
-                    continue;
-            }
-            if (!(t > 0.000025f && t < h.t && f >= 0 && f <= 1))
-                continue;
         }
-        V pt = o + d * t;
-        float radius = root(pt.x * pt.x + pt.y * pt.y + 1.e-18f);
-        float slope = (float(q.dz) * (1 - f) + float(q.Dz) * f) / radius;
-        V n = {pt.x * slope, pt.y * slope, -(float(q.dr) * (1 - f) + float(q.Dr) * f)};
-        h = {t, unit(n), a == medium ? b : a, int(q.kind)};
+        ++j;
+        for (U k = n.first; k < n.end; k++) {
+            const Triangle &f = s.tri[k];
+            V edge = vec(f.u), side = vec(f.v), q = cross(d, side);
+            float det = dot(edge, q);
+            if (ab(det) < 1.e-12f)
+                continue;
+            V delta = p - vec(f.a);
+            float u = dot(q, delta) / det;
+            if (u < 0 || u > 1)
+                continue;
+            V r = cross(delta, edge);
+            float v = dot(r, d) / det;
+            if (v < 0 || u + v > 1)
+                continue;
+            float t = dot(r, side) / det;
+            if (t <= eps || t >= h.t)
+                continue;
+            h = {t, u, v, int(k)};
+            if (shadow)
+                return h;
+        }
     }
     return h;
 }
-// 色散近似，短波长在玻璃和水中的折射率略高。
-D float ior(const Scene &s, int m, int c) {
-    return m == 0   ? 1.f
-           : m == 1 ? float(s.glass) + rgb(c, -.005f, 0, .007f)
-                    : float(s.water) + rgb(c, -.003f, 0, .004f);
-}
-// Beer-Lambert 定律模拟厚玻璃边缘的冷色吸收。
-D float attenuation(int medium, int c, float t) {
-    return medium == 0
-               ? 1
-               : ex(-t * (medium == 1 ? rgb(c, .54f, .33f, .15f) : rgb(c, .047f, .019f, .011f)));
-}
-// 以非偏振菲涅耳反射率选择折射或反射，超过临界角时全反射。
-D void scatter(const Scene &s, Hit h, V &p, V &d, int &m, int c, U &seed) {
-    p = p + d * h.t;
-    V n = h.n;
-    if (h.kind != 3 && ab(n.z) < .72f) {
-        float u = wave(p.x * 471.f + p.y * 597.f + p.z * .85f) +
-                  .65f * wave(p.x * 831 + p.y * 467 - p.z * .97f);
-        // 拉制玻璃的纵向沟纹和附着的小水滴，在法线上形成不规则折射。
-        float az = p.x / (root(p.x * p.x + p.y * p.y) + ab(p.y) + .0001f);
-        float coord = az * 172 + wave(p.z * 7 + az * 6) * .106f + .36f * wave(az * 23);
-        int line = down(coord);
-        U lineSeed = hash(line);
-        float offset = coord - line - rng(lineSeed);
-        float groove = ex(-sq(offset / .115f)) * (rng(lineSeed) - .5f) *
-                       smooth((wave(p.z * 4 + lineSeed % 337) + .44f) * 1.3f);
-        float tilt = .012f * u + .79f * groove + .0017f * wave(az * 1500 + p.z * 6);
-        float j = (rng(seed) - .5f) * .0027f;
-        n = unit(n + V{-p.y, p.x, 0} * tilt + V{0, 0, j});
-        if (p.y > 0 && h.kind == 1) {
-            float x = (az - .335f) * 28, z = (p.z - 1.615f) * 19;
-            if (sq(x) + sq(z) < 1)
-                n = unit(n + V{p.y * x, -p.x * x, z} * .68f);
-            x = (az - .284f) * 110;
-            z = (p.z - 1.192f) * 60;
-            if (sq(x) + sq(z) < 1)
-                n = unit(n + V{p.y * x, -p.x * x, z} * .86f);
-        }
+// 插值 OBJ 的独立顶点法线。材质可以选择世界空间的纵向细纹扰动。
+D V normal(const Scene &s, Hit h, V p, V d) {
+    const Triangle &f = s.tri[h.face];
+    V n = unit(vec(f.na) * (1 - h.u - h.v) + vec(f.nb) * h.u + vec(f.nc) * h.v);
+    P b = s.mats[f.material].bump;
+    if (b.x > 0 && b.y > 0 && ab(n.z) < .9f) {
+        float x = (p.x + .51f * p.y) * b.y + .11f * wave(p.z * b.z * 7);
+        int line = down(x);
+        U seed = hash(line);
+        float offset = x - line - rng(seed);
+        float groove = ex(-sq(offset / .1f)) * (rng(seed) - .5f);
+        float strength = b.x * (wave(x * 3.1f) + 16 * groove * wave(p.z * b.z * 3 + line % 91));
+        n = unit(n + unit(V{-n.y, n.x, 0}) * strength);
     }
-    if (dot(d, n) > 0)
-        n = n * (-1);
-    float co = -dot(d, n);
-    float eta = ior(s, m, c) / ior(s, h.next, c);
+    return dot(n, d) > 0 ? n * (-1) : n;
+}
+// 介质零为空气。色散由每种材质给出的红蓝折射率偏差决定。
+D float index(const Scene &s, I id, int c) {
+    if (!id)
+        return 1;
+    const Material &m = s.mats[id];
+    return m.ior + rgb(c, -m.red, 0, m.blue);
+}
+// Tf 给出单位距离的透射率，传播距离控制吸收量。
+D float transmission(const Scene &s, I medium, int c, float t) {
+    return medium ? power(sat(channel(s.mats[medium].tf, c)), t) : 1;
+}
+// 处理显式介质界面、菲涅耳反射、折射和全反射。
+D void scatter(const Scene &s, const Material &m, V n, V &d, I &medium, int c, U &seed) {
+    I next = medium == m.inside ? m.outside : m.inside;
+    float co = sat(-dot(d, n)), eta = index(s, medium, c) / index(s, next, c);
     float k = 1 - eta * eta * (1 - co * co);
     if (k > 0) {
         float ct = root(k);
@@ -201,186 +236,154 @@ D void scatter(const Scene &s, Hit h, V &p, V &d, int &m, int c, U &seed) {
             .5f * (sq((eta * co - ct) / (eta * co + ct)) + sq((co - eta * ct) / (co + eta * ct)));
         if (rng(seed) > F) {
             d = unit(d * eta + n * (eta * co - ct));
-            m = h.next;
+            medium = next;
             return;
         }
     }
     d = unit(d + n * (2 * co));
 }
-// 有限角直径的日光，在桌面产生渐变半影。
-D V sunlight(const Scene &s, U &seed) {
-    float a = 6.2831853f * rng(seed), r = .015f * root(rng(seed));
-    return {float(s.sunX) + r * wave(a), float(s.sunY) + r * wave(a + 1.5707963f), -1};
+// 通过光源角半径产生软阴影。
+D V sunlight(const Light &lamp, U &seed) {
+    V axis = vec(lamp.vector);
+    return unit(axis + disk(axis, lamp.radius, seed));
 }
-// 在桌面光子图上累积辐照度。
+// 原子相加可应对同一像素处的大量会聚光子。
 D void add(float *p, float val) {
     asm volatile("red.global.add.f32 [%0], %1;" ::"l"(p), "f"(val) : "memory");
 }
-// 正向追踪穿过杯壁与水的日光。直接照明另算，只沉积经过镜面事件的光子。
+// 从方向光向透明物体集合发射光子。首次到达不透明面时按面积归一化并写入独立光子图。
 K void photons(Scene s) {
     U i = id();
     if (i >= s.batch)
         return;
     U seed = hash(i + U(s.start));
     int c = (i + s.start) % 3;
-    V d = sunlight(s, seed);
-    // 窗台反射的第二束低角度日光，狭长光阑只覆盖杯身中段。
-    bool secondary = rng(seed) < .4f;
-    if (secondary)
-        d = {d.x + .185f + (.026f * (rng(seed) - .5f)), d.y + .665f + .043f * (rng(seed) - .5f),
-             -1};
-    V p = V{3.6f * rng(seed) - 1.4f, 4.8f * rng(seed) - 1.35f, 0} - d * 2.f;
-    d = unit(d);
-    int m = 0;
-    float energy = secondary ? .96f : .52f;
-    bool water = false, top = false;
-    for (int bounce = 0; bounce < 16; bounce++) {
-        Hit h = intersect(s, p, d, m);
-        if (!h.kind) {
-            if (!bounce || m || d.z >= 0)
+    const Settings &view = *s.view;
+    const Light &lamp = s.lights[hash(seed) % s.emitters];
+    if (lamp.kind != 0 || lamp.weight <= 0)
+        return;
+    V d = sunlight(lamp, seed);
+    float radius = view.radius * 1.01f;
+    V p = vec(view.center) - d * (radius + eps) + disk(d, radius, seed);
+    float energy = channel(lamp.color, c) * lamp.weight *
+                   (3 * 3.14159265f * radius * radius * s.emitters / s.photons);
+    I medium = 0;
+    for (int depth = 0; depth < 16; depth++) {
+        Hit hit = intersect(s, p, d);
+        if (hit.face < 0)
+            return;
+        const Triangle &f = s.tri[hit.face];
+        const Material &m = s.mats[f.material];
+        energy *= transmission(s, medium, c, hit.t);
+        if (m.opacity >= 1) {
+            if (!depth || !f.res)
                 return;
-            V q = p - d * (p.z / d.z);
-            if (!water)
-                energy *= .08f;
-            if (top)
-                energy *= 3.28f;
-            if (!secondary && water)
-                energy *= rgb(c, 1.158f, 1.026f, .95f);
-            if (secondary)
-                energy *= rgb(c, 1.15f, 1.062f, .883f);
-            float blur = secondary ? .018f : .012f;
-            if (rng(seed) < .32f)
-                blur += .158f;
-            q.x += blur * (rng(seed) + rng(seed) + rng(seed) - 1.5f);
-            q.y += blur * (rng(seed) + rng(seed) + rng(seed) - 1.5f);
-            int x = down((q.x + 2.2f) * s.grid / 5.2f), y = down((q.y + 1.6f) * s.grid / 5.2f);
-            if (U(x) < s.grid && U(y) < s.grid)
-                add(s.map + 3 * (y * s.grid + x) + c, energy);
+            U x = hit.u * f.res, y = hit.v * f.res;
+            if (x < f.res && y < f.res)
+                add(s.map + 3 * (f.offset + y * f.res + x) + c, energy / f.area);
             return;
         }
-        water |= m == 2;
-        top |= h.kind == 3;
-        if (!bounce && secondary) {
-            V first = p + d * h.t;
-            energy *= smooth((first.z - .58f) * 10) * smooth((1.42f - first.z) * 22);
-        }
-        energy *= attenuation(m, c, h.t);
-        scatter(s, h, p, d, m, c, seed);
+        p = p + d * hit.t;
+        scatter(s, m, normal(s, hit, p, d), d, medium, c, seed);
     }
 }
-// 双线性读取焦散辐照度，按发射面积和每个波段的光子数归一化。
-D float caustic(const Scene &s, V p, int c) {
-    int n = s.grid;
-    float x = (p.x + 2.2f) * n / 5.2f - .5f, y = (p.y + 1.6f) * n / 5.2f - .5f;
-    int i = down(x), j = down(y);
-    if (U(i) >= n - 1 || U(j) >= n - 1)
+// 在三角形自身的重心坐标系中进行双线性过滤，避免邻面的能量串入。
+D float caustic(const Scene &s, Hit hit, int c) {
+    const Triangle &f = s.tri[hit.face];
+    int n = f.res;
+    if (!n)
         return 0;
-    float *a = s.map + 3 * (j * n + i) + c;
-    x -= i;
-    y -= j;
-    float v = (a[0] * (1 - x) + a[3] * x) * (1 - y) + (a[3 * n] * (1 - x) + a[3 * n + 3] * x) * y;
-    return v * (3 * 3.6f * 4.8f * sq(n / 5.2f) / s.photons);
+    float x = hit.u * n - .5f, y = hit.v * n - .5f;
+    int i = down(x), j = down(y);
+    float result = 0, weight = 0;
+    for (int b = j; b <= j + 1; b++)
+        for (int a = i; a <= i + 1; a++) {
+            if (a < 0 || b < 0 || a + b >= n)
+                continue;
+            float w = (1 - ab(x - a)) * (1 - ab(y - b));
+            float edge = a + b == n - 1 ? 2 : 1;
+            result += w * s.map[3 * (f.offset + b * n + a) + c] * edge;
+            weight += w;
+        }
+    return weight > 0 ? result / weight : 0;
 }
-// 窗户、暗墙和顶部灯箱的环境辐射，供反射与折射射线采样。
-D float room(V d, int c) {
-    float sky = sat(d.z * 2);
-    float win = smooth((d.z + .12f) * 20) * smooth((.83f - d.z) * 16) * smooth((-d.y + .12f) * 13);
-    float bars = ab(wave(d.x * 10 + d.y * 3));
-    win *= .5f + .5f * smooth((bars - .1f) * 12);
-    float strip = smooth((.126f - ab(d.x - .175f)) * 40) * smooth((d.y - .4f) * 10);
-    return (.196f + .216f * sky + win * .55f + strip * 3.37f) * rgb(c, .73f, .84f, .984f) +
-           5 * ex(-110 * sq(1 + d.x * .63f + d.y * .48f - d.z * .61f));
+// 天地渐变和可编辑的环境柔光源用于背景与反射。
+D float environment(const Scene &s, V d, int c) {
+    const Settings &v = *s.view;
+    float t = sat(.5f + .5f * d.z);
+    float value = channel(v.sky, c) * t + channel(v.ground, c) * (1 - t);
+    for (int i = 0; i < v.lights; i++) {
+        const Light &l = s.lights[i];
+        if (l.kind != 2)
+            continue;
+        value += channel(l.color, c) * ex((dot(vec(l.vector), d) - 1) / (sq(l.radius) + 1.e-7f));
+    }
+    return value;
 }
-// 桌面接收直接光、环境填充和光子焦散。窗框在后方形成偏冷的明暗分区。
-D float table(const Scene &s, V p, V d, int c, U &seed) {
-    V sun = sunlight(s, seed);
-    float direct = intersect(s, p, sun * (-1), 0).kind ? 0.f : 1.f;
-    float block = smooth((p.y + 5.94f - .74f * p.x) * 4.6f);
-    float pattern = .091f * smooth((ab(wave(p.x * 4.82f + p.y * .39f)) - .34f) * 7) *
-                    smooth((-p.y - 1.78f + .27f * p.x) * 3) *
-                    smooth((p.y + 4.47f - .43f * p.x) * 3);
-    float fill = rgb(c, .019f, .081f, .099f) * (.6f + .4f * sat(sq(p.x) + sq(p.y)));
-    float bounce = ex(-sq((p.x - .47f) * .93f) - sq((p.y - .64f) * .88f));
-    fill += bounce * rgb(c, .06f, .087f, .115f);
-    float flash = ex(-sq((p.x + 1.38f) * 1.24f) - sq((p.y - .39f) * .62f));
-    float light = rgb(c, .383f, .426f, .418f) + .245f * flash + pattern;
-    float tint =
-        (.708f + .292f * smooth((p.y + 3.4f) * .62f)) * (1 - .18f * smooth((p.x + .2f) * .38f));
-    float window = smooth((-p.y - .6f) * .65f) * smooth((1.48f - p.x) * .42f);
-    float edge = ex(-sq((root(p.x * p.x + p.y * p.y) - .446f) / .036f));
-    fill += edge * .756f;
-    fill += .16f * ex(-sq(p.x / .42f) - sq(p.y / .49f));
-    fill += .071f * ex(-sq((p.x - .45f) * 1.5f) - sq((p.y - 1.2f) * 1.5f));
-    // 细颗粒和稀疏的小孔随桌面坐标变化，折射路径也会看到相同的纹理。
-    U pore = hash(U(down(p.x * 96)) ^ hash(U(down(p.y * 96))));
-    float stain = wave(78 * p.x + wave(15 * p.y)) * wave(85 * p.y + wave(p.x * 8)) * .0025f;
-    if (rng(pore) < .0018f)
-        stain -= .118f * ex(-4 * (sq(2 * (p.x * 96 - down(p.x * 96)) - 1) +
-                                  sq(2 * (p.y * 96 - down(p.y * 96)) - 1)));
-    float spot = ex(-sq((p.x - .07f) / .018f)) * smooth((-p.y - 1.2f) * 3);
-    fill -= spot * .162f;
-    // 饱和曲线保留会聚光斑内部的层次，同时避免个别光子压过弧线细节。
-    float focused = caustic(s, p, c) * .23f;
-    focused = focused / (1 + .69f * focused);
-    float diffuse = (fill + light * direct * tint + focused) * block +
-                    stain * (fill + direct * .7f) * block +
-                    window * block * rgb(c, .033f, .109f, .196f);
-    // 窗棂阴影斜穿桌面，也透过曲面玻璃参与成像。
-    float bar = ex(-sq((p.y + 1.61f + .396f * p.x) / .124f));
-    diffuse *= 1 - bar * .81f * smooth((.95f - p.x) * 1.25f);
-    diffuse += bar * rgb(c, .0f, .063f, .103f) * smooth((1 - p.x) * .9f);
-    float gloss = flash * .55f * direct * sat(-d.z * 2);
-    return diffuse + gloss + (1 - block) * rgb(c, .002f, .008f, .008f);
+// 计算可见光源的漫反射与 Blinn-Phong 高光。点光源阴影线段止于光源，使用平方反比衰减。
+D float shade(const Scene &s, Hit hit, V p, V n, V d, int c, U &seed) {
+    const Settings &v = *s.view;
+    const Material &m = s.mats[s.tri[hit.face].material];
+    float kd = channel(m.kd, c), ks = channel(m.ks, c);
+    float value = channel(m.ke, c) + kd * (channel(v.ambient, c) + caustic(s, hit, c));
+    for (int i = 0; i < v.lights; i++) {
+        const Light &l = s.lights[i];
+        if (l.kind == 2)
+            continue;
+        V wi;
+        float distance = 1e20f, light = channel(l.color, c);
+        if (l.kind == 0)
+            wi = sunlight(l, seed) * (-1);
+        else {
+            V delta = vec(l.vector) - p;
+            delta = delta + disk(unit(delta), l.radius, seed);
+            distance = root(dot(delta, delta));
+            if (distance <= eps)
+                continue;
+            wi = delta * (1 / distance);
+            light /= sq(distance);
+        }
+        float diffuse = dot(n, wi);
+        if (diffuse <= 0 || intersect(s, p + n * eps, wi, distance, true).face >= 0)
+            continue;
+        float spec = power(sat(dot(n, unit(wi - d))), m.gloss);
+        value += light * (kd * diffuse + ks * spec);
+    }
+    return value;
 }
-// 反向路径从相机出发，连接到环境、主光或带有焦散缓存的桌面。
+// 相机路径可穿过任意数量的透明几何层，达到反弹预算时截断。
 D float path(const Scene &s, V p, V d, int c, U &seed) {
-    int m = 0;
+    I medium = 0;
     float energy = 1;
     for (int bounce = 0; bounce < 20; bounce++) {
-        Hit h = intersect(s, p, d, m);
-        if (!h.kind) {
-            if (m)
-                return 0;
-            if (d.z < -.06f && p.z > 0) {
-                V q = p - d * (p.z / d.z);
-                if (sq(q.x) + sq(q.y) < 144) {
-                    float L = table(s, q, d, c, seed);
-                    if (bounce > 0)
-                        L = (L + .088f) * smooth((q.y + 6.5f) * .52f) +
-                            rgb(c, .48f, .59f, .74f) * (1 - smooth((q.y + 6.5f) * .52f));
-                    return energy * L;
-                }
-            }
-            return energy * room(d, c);
-        }
-        // 杯沿的磨砂高光来自上方的长条柔光箱。
-        if (!bounce && h.kind == 1) {
-            V pos = p + d * h.t;
-            float rim = smooth((pos.z - 1.701f) * 21);
-            float broad = ex(-sq((h.n.x - .17f) / .38f));
-            if (rim > 0 && rng(seed) < rim * (.24f + .38f * broad))
-                return rgb(c, .35f, .47f, .655f) + broad * .48f;
-        }
-        energy *= attenuation(m, c, h.t);
-        scatter(s, h, p, d, m, c, seed);
+        Hit h = intersect(s, p, d);
+        if (h.face < 0)
+            return energy * environment(s, d, c);
+        energy *= transmission(s, medium, c, h.t);
+        p = p + d * h.t;
+        const Material &m = s.mats[s.tri[h.face].material];
+        V n = normal(s, h, p, d);
+        if (m.opacity >= 1 || rng(seed) < m.opacity)
+            return energy * shade(s, h, p, n, d, c, seed);
+        scatter(s, m, n, d, medium, c, seed);
     }
     return 0;
 }
-// 透视相机每像素独立抖动。按批累加线性光能，避免单次提交过长。
+// 在相机画幅上抖动采样，共用初始随机数降低 RGB 分离产生的彩色噪声。
 K void camera(Scene s) {
     U i = id(), w = s.side;
     if (i >= w * w)
         return;
     U seed = hash(i ^ hash(s.start + 99));
-    float si = s.angle, co = root(1 - si * si);
-    V eye = {0, 10 * co, float(s.aim) + 10 * si}, sum = {};
+    const Settings &v = *s.view;
+    V eye = vec(v.eye), sum = {};
     for (int j = 0; j < s.batch; j++) {
-        float x = ((i % w + rng(seed)) / w - .464f) * 658.f / float(s.zoom);
-        float y = ((i / w + rng(seed)) / w - .35f) * 658.f / float(s.zoom);
-        V d = unit({x, -co + si * y, -si - co * y});
-        U redSeed = seed, greenSeed = seed;
-        sum.x += path(s, eye, d, 0, redSeed);
-        sum.y += path(s, eye, d, 1, greenSeed);
+        float x = (i % w + rng(seed)) / w - float(v.sx);
+        float y = (i / w + rng(seed)) / w - float(v.sy);
+        V d = unit(vec(v.forward) + vec(v.right) * x + vec(v.down) * y);
+        U red = seed, green = seed;
+        sum.x += path(s, eye, d, 0, red);
+        sum.y += path(s, eye, d, 1, green);
         sum.z += path(s, eye, d, 2, seed);
     }
     s.sum[i] = s.sum[i] + sum;

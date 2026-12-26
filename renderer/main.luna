@@ -1,10 +1,12 @@
 | model/obj
+| render/offline
 | model/trefoil
 | render/render > r
 | window/viewer
 
 # 列出模型位置、计算后端和独立的检查模式。
 usage =
+    echo "main.exe --still [model.obj] [--scene=file.scene] [--output=image.png] [--draft] [--preview]"
     echo "Usage: main.exe [model.obj] [--backend=auto|cpu|cuda] [--fps=N] [--no-hud] [--smoke|--verify|--benchmark]"
 
 # 每个模型只创建一个渲染会话。先关闭窗口和计算资源，再返回进程状态。
@@ -34,6 +36,9 @@ frame_interval @arg =
 
 # 解析命令行。未给文件时保留三叶结示例，给定文件无效时明确报错。
 main =
+    if contains args "--still":
+        offline.cli
+        ret
     path = ""
     mode = "auto"
     test = ""

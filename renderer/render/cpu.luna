@@ -1,5 +1,5 @@
 | render/raster > raster
-| model/mesh#vec, dot, cross, sub, unit, sin, cos
+| model/mesh#base_color, vec, dot, cross, sub, unit, sin, cos
 
 # 将顶点先绕 Y 轴、再绕 X 轴旋转，最后沿 Z 轴平移到相机前方。
 # sy、cy 和 sx、cx 是每帧预先算好的两组正弦和余弦。
@@ -10,16 +10,16 @@ rotate @p sy cy sx cx distance =
 
 # 根据单位法线和色调计算整个面的颜色。叠加主光的漫反射、冷色轮廓光和镜面高光，
 # 再将各颜色通道限制在 255 以内。
-shade @n tint =
+shade @n @base =
     key = max 0.0 (n.y * 0.64 - n.x * 0.48 - n.z * 0.60)
     rim = max 0.0 (n.x * 0.8 + n.y * 0.2 + n.z * 0.45)
     h = max 0.0 (n.y * 0.358 - n.x * 0.268 - n.z * 0.894)
     h = h * h * h * h
     shine = 125.0 * h * h * h * h * h * h
     light = 0.24 + 0.76 * key
-    r = 7.0 + light * (33.0 + 144.0 * tint) + 57.0 * rim + shine
-    g = 9.0 + light * (226.0 - 140.0 * tint) + 111.0 * rim + shine
-    b = 26.0 + light * 210.0 + 140.0 * rim + shine
+    r = 7.0 + light * base.x + 57.0 * rim + shine
+    g = 9.0 + light * base.y + 111.0 * rim + shine
+    b = 26.0 + light * base.z + 140.0 * rim + shine
     rgb (min 255 (round r)) (min 255 (round g)) (min 255 (round b))
 
 # cx、cy 是投影中心，focal 是以像素为单位的焦距，near 是近裁剪面到相机的距离。
@@ -47,14 +47,14 @@ edge @a @b near =
 
 # 剔除背向相机的三角面并计算光照。完全可见的面直接投影，跨越近裁剪面的面
 # 先裁剪，再以第一个顶点为公共顶点拆成三角形，最后生成扫描带。
-surface @cam @a @b @c tint two_sided =
+surface @cam @a @b @c @base two_sided =
     normal = cross (sub b a) (sub c a)
     side = dot normal a
     if side >= 0.0:
         if !two_sided || side == 0.0:
             ret []
         normal = vec (-normal.x) (-normal.y) (-normal.z)
-    color = shade (unit normal) tint
+    color = shade (unit normal) base
     if a.z >= cam.near && b.z >= cam.near && c.z >= cam.near:
         ret raster.triangle (project cam a) (project cam b) (project cam c) color
     poly = edge a b cam.near ++ edge b c cam.near ++ edge c a cam.near
@@ -74,5 +74,5 @@ render @canvas @mesh yaw pitch distance =
     points = [rotate v sy cy sx cx distance | v in @mesh.vertices]
     bands = []
     loop f in @mesh.faces:
-        bands = bands ++ surface cam (at points f.a) (at points f.b) (at points f.c) f.tint mesh.two_sided
+        bands = bands ++ surface cam (at points f.a) (at points f.b) (at points f.c) (base_color mesh f) mesh.two_sided
     raster.draw canvas bands

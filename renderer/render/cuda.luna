@@ -84,7 +84,7 @@ module_entries @g @source @first @second @third =
     module = dyn_read (g.state + 168)
     lookup get module (g.state + 176) first && lookup get module (g.state + 184) second && lookup get module (g.state + 192) third
 
-# 把顶点压成连续的三个双精度分量，把三角面压成三个索引和一个色调。
+# 把顶点压成连续的三个双精度分量，把三角面压成三个索引和 RGB 底色。
 # 该函数只在载入模型时执行，显卡不需要访问 Luna 对象或堆指针。
 upload_mesh @g @mesh =
     nv = len mesh.vertices
@@ -96,11 +96,11 @@ upload_mesh @g @mesh =
     dyn_write (p + 56) nf
     if mesh.two_sided:
         dyn_write (p + 152) 1
-    if !success (dyn_call g.alloc p (nv * 24)) || !success (dyn_call g.alloc (p + 8) (nf * 32)):
+    if !success (dyn_call g.alloc p (nv * 24)) || !success (dyn_call g.alloc (p + 8) (nf * 48)):
         ret false
     if !success (dyn_call g.alloc (p + 16) (nv * 24)) || !success (dyn_call g.alloc (p + 24) (nf * 4)):
         ret false
-    staging = dyn_alloc (max (nv * 24) (nf * 32))
+    staging = dyn_alloc (max (nv * 24) (nf * 48))
     loop i, v in @mesh.vertices:
         at_v = staging + i * 24
         dyn_write_float at_v v.x
@@ -111,12 +111,15 @@ upload_mesh @g @mesh =
         if min f.a (min f.b f.c) < 0 || max f.a (max f.b f.c) >= nv:
             dyn_free staging
             ret false
-        at_f = staging + i * 32
+        at_f = staging + i * 48
         dyn_write at_f f.a
         dyn_write (at_f + 8) f.b
         dyn_write (at_f + 16) f.c
-        dyn_write_float (at_f + 24) f.tint
-    ok = ok && success (dyn_call g.upload (dyn_read (p + 8)) staging (nf * 32))
+        color = m.base_color mesh f
+        dyn_write_float (at_f + 24) color.x
+        dyn_write_float (at_f + 32) color.y
+        dyn_write_float (at_f + 40) color.z
+    ok = ok && success (dyn_call g.upload (dyn_read (p + 8)) staging (nf * 48))
     dyn_free staging
     ok
 

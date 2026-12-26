@@ -1,0 +1,113 @@
+| model/mesh > m
+| model/mtl
+| model/lighting > light
+| render/bvh
+| render/cuda > gpu
+
+# 传输通用材质记录。编号零用于默认漫反射表面，同时也是光线初始所在的空气。
+material @mesh @mat id p =
+    inside = id
+    outside = 0
+    if len mat.boundary == 2:
+        inside = mtl.find mesh.materials (at mat.boundary 0)
+        outside = mtl.find mesh.materials (at mat.boundary 1)
+        if inside == 0 || outside == 0 || inside == outside:
+            echo ("Invalid medium boundary: " + mat.name)
+            ret false
+    bvh.put p mat.diffuse
+    bvh.put (p + 24) mat.specular
+    bvh.put (p + 48) mat.emission
+    bvh.put (p + 72) mat.filter
+    bvh.put (p + 96) (light.triple mat.bump 0)
+    dyn_write_float (p + 120) mat.gloss
+    dyn_write_float (p + 128) mat.index
+    dyn_write_float (p + 136) mat.opacity
+    dyn_write_float (p + 144) (at mat.dispersion 0)
+    dyn_write_float (p + 152) (at mat.dispersion 1)
+    dyn_write (p + 160) inside
+    dyn_write (p + 168) outside
+    true
+
+# 按照设备端 Settings 和 Light 的布局打包相机、环境色和光源数组。
+lighting @setup p @center radius =
+    bvh.put p setup.eye
+    bvh.put (p + 24) setup.forward
+    bvh.put (p + 48) setup.right
+    bvh.put (p + 72) setup.down
+    bvh.put (p + 96) setup.sky
+    bvh.put (p + 120) setup.ground
+    bvh.put (p + 144) setup.ambient
+    bvh.put (p + 168) center
+    dyn_write_float (p + 192) radius
+    dyn_write_float (p + 200) setup.sx
+    dyn_write_float (p + 208) setup.sy
+    dyn_write (p + 216) (len setup.lights)
+    # 发射光子的方向光排在前面，避免给其他光源分配无效光子任务。
+    ordered = sort_by (\@l -> 0.0 - l.weight) (copy setup.lights)
+    loop i, lamp in @ordered:
+        slot = p + 224 + 72 * i
+        bvh.put slot lamp.vector
+        bvh.put (slot + 24) lamp.color
+        dyn_write_float (slot + 48) lamp.radius
+        dyn_write_float (slot + 56) lamp.weight
+        dyn_write (slot + 64) lamp.kind
+
+# 计算透明网格的光子发射范围，并按接收面积分配各三角面的独立焦散图。
+pack @mesh @setup data p grid =
+    n = len mesh.faces
+    nodes = data + 176 * n
+    mats = nodes + 144 * n
+    settings = mats + 176 * (1 + len mesh.materials)
+    if !material mesh (mtl.material "" []) 0 mats:
+        ret false
+    loop i, mat in @mesh.materials:
+        if !material mesh mat (i + 1) (mats + 176 * (i + 1)):
+            ret false
+    items = []
+    lo = m.vec 0.0 0.0 0.0
+    hi = copy lo
+    transparent = false
+    area = 0.0
+    loop i, f in @mesh.faces:
+        box = bvh.item mesh f i
+        if box.transparent:
+            if !transparent:
+                lo = copy box.low
+                hi = copy box.high
+            transparent = true
+            lo = bvh.lower lo box.low
+            hi = bvh.upper hi box.high
+        area = area + box.area
+        items = items ++ [box]
+    emitters = 0
+    loop lamp in @setup.lights:
+        if lamp.weight > 0.0:
+            emitters = emitters + 1
+    dyn_write (p + 136) emitters
+    scale = 0.0
+    if transparent && area > 0.0 && emitters > 0:
+        scale = grid * grid / area
+    center = m.vec ((lo.x + hi.x) * 0.5) ((lo.y + hi.y) * 0.5) ((lo.z + hi.z) * 0.5)
+    half = m.sub hi center
+    lighting setup settings center (sqrt (m.dot half half))
+    count = bvh.build mesh items nodes data (p + 56) scale 0 0
+    dyn_write (p + 48) count
+    base = dyn_read (p + 24)
+    dyn_write (p + 104) (base + (nodes - data))
+    dyn_write (p + 112) (base + (mats - data))
+    dyn_write (p + 120) (base + (settings - data))
+    dyn_write (p + 128) (base + (settings - data) + 224)
+    echo (text n + " triangles, " + text count + " BVH nodes, " + text (len mesh.materials) + " materials, " + text (len setup.lights) + " lights")
+    true
+
+# 几何、BVH、材质和灯光共用一次显存分配，缓存只在初始化时上传一次。
+scene @g @mesh @setup grid =
+    p = g.state
+    size = 320 * len mesh.faces + 176 * (1 + len mesh.materials) + 224 + 72 * len setup.lights
+    if !gpu.success (dyn_call g.alloc (p + 24) size):
+        ret false
+    data = dyn_alloc size
+    ok = pack mesh setup data p grid
+    ok = ok && gpu.success (dyn_call g.upload (dyn_read (p + 24)) data size)
+    dyn_free data
+    ok

@@ -1,5 +1,8 @@
 | model/mesh > e
 | model/obj > obj
+| model/lighting
+| model/mtl
+| render/upload
 | render/cpu > cpu
 | render/raster > r
 
@@ -26,6 +29,42 @@ check_obj @sample =
     expect (len sample.vertices == 4 && len sample.faces == 2) "OBJ quad"
     v = at sample.vertices 0
     expect (abs (e.dot v v - 12.25) < 0.00001) "OBJ fit"
+
+# 在主机内存中验证设备输入布局。BVH 每个叶子应连续覆盖且只覆盖一组面。
+check_tree @mesh @setup =
+    n = len mesh.faces
+    p = dyn_alloc 160
+    data = dyn_alloc (n * 320 + 176 * (1 + len mesh.materials) + 224 + 72 * len setup.lights)
+    expect (upload.pack mesh setup data p 64) "pack scene"
+    nodes = dyn_read (p + 48)
+    expect (nodes > 0 && nodes < 2 * n) "BVH size"
+    offset = 0
+    loop i in [0..nodes]:
+        ptr = data + n * 176 + 72 * i
+        next = dyn_read (ptr + 48)
+        begin = dyn_read (ptr + 56)
+        end = dyn_read (ptr + 64)
+        expect (next > i && next <= nodes) "BVH skip"
+        if end > begin:
+            expect (begin == offset && end - begin <= 4) "BVH leaf"
+            offset = end
+    expect (offset == n) "BVH coverage"
+    expect (dyn_read (p + 56) > 0 && dyn_read (p + 136) == 2) "caustic allocation"
+    dyn_free data
+    dyn_free p
+
+# 从磁盘加载已导出的模型，检查相对路径、界面材质和平滑法线。
+check_scene @mesh =
+    expect (len mesh.materials == 5 && len mesh.normals > 1000) "OBJ assets"
+    first = at mesh.faces 0
+    expect (first.na == 0 && first.material == 1) "OBJ normal and material"
+    wet = at mesh.materials 2
+    expect (at wet.boundary 0 == "Glass" && at wet.boundary 1 == "Water") "dielectric boundary"
+    expect ((at mesh.vertices 0).z < 0.04 && (at mesh.vertices 0).z > 0.03) "world coordinates"
+    setup = lighting.load mesh.lighting
+    check setup:
+        void -> exit 1;
+        else -> check_tree mesh setup
 
 # 验证三角函数、透视投影、深度交叉、绘制顺序、共边覆盖、近裁剪和背面剔除。
 main =
@@ -60,9 +99,9 @@ main =
     left = e.vec (-1.0) (-1.0) 2.0
     right = e.vec 1.0 (-1.0) 2.0
     top = e.vec 0.0 1.0 (-1.0)
-    clipped = cpu.surface cam left top right 0.5 false
+    clipped = cpu.surface cam left top right (e.vec 105.0 156.0 210.0) false
     expect (pixel clipped 16 16 != 0) "near-plane clipping"
-    expect (len (cpu.surface cam left right top 0.5 false) == 0) "back-face culling"
+    expect (len (cpu.surface cam left right top (e.vec 105.0 156.0 210.0) false) == 0) "back-face culling"
     expect (len (cpu.edge top top cam.near) == 0) "behind camera"
     # 混用相对索引、法线和纹理索引，验证制表符、换行和科学计数法。
     sample = obj.parse "v -1 0 0\r\nv 1.0e0 0 0\nv 1 2 0\nv -1 2 0\nf\t1/1 -3//2 3/3/3 -1 # quad\n"
@@ -70,4 +109,12 @@ main =
         void -> exit 1;
         else -> check_obj sample
     expect (obj.position "0" 3 == -1 && obj.position "-4" 3 < 0) "bad OBJ indices"
+    expect (obj.normal "2//-1" 3 == 2 && obj.normal "2//4" 3 == -2) "OBJ normal indices"
+    materials = mtl.parse "newmtl warm\nKd 0.7 0.2 0.1\nTr 0.75\nNi 1.45\nnewmtl cool\nNs 90\n"
+    a_mat = at materials 0
+    expect (mtl.find materials "cool" == 2 && a_mat.opacity == 0.25 && a_mat.diffuse.x == 0.7) "MTL block"
+    imported = obj.scene "renderer/assets/glass.obj" ""
+    check imported:
+        void -> exit 1;
+        else -> check_scene imported
     echo "Renderer tests passed"

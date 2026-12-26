@@ -1,0 +1,208 @@
+| model/obj
+| model/lighting
+| render/upload
+| render/cuda > gpu
+| render/interop > dx
+| render/png
+
+# 静物和实时查看器共用驱动上下文、内核启动和显存清理逻辑。
+# 前 160 字节按 still.cu 的 Scene 布局传递，三个入口依次为光子、相机、输出。
+prepare @g @mesh @setup side grid samples photons =
+    if g.lib == 0 || !gpu.context g:
+        ret false
+    code = gpu.device_code "still.ptx"
+    ready = check code:
+        void -> false;
+        else -> gpu.module_entries g code "photons" "camera" "finish"
+    if !ready:
+        ret false
+    p = g.state
+    if !upload.scene g mesh setup grid:
+        ret false
+    dyn_write (p + 64) side
+    dyn_write (p + 72) samples
+    texels = dyn_read (p + 56)
+    if texels > 0:
+        dyn_write (p + 96) photons
+        if !gpu.success (dyn_call g.alloc p (texels * 12)) || !gpu.success (dyn_call g.clear (dyn_read p) 0 (texels * 3)):
+            ret false
+    if !gpu.success (dyn_call g.alloc (p + 8) (side * side * 4)) || !gpu.success (dyn_call g.alloc (p + 16) (side * side * 12)):
+        ret false
+    gpu.success (dyn_call g.clear (dyn_read (p + 16)) 0 (side * side * 3))
+
+# 依次投射光子和相机样本，按批提交并定期同步，方便定位驱动错误。
+trace @g side samples photons =
+    p = g.state
+    sync = dyn_symbol g.lib "cuCtxSynchronize"
+    if sync == 0:
+        ret false
+    first = 0
+    if photons == 0:
+        first = 1
+    loop pass in [first..2]:
+        total = photons
+        batch = 1048576
+        if pass == 1:
+            total = samples
+            batch = 4
+        start = 0
+        loop i in [0..infinite]:
+            n = min batch (total - start)
+            dyn_write (p + 80) n
+            dyn_write (p + 88) start
+            threads = n
+            if pass == 1:
+                threads = side * side
+            if !gpu.dispatch g (176 + pass * 8) (floor ((threads + 127) / 128)) 128:
+                ret false
+            start = start + n
+            if i % 8 == 0 || start == total:
+                if !gpu.success (dyn_call sync):
+                    ret false
+            if start == total:
+                over
+        echo ("Pass " + text (pass + 1) + " complete, samples " + text total)
+    dyn_write (p + 80) 0
+    gpu.dispatch g 192 (floor ((side * side + 127) / 128)) 128
+
+# 保留高分辨率成图，仅在预览窗口尺寸变化时缩放并写入共享纹理。
+display @g @w =
+    p = g.state
+    width = gui_pixel_width w.id
+    height = gui_pixel_height w.id
+    if !gpu.reserve g 32 208 (width * height * 4):
+        ret false
+    dyn_write (p + 80) width
+    dyn_write (p + 88) height
+    if !gpu.dispatch g 192 (floor ((width * height + 127) / 128)) 128:
+        ret false
+    dx.show g w.id (dyn_read (p + 32)) width height
+
+# 预览不重跑光线追踪。退出时在窗口和设备还存活的情况下注销纹理。
+preview @g =
+    w = open_window "Luna / Still" 658 658
+    ok = display g w
+    if ok:
+        echo "CUDA -> D3D11 shared texture"
+        if !contains args "--check-dx":
+            loop i in [0..infinite]:
+                event = next_event w (-1)
+                if event.kind == "close" || (event.kind == "key_down" && event.key == "escape"):
+                    over
+                if event.kind == "resize":
+                    ok = display g w
+                    if !ok:
+                        over
+    dx.release (g.state + 232)
+    close_window w
+    ok
+
+# 仅为写文件回读一次。预览始终读取原始显存中的图像。
+render @g @mesh @setup side grid samples photons @path =
+    if !prepare g mesh setup side grid samples photons || !trace g side samples (dyn_read (g.state + 96)):
+        ret false
+    data = dyn_alloc (side * side * 4)
+    ok = gpu.success (dyn_call g.download data (dyn_read (g.state + 8)) (side * side * 4))
+    ok = ok && png.save path data side
+    dyn_free data
+    if ok:
+        echo ("Saved " + path)
+        if contains args "--preview" || contains args "--check-dx":
+            ok = preview g
+    ok
+
+# 同一套静态质量选项可用于任何 OBJ，数值选项独立覆盖预设。
+trail Options:
+    width :: Int
+    samples :: Int
+    photons :: Int
+    grid :: Int
+    output :: String
+
+# 在分配显存之前拒绝空值、负数、溢出和超出支持范围的选项。
+integer @arg offset low high =
+    token = slice arg offset (len arg)
+    value = to_int token
+    n = check value:
+        void -> -1;
+        else -> value
+    if len token > 10 || n < low || n > high:
+        echo ("Invalid option: " + arg)
+        exit 2
+    n
+
+# 初始化驱动，提交渲染并在所有退出路径上释放会话。
+run @mesh @setup @opt =
+    start = clock
+    g = gpu.session true
+    ok = render g mesh setup opt.width opt.grid opt.samples opt.photons opt.output
+    gpu.close g
+    echo (text (clock - start) + " ms")
+    if !ok:
+        echo "Still render failed. Check CUDA, PTX, output path and optional D3D11 preview."
+        exit 1
+
+# 解析与模型关联的灯光配置。
+configure @mesh @opt =
+    setup = lighting.load mesh.lighting
+    check setup:
+        void -> exit 2;
+        else -> run mesh setup opt
+
+# 支持任意 OBJ、可选的灯光配置与 PNG 输出路径。
+cli =
+    input = ""
+    config = ""
+    output = ""
+    width = 1316
+    samples = 384
+    photons = 402653184
+    grid = 4096
+    draft = contains args "--draft"
+    if draft:
+        width = 658
+        samples = 32
+        photons = 25165824
+        grid = 1024
+    loop arg in args:
+        if arg == "--help":
+            echo "still [model.obj] [--scene=file.scene] [--output=image.png] [--size=N] [--samples=N] [--photons=N] [--draft] [--preview|--check-dx]"
+            ret
+        if slice arg 0 7 == "--size=":
+            width = integer arg 7 1 8192
+        if slice arg 0 10 == "--samples=":
+            samples = integer arg 10 1 65536
+        if slice arg 0 10 == "--photons=":
+            photons = integer arg 10 0 2147483647
+        if slice arg 0 8 == "--scene=":
+            config = slice arg 8 (len arg)
+        if slice arg 0 9 == "--output=":
+            output = slice arg 9 (len arg)
+        if slice arg 0 2 == "--":
+            key = at (split arg "=") 0
+            if !contains ["--still", "--draft", "--preview", "--check-dx"] arg && (!contains ["--size", "--samples", "--photons", "--output", "--scene"] key || len arg <= len key + 1):
+                echo ("Unexpected argument: " + arg)
+                exit 2
+        else:
+            if input != "":
+                echo "Expected a single OBJ"
+                exit 2
+            input = copy arg
+    if output == "":
+        output = "target/still.png"
+        if input == "":
+            output = "renderer/glass.png"
+        if draft:
+            output = "target/still-draft.png"
+    if slice output (max 0 (len output - 4)) (len output) != ".png":
+        echo "Expected a .png output file"
+        exit 2
+    if input == "":
+        input = "renderer/assets/glass.obj"
+    if photons == 0:
+        grid = 0
+    options = Options {width = width, samples = samples, photons = photons, grid = grid, output = output}
+    mesh = obj.scene input config
+    check mesh:
+        void -> exit 2;
+        else -> configure mesh options

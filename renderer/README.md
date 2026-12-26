@@ -2,26 +2,63 @@
 
 简体中文 | [English](README.en.md)
 
-## 离线静物渲染
+## 通用 OBJ 离线渲染
 
-![Luna 渲染的玻璃杯、水和桌面焦散](glass.png)
+| [玻璃杯、水和焦散](assets/glass.obj) | [不透明几何体和软阴影](assets/study.obj) |
+| --- | --- |
+| ![玻璃杯](glass.png) | ![几何静物](study.png) |
 
-在 Windows 仓库根目录打开 PowerShell。需要 NVIDIA 驱动和兼容的 CUDA 设备，默认无需打开窗口。
+在 Windows 仓库根目录运行以下命令。离线计算需要 NVIDIA 驱动和兼容的 CUDA 设备，默认直接写入 PNG。
 
 ```powershell
 cargo build --release
-.\target\release\lunac.exe renderer/still.luna --console -o target/still.exe
-.\target\still.exe
+.\target\release\lunac.exe renderer/main.luna --console -o target/luna3d.exe
+.\target\luna3d.exe --still renderer/assets/glass.obj --output=renderer/glass.png
+.\target\luna3d.exe --still renderer/assets/study.obj --size=988 --samples=160 --output=renderer/study.png
+.\target\luna3d.exe --still renderer/assets/cube.obj --draft --output=target/cube.png
 ```
 
-默认覆盖 [glass.png](glass.png)，分辨率为 1316 × 1316。每个像素采样 768 次，每次追踪红、绿、蓝三个波段。光子阶段发射 1,610,612,736 条光线，使用 2048 × 2048 的桌面辐照度图。用 `--draft` 快速生成 658 × 658 的 `target/glass-test.png`。用 `--preview` 预览成图，按 Esc 关闭。调整窗口大小时只缩放成图。
+也可以编译独立入口 `renderer/still.luna`。它与 `main.luna --still` 共用 [offline.luna](render/offline.luna)，参数相同，省略 `--still` 即可。
 
-### 场景和算法
+| 离线参数 | 用途 |
+| --- | --- |
+| `--scene=路径` | 指定相机和灯光文件，优先于 OBJ 内的 `#luna_scene` |
+| `--output=路径.png` | 写入或覆盖 PNG，父目录需存在。指定模型时默认写入 `target/still.png`。省略模型时使用玻璃杯并写入 `renderer/glass.png` |
+| `--size=N` | 方形画幅边长，默认 1316 像素，取值 1 至 8192 |
+| `--samples=N` | 每像素采样次数，默认 384，每次追踪三个波段 |
+| `--photons=N` | 默认发射 402,653,184 个光子。0 关闭焦散。没有透明体、接收面或参与发射的方向光时自动跳过 |
+| `--draft` | 658 像素、32 次采样、25,165,824 个光子，默认输出 `target/still-draft.png`。显式数值选项优先 |
+| `--preview` | 保存后打开共享纹理预览。Esc 关闭，调整窗口尺寸时只缩放成图 |
 
-- [glass.luna](model/glass.luna) 定义玻璃外壁、内壁、圆唇、凹底和水面剖面。剖面绕竖轴旋转，内核直接求光线与圆台或圆环平面的交点。修改剖面后只需重新编译 Luna 入口。
-- [still.luna](still.luna) 设置日光方向、相机和折射率，管理显存并分批提交任务。玻璃和水的基准折射率分别为 1.516 和 1.333。
-- [still.cu](render/still.cu) 先从光源发射光子，累计透过杯壁和水面的焦散。再从相机反向追踪光线，按菲涅耳反射率选择反射或折射，处理全反射、吸收和三波段色散。最后压缩高光并由 [png.luna](render/png.luna) 调用系统 GDI+ 写入 PNG。
-- [sample.jpg](sample.jpg) 仅作构图和光照参考，程序不会读取它。杯形、窗户、灯位和材质依据单张照片估算。环境光、窗框投影和玻璃微表面采用程序化近似。此离线路径目前专用于这组旋转曲面，通用 OBJ 查看器使用下方的光栅化路径。
+### 如何搭建自己的场景
+
+1. 在 OBJ 中声明顶点、法线和面，使用 `mtllib my.mtl` 与 `usemtl Red` 绑定材质。OBJ 的相对引用从模型所在目录解析。没有材质时使用默认漫反射表面。
+2. 普通 OBJ 默认按 Y 向上、居中、自动缩放取景。如需保留原始坐标，在 OBJ 里写一行 `#luna_scene my.scene` 或传入 `--scene=my.scene`。后者相对工作目录解析。场景坐标以 Z 向上，长度单位由模型决定。
+3. 按 [study.scene](assets/study.scene) 设置相机和光源。修改 OBJ、MTL 或场景文件后直接重新运行程序。可移植的几何和材质使用标准语法，其他 OBJ 软件通常会忽略 `#luna_` 注释。
+
+每行一个场景指令，分量以空格分隔，颜色为线性 RGB。光源可以重复，显式场景只使用列出的光源。
+
+| 指令 | 参数顺序 |
+| --- | --- |
+| `camera` | 眼睛位置 XYZ、目标 XYZ、向上向量 XYZ、焦距与画幅宽度之比、光轴横纵位置（画幅中心为 0.5 0.5） |
+| `sky` / `ground` / `ambient` | 上半球、下半球、漫反射环境光各自的 RGB |
+| `sun` | 光线传播方向 XYZ、RGB、角半径正切、焦散权重 |
+| `point` | 位置 XYZ、RGB 强度、半径。光照随距离平方衰减 |
+| `panel` | 指向环境亮斑的方向 XYZ、RGB、角宽度。用于背景和反射 |
+
+[MTL 读取器](model/mtl.luna) 支持 `newmtl`、漫反射 `Kd`、高光 `Ks` / `Ns`、表面自发光 `Ke`、折射率 `Ni`、单位距离透射率 `Tf` 和不透明度 `d` / `Tr`。未给透明度时使用 `illum` 判断透明类别。带折射的封闭体应共享一致的介质标识。两种介质直接接触时只建一层界面，在材质块中使用 `#luna_boundary 内侧材质名 外侧材质名`。另可用 `#luna_dispersion 红偏差 蓝偏差`、`#luna_bump 强度 横向频率 纵向频率` 设置色散和细纹。参见 [glass.mtl](assets/glass.mtl)。
+
+### 数据流和限制
+
+[OBJ 解码器](model/obj.luna) 与光栅预览共享。[Luna 构建 BVH](render/bvh.luna) 后，将三角面、法线、材质、相机和光源[一起上传](render/upload.luna)。[CUDA 内核](render/still.cu) 通过 BVH 求交，按独立法线插值。方向光的光子经过折射或反射后落在不透明网格上，每个接收三角形按面积分配独立的重心坐标光子图。相机路径计算软阴影、高光、菲涅耳反射、全反射与吸收。[PNG 编码](render/png.luna) 使用系统 GDI+。
+
+当前没有图片贴图、任意漫反射多次弹射或自发光网格采样。点光源只参与直接照明。极小或极大模型使用自定义相机时，应注意世界坐标下的射线偏移和单精度求交误差。
+
+[玻璃杯模型](assets/glass.obj)、[材质](assets/glass.mtl) 和 [灯光](assets/glass.scene) 是可独立编辑的示例。仅在修改 [杯形剖面](model/glass.luna) 后需要运行导出工具，以下命令会覆盖示例 OBJ。正常渲染不加载剖面或参考照片。
+
+```powershell
+.\target\release\lunac.exe renderer/export.luna --console -o target/export.exe -r
+```
 
 分发时把 [still.ptx](render/still.ptx) 放在程序旁边。仅当修改设备代码时才需要用支持 NVPTX 的 Clang 重新生成 PTX。
 
@@ -50,7 +87,7 @@ clang++ -std=c++17 -x cuda --cuda-device-only -nocudainc -nocudalib --cuda-gpu-a
 
 ```powershell
 cargo build --release
-.\target\release\lunac.exe renderer/main.luna -o target/luna3d.exe
+.\target\release\lunac.exe renderer/main.luna --console -o target/luna3d.exe
 .\target\luna3d.exe renderer/assets/cube.obj
 ```
 
@@ -80,7 +117,7 @@ cargo build --release
 | [render](render/) | [render.luna](render/render.luna) 选择后端，提供 `open`、`draw`、`name`、`close` 和逐像素校验。 |
 | [window](window/viewer.luna) | 管理窗口、相机、输入、帧率和文字叠加，最后调用 `present`。 |
 
-OBJ 读取器识别 `v` 和 `f`，支持正负顶点索引以及 `v/vt`、`v//vn`、`v/vt/vn` 写法。顶点需在引用前声明。载入时按包围盒居中，等比缩放到半径 3.5，按面计算法线，双面显示。凸多边形采用扇形三角化。复杂凹面请先在建模工具中三角化。当前忽略材质、贴图和文件中的法线，不提供模型编辑。非法位置索引会报告行号，文件或参数错误返回 2。
+OBJ 读取器识别 `v` 和 `f`，支持正负顶点索引以及 `v/vt`、`v//vn`、`v/vt/vn` 写法。顶点需在引用前声明。载入时按包围盒居中，等比缩放到半径 3.5，按面计算法线，双面显示。凸多边形采用扇形三角化。复杂凹面请先在建模工具中三角化。预览读取 MTL 漫反射颜色，使用简化光照。顶点法线、透明材质和场景灯光由离线路径处理。非法位置索引会报告行号，文件或参数错误返回 2。
 
 ## 渲染计算和显示
 

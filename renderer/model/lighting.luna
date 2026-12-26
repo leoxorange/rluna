@@ -1,0 +1,95 @@
+| model/mesh > m
+| model/mtl
+
+# 光源方向或位置、RGB 颜色、半径、焦散权重。0 为太阳，1 为点光，2 为环境亮斑。
+trail Light follow Copy:
+    kind :: Int
+    vector :: m.Vec
+    color :: m.Vec
+    radius :: Float
+    weight :: Float
+
+# 相机保存正交基，光轴偏移以画幅宽度归一化。
+trail Setup:
+    eye :: m.Vec
+    forward :: m.Vec
+    right :: m.Vec
+    down :: m.Vec
+    sx :: Float
+    sy :: Float
+    sky :: m.Vec
+    ground :: m.Vec
+    ambient :: m.Vec
+    lights :: [Light]
+
+# 从数值行中按顺序取三个分量。
+triple @v i = m.vec (at v i) (at v (i + 1)) (at v (i + 2))
+
+# 向量缩放用于焦距与归一化画幅之间的换算。
+scale @v factor = m.vec (v.x * factor) (v.y * factor) (v.z * factor)
+
+# 配置与几何分开解析。同一份 OBJ 可以在多组相机和光源配置之间切换。
+parse @source =
+    camera = [3.2, 6.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.85, 0.5, 0.5]
+    sky = m.vec 0.24 0.34 0.48
+    ground = m.vec 0.026 0.04 0.065
+    ambient = m.vec 0.15 0.17 0.21
+    lights = []
+    loop i, line in split source "\n":
+        row = mtl.fields line
+        if len row > 0:
+            tag = at row 0
+            size = check tag:
+                "camera" -> 12;
+                "sun" -> 8;
+                "panel" -> 7;
+                "point" -> 7;
+                "sky" -> 3;
+                "ground" -> 3;
+                "ambient" -> 3;
+                else -> 0
+            v = mtl.values row size
+            if size == 0 || len v != size || len row != size + 1:
+                echo ("Invalid scene setting at line " + text (i + 1))
+                ret void
+            if tag == "camera":
+                camera = copy v
+            if tag == "sky":
+                sky = triple v 0
+            if tag == "ground":
+                ground = triple v 0
+            if tag == "ambient":
+                ambient = triple v 0
+            if tag == "sun" || tag == "panel" || tag == "point":
+                kind = check tag:
+                    "sun" -> 0;
+                    "panel" -> 2;
+                    else -> 1
+                dir = triple v 0
+                if kind != 1:
+                    if m.dot dir dir == 0.0:
+                        echo "Invalid light direction"
+                        ret void
+                    dir = m.unit dir
+                weight = 0.0
+                if kind == 0:
+                    weight = max 0.0 (at v 7)
+                lights = lights ++ [Light {kind = kind, vector = dir, color = triple v 3, radius = max 0.0 (at v 6), weight = weight}]
+    eye = triple camera 0
+    forward = m.unit (m.sub (triple camera 3) eye)
+    right = m.unit (m.cross (triple camera 6) forward)
+    down = m.cross right forward
+    focal = at camera 9
+    if m.dot right right < 0.5 || focal <= 0.0:
+        echo "Invalid camera pose or focal length"
+        ret void
+    Setup {eye = eye, forward = forward, right = scale right (1.0 / focal), down = scale down (1.0 / focal), sx = at camera 10, sy = at camera 11, sky = sky, ground = ground, ambient = ambient, lights = lights}
+
+# 未指定配置的独立模型使用默认摄影棚，显式指定的配置缺失时报告错误。
+load @path =
+    if path == "":
+        ret parse "sun 0.45 -0.7 -1 1.3 1.21 1.1 0.02 1.0\nsun -1 1 -0.3 0.4 0.55 0.8 0.05 0.0"
+    source = read_file path
+    check source:
+        void -> echo ("Cannot read scene: " + path);
+        else -> parse source

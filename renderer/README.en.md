@@ -2,21 +2,33 @@
 
 [简体中文](README.md) | English
 
-## Offline glass still life
+## Offline OBJ rendering
 
-![Glass, water and focused sunlight rendered by Luna](glass.png)
+| [Glass and water](assets/glass.obj) | [Opaque materials and soft shadows](assets/study.obj) |
+| --- | --- |
+| ![Glass](glass.png) | ![Study](study.png) |
 
-Run from the repository root on Windows with a compatible NVIDIA driver and GPU.
+Run in the repository root on Windows with a compatible NVIDIA driver and GPU.
 
 ```powershell
 cargo build --release
-.\target\release\lunac.exe renderer/still.luna --console -o target/still.exe
-.\target\still.exe
+.\target\release\lunac.exe renderer/main.luna --console -o target/luna3d.exe
+.\target\luna3d.exe --still renderer/assets/glass.obj --output=renderer/glass.png
+.\target\luna3d.exe --still renderer/assets/study.obj --size=988 --samples=160 --output=renderer/study.png
+.\target\luna3d.exe --still renderer/assets/cube.obj --draft --output=target/cube.png
 ```
 
-The default render writes [glass.png](glass.png) at 1316 × 1316, using 768 samples per pixel with three wavelength bands and 1,610,612,736 emitted photons. `--draft` writes a 658 × 658 image to `target/glass-test.png`. Use `--preview` to inspect the result in a window. Esc closes it.
+The standalone entry `renderer/still.luna` runs the same [pipeline](render/offline.luna) without the `--still` flag. With no file it loads the glass example. Explicit models default to `target/still.png`. Use `--output=file.png` to choose another existing directory. The quality controls are `--size=1316`, `--samples=384` and `--photons=402653184`. Use `--photons=0` to disable caustics. `--draft` sets 658 pixels, 32 samples and 25,165,824 photons and defaults to `target/still-draft.png`. Explicit values override the preset. `--preview` opens the result after saving.
 
-[glass.luna](model/glass.luna) defines the revolved glass and water profiles. [still.luna](still.luna) sets the sun, camera and refractive indices. [still.cu](render/still.cu) traces photons onto the table and camera rays through dielectric boundaries, accounting for Fresnel reflection, absorption, total internal reflection and dispersion. The room, light sources and surface detail are procedural approximations. The reference photograph is never sampled. This scene uses analytic surfaces. The general OBJ viewer uses rasterization.
+### Scene files
+
+OBJ and MTL files use `vn`, `mtllib`, `usemtl`, `newmtl`, `Kd`, `Ks`, `Ke`, `Ns`, `Ni`, `Tf`, `d`, `Tr` and basic `illum` transparency defaults. Plain models are fitted automatically with Y up. Add `#luna_scene file.scene` to the OBJ to keep world coordinates, with Z up. OBJ references are relative to the OBJ. The command-line override `--scene=file.scene` is relative to the working directory.
+
+Use one directive per line as in [study.scene](assets/study.scene). Colors are linear RGB. `camera` takes eye XYZ, target XYZ, up XYZ, focal length in frame widths and normalized principal point XY. `sky`, `ground` and `ambient` take RGB. `sun` takes propagation direction, RGB, angular radius tangent and caustic weight. `point` takes position, intensity RGB and radius. `panel` takes direction, RGB and angular width for environment reflections. Lights can repeat.
+
+See [glass.mtl](assets/glass.mtl) for optional `#luna_boundary inside outside`, `#luna_dispersion red blue` and `#luna_bump strength horizontal vertical`. A shared boundary uses one surface between two named dielectric media. [export.luna](export.luna) regenerates the example OBJ only. Neither the profile nor the photograph is used for rendering.
+
+[Luna builds a BVH](render/bvh.luna) and [uploads](render/upload.luna) triangle, material, camera and light records. [CUDA](render/still.cu) traces rays and stores refracted directional light in per-triangle photon maps. Point lights provide direct illumination. Image textures, diffuse multi-bounce lighting and light sampling of emissive meshes are currently unsupported.
 
 Ship [still.ptx](render/still.ptx) alongside the executable. To rebuild the kernel after editing the CUDA source, use an NVPTX-enabled Clang.
 
@@ -39,7 +51,7 @@ Load one Wavefront OBJ file on Windows and inspect it while it rotates. With no 
 
 ```powershell
 cargo build --release
-.\target\release\lunac.exe renderer/main.luna -o target/luna3d.exe
+.\target\release\lunac.exe renderer/main.luna --console -o target/luna3d.exe
 .\target\luna3d.exe renderer/assets/cube.obj
 ```
 
@@ -58,7 +70,7 @@ Drag with the left button to stop automatic rotation and orbit. Use the arrow ke
 
 [main.luna](main.luna) handles arguments and the lifetime of one rendering session per model.
 
-- **Model loading**. [obj.luna](model/obj.luna) and [trefoil.luna](model/trefoil.luna) produce the same [indexed mesh](model/mesh.luna). OBJ geometry supports `v` and `f`, signed position indices, slash-separated face entries and triangle fans for convex polygons. Declare vertices before referencing them. Triangulate concave faces before import. Imported geometry is centered and scaled to radius 3.5, lit per face and shown from both sides. The loader ignores materials, textures and supplied normals. Invalid models or arguments exit with status 2.
+- **Model loading**. [obj.luna](model/obj.luna) and [trefoil.luna](model/trefoil.luna) produce the same [indexed mesh](model/mesh.luna). OBJ geometry supports `v` and `f`, signed position indices, slash-separated face entries and triangle fans for convex polygons. Declare vertices before referencing them. Triangulate concave faces before import. Imported geometry is centered and scaled to radius 3.5, lit per face and shown from both sides. The preview uses MTL diffuse colors. Vertex normals, transparency and scene lighting are evaluated offline. Invalid models or arguments exit with status 2.
 - **Rendering**. [render.luna](render/render.luna) selects a backend. The [CPU path](render/cpu.luna) transforms and clips faces and builds [scanline bands](render/raster.luna). GUI workers run depth tests in eight-row tiles. The [CUDA path](render/cuda.luna) dynamically loads `nvcuda.dll` and uploads geometry once. [Three kernels](render/scene.cu) transform shared vertices, clip and rasterize one triangle per block, then resolve colors at the window DPI. An atomic maximum compares reciprocal depth with a face index tie-breaker. Buffers grow as needed.
 - **Window**. [viewer.luna](window/viewer.luna) handles input, camera motion, frame pacing, text and presentation. Use `--no-hud` or press H to hide the overlay and allow shared texture presentation. Text, CPU pixel tests and incompatible devices use the host buffer. Direct3D 11 / DXGI presentation with GDI fallback is independent of the compute backend.
 

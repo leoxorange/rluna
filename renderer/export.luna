@@ -25,31 +25,21 @@ assemble lines =
 # 将二维剖面逐圈旋转并缝合。水面的法线指向空气，因此需要反转绕序。
 export_scene sides =
     data = glass.profile
-    lines = ["# Luna Still Life / Z up\nmtllib glass.mtl\n#luna_camera 0.45 0.752 1520 0.464 0.35\n#luna_sun 0.395 1.295 1.0 0.015\n#luna_studio\n"]
+    lines = ["# Luna Still Life / Z up\nmtllib glass.mtl\n#luna_scene glass.scene\n"]
     base = 1
     prev = 0
     count = 1
-    last = 0
-    loop i in [0..floor (len data / 12)]:
-        k = 12 * i
-        kind = round (at data (k + 10))
+    loop part in @data:
+        lines = lines ++ ["o " + part.name + "\nusemtl " + part.material + "\n"]
         sign = 1.0
-        if kind == 3:
+        if part.reverse:
             sign = -1.0
-        first = 1
-        if kind != last:
-            first = 0
-            tag = check kind:
-                1 -> "o Vessel\nusemtl Glass\n";
-                2 -> "o InnerWall\nusemtl WetGlass\n";
-                else -> "o WaterSurface\nusemtl Water\n"
-            lines = lines ++ [tag]
-        last = kind
-        loop end in [first..2]:
-            r = at data (k + 2 * end)
-            z = at data (k + 2 * end + 1)
-            dr = at data (k + 2 * end + 4)
-            dz = at data (k + 2 * end + 5)
+        loop i, point in @part.points:
+            r = point.r
+            z = point.z
+            tangent = glass.tangent part.points i
+            dr = tangent.r
+            dz = tangent.z
             n = sides
             if r == 0.0:
                 n = 1
@@ -59,7 +49,7 @@ export_scene sides =
                 y = m.sin a
                 normal = m.unit (m.vec (sign * dz * x) (sign * dz * y) (-sign * dr))
                 lines = lines ++ [line "v" (m.vec (r * x) (r * y) z), line "vn" normal]
-            if end == 1:
+            if i > 0:
                 loop j in [0..sides]:
                     a = corner prev j count
                     b = corner prev (j + 1) count
@@ -69,17 +59,17 @@ export_scene sides =
                         b = ""
                     if n == 1:
                         d = ""
-                    if kind == 3:
+                    if part.reverse:
                         lines = lines ++ ["f" + a + d + c + b + "\n"]
                     else:
                         lines = lines ++ ["f" + a + b + c + d + "\n"]
             prev = base
             count = n
             base = base + n
-    lines = lines ++ ["o Table\nusemtl Ceramic\n"]
-    loop v in [m.vec (-12.0) (-12.0) 0.0, m.vec 12.0 (-12.0) 0.0, m.vec 12.0 12.0 0.0, m.vec (-12.0) 12.0 0.0]:
-        lines = lines ++ [line "v" v, "vn 0 0 1\n"]
-    lines = lines ++ ["f -4//-4 -3//-3 -2//-2 -1//-1\n"]
+    # 背景和窗框同样由普通四边形组成，窗框会在两束日光下产生不同的投影。
+    lines = lines ++ ["o Table\nusemtl Ceramic\nv -5 -9.64 0\nv 5 -2.24 0\nv 5 4 0\nv -5 4 0\nf -4 -3 -2 -1\n"]
+    lines = lines ++ ["o Backdrop\nusemtl Slate\nv -5 -11 0\nv 5 -11 0\nv 5 -2.24 0\nv -5 -9.64 0\nf -4 -3 -2 -1\n"]
+    lines = lines ++ ["o WindowRail\nusemtl Slate\nv -4 -4.41 3\nv 0 -6.01 3\nv 0 -5.89 3\nv -4 -4.29 3\nf -4 -3 -2 -1\n"]
     assemble lines
 
 # 只在修改剖面后运行该工具，正常渲染直接读取磁盘上的 OBJ。

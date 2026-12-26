@@ -21,961 +21,863 @@
 	.param .align 8 .b8 photons_param_0[160]
 )
 {
-	.reg .pred 	%p<95>;
-	.reg .b32 	%r<573>;
-	.reg .b64 	%rd<44>;
+	.reg .pred 	%p<63>;
+	.reg .b32 	%r<483>;
+	.reg .b64 	%rd<127>;
 
 // %bb.0:
-	mov.u32 	%r36, %ctaid.x;
-	mov.u32 	%r37, %ntid.x;
-	mov.u32 	%r38, %tid.x;
-	mad.lo.s32 	%r39, %r36, %r37, %r38;
-	cvt.u64.u32 	%rd2, %r39;
-	ld.param.b64 	%rd8, [photons_param_0+80];
-	setp.le.u64 	%p1, %rd8, %rd2;
-	@%p1 bra 	$L__BB0_54;
+	mov.u32 	%r28, %ctaid.x;
+	mov.u32 	%r29, %ntid.x;
+	mov.u32 	%r30, %tid.x;
+	mad.lo.s32 	%r31, %r28, %r29, %r30;
+	cvt.u64.u32 	%rd2, %r31;
+	ld.param.b64 	%rd25, [photons_param_0+80];
+	setp.le.u64 	%p1, %rd25, %rd2;
+	@%p1 bra 	$L__BB0_49;
 // %bb.1:
 	mov.b64 	%rd1, photons_param_0;
-	cvt.u32.u64 	%r46, %rd2;
-	ld.param.b64 	%rd9, [%rd1+88];
-	cvt.u32.u64 	%r47, %rd9;
-	add.s32 	%r48, %r46, %r47;
-	shr.u32 	%r49, %r48, 16;
-	xor.b32 	%r50, %r49, %r48;
-	mul.lo.s32 	%r51, %r50, 2146121005;
-	shr.u32 	%r52, %r51, 15;
-	xor.b32 	%r53, %r52, %r51;
-	mul.lo.s32 	%r54, %r53, -2073254261;
-	shr.u32 	%r55, %r54, 16;
-	xor.b32 	%r56, %r55, %r54;
-	add.s64 	%rd10, %rd9, %rd2;
-	mul.hi.u64 	%rd11, %rd10, -6148914691236517205;
-	shr.u64 	%rd12, %rd11, 1;
-	mul.lo.s64 	%rd13, %rd12, 3;
-	sub.s64 	%rd3, %rd10, %rd13;
-	add.s32 	%r57, %r56, -1640531527;
-	shr.u32 	%r58, %r57, 16;
-	xor.b32 	%r59, %r58, %r57;
-	mul.lo.s32 	%r60, %r59, 2146121005;
-	shr.u32 	%r61, %r60, 15;
-	xor.b32 	%r62, %r61, %r60;
-	mul.lo.s32 	%r63, %r62, -2073254261;
-	shr.u32 	%r64, %r63, 16;
-	xor.b32 	%r65, %r64, %r63;
-	shr.u32 	%r66, %r65, 8;
-	cvt.rn.f32.u32 	%r67, %r66;
-	mul.f32 	%r68, %r67, 0f33800000;
-	mul.f32 	%r43, %r68, 0f40C90FDB;
-	add.s32 	%r69, %r65, -1640531527;
-	shr.u32 	%r70, %r69, 16;
-	xor.b32 	%r71, %r70, %r69;
-	mul.lo.s32 	%r72, %r71, 2146121005;
-	shr.u32 	%r73, %r72, 15;
-	xor.b32 	%r74, %r73, %r72;
-	mul.lo.s32 	%r75, %r74, -2073254261;
-	shr.u32 	%r76, %r75, 16;
-	xor.b32 	%r77, %r76, %r75;
-	shr.u32 	%r78, %r77, 8;
-	cvt.rn.f32.u32 	%r79, %r78;
-	mul.f32 	%r41, %r79, 0f33800000;
-	// begin inline asm
-	sqrt.rn.f32 %r40,%r41;
-	// end inline asm
-	mul.f32 	%r80, %r40, 0f3C75C28F;
-	ld.param.b64 	%rd14, [%rd1+104];
-	cvt.rn.f32.f64 	%r81, %rd14;
-	// begin inline asm
-	sin.approx.f32 %r42,%r43;
-	// end inline asm
-	fma.rn.f32 	%r546, %r80, %r42, %r81;
-	ld.param.b64 	%rd15, [%rd1+112];
-	cvt.rn.f32.f64 	%r82, %rd15;
-	fma.rn.f32 	%r45, %r68, 0f40C90FDB, 0f3FC90FDA;
-	// begin inline asm
-	sin.approx.f32 %r44,%r45;
-	// end inline asm
-	fma.rn.f32 	%r547, %r80, %r44, %r82;
-	add.s32 	%r83, %r77, -1640531527;
-	shr.u32 	%r84, %r83, 16;
-	xor.b32 	%r85, %r84, %r83;
-	mul.lo.s32 	%r86, %r85, 2146121005;
-	shr.u32 	%r87, %r86, 15;
-	xor.b32 	%r88, %r87, %r86;
-	mul.lo.s32 	%r89, %r88, -2073254261;
-	shr.u32 	%r90, %r89, 16;
-	xor.b32 	%r548, %r90, %r89;
-	shr.u32 	%r91, %r548, 8;
-	cvt.rn.f32.u32 	%r92, %r91;
-	mul.f32 	%r1, %r92, 0f33800000;
-	setp.geu.f32 	%p2, %r1, 0f3ECCCCCD;
-	mov.b32 	%r572, 0f3F051EB8;
-	mov.b32 	%r545, 0f3C449BA6;
+	cvt.u32.u64 	%r32, %rd2;
+	ld.param.b64 	%rd26, [%rd1+88];
+	cvt.u32.u64 	%r33, %rd26;
+	add.s32 	%r34, %r32, %r33;
+	shr.u32 	%r35, %r34, 16;
+	xor.b32 	%r36, %r35, %r34;
+	mul.lo.s32 	%r37, %r36, 2146121005;
+	shr.u32 	%r38, %r37, 15;
+	xor.b32 	%r39, %r38, %r37;
+	ld.param.b64 	%rd31, [%rd1+120];
+	cvta.to.global.u64 	%rd4, %rd31;
+	ld.param.b64 	%rd32, [%rd1+128];
+	cvta.to.global.u64 	%rd5, %rd32;
+	mul.lo.s32 	%r42, %r39, -1674769041;
+	shr.u32 	%r43, %r42, 15;
+	xor.b32 	%r44, %r43, %r42;
+	mul.lo.s32 	%r45, %r44, -2073254261;
+	shr.u32 	%r46, %r45, 16;
+	xor.b32 	%r47, %r46, %r45;
+	cvt.u64.u32 	%rd123, %r47;
+	ld.param.b64 	%rd6, [%rd1+136];
+	setp.lt.u64 	%p2, %rd123, %rd6;
 	@%p2 bra 	$L__BB0_3;
 // %bb.2:
-	add.f32 	%r93, %r546, 0f3E3D70A4;
-	add.s32 	%r94, %r548, -1640531527;
-	shr.u32 	%r95, %r94, 16;
-	xor.b32 	%r96, %r95, %r94;
-	mul.lo.s32 	%r97, %r96, 2146121005;
-	shr.u32 	%r98, %r97, 15;
-	xor.b32 	%r99, %r98, %r97;
-	mul.lo.s32 	%r100, %r99, -2073254261;
-	shr.u32 	%r101, %r100, 16;
-	xor.b32 	%r102, %r101, %r100;
-	shr.u32 	%r103, %r102, 8;
-	cvt.rn.f32.u32 	%r104, %r103;
-	fma.rn.f32 	%r105, %r104, 0f33800000, 0fBF000000;
-	fma.rn.f32 	%r546, %r105, 0f3CD4FDF4, %r93;
-	add.f32 	%r106, %r547, 0f3F2A3D71;
-	add.s32 	%r107, %r102, -1640531527;
-	shr.u32 	%r108, %r107, 16;
-	xor.b32 	%r109, %r108, %r107;
-	mul.lo.s32 	%r110, %r109, 2146121005;
-	shr.u32 	%r111, %r110, 15;
-	xor.b32 	%r112, %r111, %r110;
-	mul.lo.s32 	%r113, %r112, -2073254261;
-	shr.u32 	%r114, %r113, 16;
-	xor.b32 	%r548, %r114, %r113;
-	shr.u32 	%r115, %r548, 8;
-	cvt.rn.f32.u32 	%r116, %r115;
-	fma.rn.f32 	%r117, %r116, 0f33800000, 0fBF000000;
-	fma.rn.f32 	%r547, %r117, 0f3D3020C5, %r106;
-	mov.b32 	%r572, 0f3F75C28F;
-	mov.b32 	%r545, 0f3C9374BC;
+	cvt.u32.u64 	%r48, %rd6;
+	cvt.u32.u64 	%r49, %rd123;
+	rem.u32 	%r50, %r49, %r48;
+	cvt.u64.u32 	%rd123, %r50;
 $L__BB0_3:
-	add.s32 	%r121, %r548, -1640531527;
-	shr.u32 	%r122, %r121, 16;
-	xor.b32 	%r123, %r122, %r121;
-	mul.lo.s32 	%r124, %r123, 2146121005;
-	shr.u32 	%r125, %r124, 15;
-	xor.b32 	%r126, %r125, %r124;
-	mul.lo.s32 	%r127, %r126, -2073254261;
-	shr.u32 	%r128, %r127, 16;
-	xor.b32 	%r129, %r128, %r127;
-	shr.u32 	%r130, %r129, 8;
-	cvt.rn.f32.u32 	%r131, %r130;
-	mul.f32 	%r132, %r131, 0f33800000;
-	fma.rn.f32 	%r133, %r132, 0f40666666, 0fBFB33333;
-	add.s32 	%r134, %r129, -1640531527;
-	shr.u32 	%r135, %r134, 16;
-	xor.b32 	%r136, %r135, %r134;
-	mul.lo.s32 	%r137, %r136, 2146121005;
-	shr.u32 	%r138, %r137, 15;
-	xor.b32 	%r139, %r138, %r137;
-	mul.lo.s32 	%r140, %r139, -2073254261;
-	shr.u32 	%r141, %r140, 16;
-	xor.b32 	%r571, %r141, %r140;
-	shr.u32 	%r142, %r571, 8;
-	cvt.rn.f32.u32 	%r143, %r142;
-	mul.f32 	%r144, %r143, 0f33800000;
-	fma.rn.f32 	%r145, %r144, 0f4099999A, 0fBFACCCCD;
-	fma.rn.f32 	%r565, %r546, 0fC0000000, %r133;
-	fma.rn.f32 	%r566, %r547, 0fC0000000, %r145;
-	mul.f32 	%r146, %r547, %r547;
-	fma.rn.f32 	%r147, %r546, %r546, %r146;
-	add.f32 	%r148, %r147, 0f3F800000;
-	add.f32 	%r119, %r148, 0f0DA24260;
+	mad.lo.s64 	%rd7, %rd123, 72, %rd5;
+	ld.global.b64 	%rd33, [%rd7+64];
+	setp.ne.b64 	%p3, %rd33, 0;
+	@%p3 bra 	$L__BB0_49;
+// %bb.4:
+	ld.global.b64 	%rd8, [%rd7+56];
+	setp.le.f64 	%p4, %rd8, 0d0000000000000000;
+	@%p4 bra 	$L__BB0_49;
+// %bb.5:
+	add.s64 	%rd27, %rd26, %rd2;
+	mul.hi.u64 	%rd28, %rd27, -6148914691236517205;
+	mul.lo.s32 	%r40, %r39, -2073254261;
+	shr.u64 	%rd29, %rd28, 1;
+	shr.u32 	%r41, %r40, 16;
+	mul.lo.s64 	%rd30, %rd29, 3;
+	xor.b32 	%r1, %r41, %r40;
+	sub.s64 	%rd3, %rd27, %rd30;
+	ld.global.b64 	%rd34, [%rd7];
+	ld.global.b64 	%rd35, [%rd7+8];
+	ld.global.b64 	%rd36, [%rd7+16];
+	cvt.rn.f32.f64 	%r69, %rd34;
+	cvt.rn.f32.f64 	%r70, %rd35;
+	cvt.rn.f32.f64 	%r71, %rd36;
+	ld.global.b64 	%rd37, [%rd7+48];
+	cvt.rn.f32.f64 	%r72, %rd37;
+	abs.f32 	%r73, %r71;
+	setp.lt.f32 	%p5, %r73, 0f3F733333;
+	selp.f32 	%r74, 0f3F800000, 0f00000000, %p5;
+	selp.f32 	%r75, 0f00000000, 0f3F800000, %p5;
+	mul.f32 	%r76, %r75, %r71;
+	neg.f32 	%r77, %r76;
+	fma.rn.f32 	%r78, %r74, %r70, %r77;
+	mul.f32 	%r79, %r74, %r69;
+	neg.f32 	%r80, %r79;
+	fma.rn.f32 	%r81, %r71, 0f00000000, %r80;
+	mul.f32 	%r82, %r70, 0f00000000;
+	neg.f32 	%r83, %r82;
+	fma.rn.f32 	%r84, %r75, %r69, %r83;
+	mul.f32 	%r85, %r81, %r81;
+	fma.rn.f32 	%r86, %r78, %r78, %r85;
+	fma.rn.f32 	%r87, %r84, %r84, %r86;
+	add.f32 	%r52, %r87, 0f0DA24260;
 	// begin inline asm
-	sqrt.rn.f32 %r118,%r119;
+	sqrt.rn.f32 %r51,%r52;
 	// end inline asm
-	rcp.rn.f32 	%r149, %r118;
-	mul.f32 	%r568, %r546, %r149;
-	mul.f32 	%r569, %r547, %r149;
-	neg.f32 	%r570, %r149;
-	ld.param.b64 	%rd4, [%rd1+48];
-	ld.param.b64 	%rd16, [%rd1+24];
-	cvta.to.global.u64 	%rd17, %rd16;
-	setp.eq.b64 	%p3, %rd3, 0;
-	setp.eq.b64 	%p4, %rd3, 1;
-	selp.f32 	%r150, 0f3EA8F5C3, 0f3E19999A, %p4;
-	selp.f32 	%r2, 0f3F0A3D71, %r150, %p3;
-	selp.f32 	%r151, 0f3C9BA5E3, 0f3C343958, %p4;
-	selp.f32 	%r3, 0f3D408312, %r151, %p3;
-	ld.param.b64 	%rd18, [%rd1+144];
-	cvt.rn.f32.f64 	%r152, %rd18;
-	selp.f32 	%r153, 0f00000000, 0f3BE56042, %p4;
-	selp.f32 	%r154, 0fBBA3D70A, %r153, %p3;
-	add.f32 	%r4, %r154, %r152;
-	ld.param.b64 	%rd19, [%rd1+152];
-	cvt.rn.f32.f64 	%r155, %rd19;
-	selp.f32 	%r156, 0f00000000, 0f3B83126F, %p4;
-	selp.f32 	%r157, 0fBB449BA6, %r156, %p3;
-	add.f32 	%r5, %r157, %r155;
-	selp.f32 	%r158, 0f3F8353F8, 0f3F733333, %p4;
-	selp.f32 	%r6, 0f3F943958, %r158, %p3;
-	selp.f32 	%r159, 0f3F87EF9E, 0f3F620C4A, %p4;
-	selp.f32 	%r7, 0f3F933333, %r159, %p3;
-	add.f32 	%r8, %r545, 0f3E21CAC1;
-	ld.param.b64 	%rd5, [%rd1+56];
-	cvt.rn.f32.u64 	%r9, %rd5;
-	ld.param.b64 	%rd20, [%rd1];
-	cvta.to.global.u64 	%rd21, %rd20;
-	shl.b64 	%rd22, %rd3, 2;
-	add.s64 	%rd23, %rd21, %rd22;
-	cvta.global.u64 	%rd6, %rd23;
-	add.s64 	%rd7, %rd17, 40;
-	mov.b32 	%r567, 0f40000000;
-	mov.b32 	%r120, 0;
-	mov.pred 	%p94, 0;
-	mov.pred 	%p93, %p94;
-	mov.b32 	%r549, %r120;
-	mov.b32 	%r564, %r120;
-	bra.uni 	$L__BB0_4;
-$L__BB0_52:                             //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r428, %r33, 0fC0000000;
-	fma.rn.f32 	%r429, %r30, %r428, %r568;
-	fma.rn.f32 	%r430, %r31, %r428, %r569;
-	fma.rn.f32 	%r431, %r32, %r428, %r570;
-	mul.f32 	%r432, %r430, %r430;
-	fma.rn.f32 	%r433, %r429, %r429, %r432;
-	fma.rn.f32 	%r434, %r431, %r431, %r433;
-	add.f32 	%r427, %r434, 0f0DA24260;
+	rcp.rn.f32 	%r88, %r51;
+	mul.f32 	%r89, %r88, %r78;
+	mul.f32 	%r90, %r88, %r81;
+	mul.f32 	%r91, %r88, %r84;
+	add.s32 	%r92, %r1, -1640531527;
+	shr.u32 	%r93, %r92, 16;
+	xor.b32 	%r94, %r93, %r92;
+	mul.lo.s32 	%r95, %r94, 2146121005;
+	shr.u32 	%r96, %r95, 15;
+	xor.b32 	%r97, %r96, %r95;
+	mul.lo.s32 	%r98, %r97, -2073254261;
+	shr.u32 	%r99, %r98, 16;
+	xor.b32 	%r100, %r99, %r98;
+	shr.u32 	%r101, %r100, 8;
+	cvt.rn.f32.u32 	%r102, %r101;
+	mul.f32 	%r103, %r102, 0f33800000;
+	mul.f32 	%r56, %r103, 0f40C90FDB;
+	add.s32 	%r104, %r100, -1640531527;
+	shr.u32 	%r105, %r104, 16;
+	xor.b32 	%r106, %r105, %r104;
+	mul.lo.s32 	%r107, %r106, 2146121005;
+	shr.u32 	%r108, %r107, 15;
+	xor.b32 	%r109, %r108, %r107;
+	mul.lo.s32 	%r110, %r109, -2073254261;
+	shr.u32 	%r111, %r110, 16;
+	xor.b32 	%r112, %r111, %r110;
+	shr.u32 	%r113, %r112, 8;
+	cvt.rn.f32.u32 	%r114, %r113;
+	mul.f32 	%r54, %r114, 0f33800000;
 	// begin inline asm
-	sqrt.rn.f32 %r426,%r427;
+	sqrt.rn.f32 %r53,%r54;
 	// end inline asm
-	rcp.rn.f32 	%r435, %r426;
-	mul.f32 	%r568, %r429, %r435;
-	mul.f32 	%r569, %r430, %r435;
-	mul.f32 	%r570, %r431, %r435;
-$L__BB0_53:                             //   in Loop: Header=BB0_4 Depth=1
-	add.s32 	%r549, %r549, 1;
-	setp.ne.b32 	%p90, %r549, 16;
-	and.pred 	%p91, %p56, %p90;
-	@%p91 bra 	$L__BB0_4;
-	bra.uni 	$L__BB0_54;
-$L__BB0_4:                              // =>This Loop Header: Depth=1
-                                        //     Child Loop BB0_11 Depth 2
-	setp.gt.f32 	%p5, %r567, 0f3FF374BC;
-	setp.ge.f32 	%p6, %r570, 0f00000000;
-	and.pred 	%p7, %p5, %p6;
-	mov.b32 	%r556, 0f00000000;
-	mov.b32 	%r555, 0f42C80000;
-	mov.b32 	%r557, %r556;
-	mov.b32 	%r558, %r556;
-	mov.b32 	%r559, %r120;
-	mov.b32 	%r560, %r120;
-	@%p7 bra 	$L__BB0_29;
-// %bb.5:                               //   in Loop: Header=BB0_4 Depth=1
-	setp.lt.f32 	%p8, %r567, 0f3B03126F;
-	setp.le.f32 	%p9, %r570, 0f00000000;
-	and.pred 	%p10, %p8, %p9;
-	mov.b32 	%r557, %r556;
-	mov.b32 	%r558, %r556;
-	mov.b32 	%r559, %r120;
-	mov.b32 	%r560, %r120;
-	@%p10 bra 	$L__BB0_29;
+	mul.f32 	%r115, %r53, %r72;
+	// begin inline asm
+	sin.approx.f32 %r55,%r56;
+	// end inline asm
+	mul.f32 	%r116, %r90, %r71;
+	neg.f32 	%r117, %r116;
+	fma.rn.f32 	%r118, %r91, %r70, %r117;
+	mul.f32 	%r119, %r91, %r69;
+	neg.f32 	%r120, %r119;
+	fma.rn.f32 	%r121, %r89, %r71, %r120;
+	mul.f32 	%r122, %r89, %r70;
+	neg.f32 	%r123, %r122;
+	fma.rn.f32 	%r124, %r90, %r69, %r123;
+	fma.rn.f32 	%r58, %r103, 0f40C90FDB, 0f3FC90FDA;
+	// begin inline asm
+	sin.approx.f32 %r57,%r58;
+	// end inline asm
+	mul.f32 	%r125, %r57, %r118;
+	mul.f32 	%r126, %r57, %r121;
+	mul.f32 	%r127, %r57, %r124;
+	fma.rn.f32 	%r128, %r55, %r89, %r125;
+	fma.rn.f32 	%r129, %r55, %r90, %r126;
+	fma.rn.f32 	%r130, %r55, %r91, %r127;
+	fma.rn.f32 	%r131, %r115, %r128, %r69;
+	fma.rn.f32 	%r132, %r115, %r129, %r70;
+	fma.rn.f32 	%r133, %r115, %r130, %r71;
+	mul.f32 	%r134, %r132, %r132;
+	fma.rn.f32 	%r135, %r131, %r131, %r134;
+	fma.rn.f32 	%r136, %r133, %r133, %r135;
+	add.f32 	%r60, %r136, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r59,%r60;
+	// end inline asm
+	rcp.rn.f32 	%r137, %r59;
+	mul.f32 	%r476, %r137, %r131;
+	mul.f32 	%r477, %r137, %r132;
+	mul.f32 	%r478, %r137, %r133;
+	ld.global.b64 	%rd38, [%rd4+192];
+	mul.f64 	%rd39, %rd38, 0d3FF028F5C0000000;
+	cvt.rn.f32.f64 	%r138, %rd39;
+	ld.global.b64 	%rd40, [%rd4+168];
+	ld.global.b64 	%rd41, [%rd4+176];
+	ld.global.b64 	%rd42, [%rd4+184];
+	cvt.rn.f32.f64 	%r139, %rd40;
+	cvt.rn.f32.f64 	%r140, %rd41;
+	cvt.rn.f32.f64 	%r141, %rd42;
+	add.f32 	%r142, %r138, 0f37D1B717;
+	neg.f32 	%r143, %r142;
+	fma.rn.f32 	%r144, %r143, %r476, %r139;
+	fma.rn.f32 	%r145, %r143, %r477, %r140;
+	fma.rn.f32 	%r146, %r143, %r478, %r141;
+	abs.f32 	%r147, %r478;
+	setp.lt.f32 	%p6, %r147, 0f3F733333;
+	selp.f32 	%r148, 0f3F800000, 0f00000000, %p6;
+	selp.f32 	%r149, 0f00000000, 0f3F800000, %p6;
+	mul.f32 	%r150, %r478, %r149;
+	neg.f32 	%r151, %r150;
+	fma.rn.f32 	%r152, %r477, %r148, %r151;
+	mul.f32 	%r153, %r476, %r148;
+	neg.f32 	%r154, %r153;
+	fma.rn.f32 	%r155, %r478, 0f00000000, %r154;
+	mul.f32 	%r156, %r477, 0f00000000;
+	neg.f32 	%r157, %r156;
+	fma.rn.f32 	%r158, %r476, %r149, %r157;
+	mul.f32 	%r159, %r155, %r155;
+	fma.rn.f32 	%r160, %r152, %r152, %r159;
+	fma.rn.f32 	%r161, %r158, %r158, %r160;
+	add.f32 	%r62, %r161, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r61,%r62;
+	// end inline asm
+	rcp.rn.f32 	%r162, %r61;
+	mul.f32 	%r163, %r162, %r152;
+	mul.f32 	%r164, %r162, %r155;
+	mul.f32 	%r165, %r162, %r158;
+	add.s32 	%r166, %r112, -1640531527;
+	shr.u32 	%r167, %r166, 16;
+	xor.b32 	%r168, %r167, %r166;
+	mul.lo.s32 	%r169, %r168, 2146121005;
+	shr.u32 	%r170, %r169, 15;
+	xor.b32 	%r171, %r170, %r169;
+	mul.lo.s32 	%r172, %r171, -2073254261;
+	shr.u32 	%r173, %r172, 16;
+	xor.b32 	%r174, %r173, %r172;
+	shr.u32 	%r175, %r174, 8;
+	cvt.rn.f32.u32 	%r176, %r175;
+	mul.f32 	%r177, %r176, 0f33800000;
+	mul.f32 	%r66, %r177, 0f40C90FDB;
+	add.s32 	%r178, %r174, -1640531527;
+	shr.u32 	%r179, %r178, 16;
+	xor.b32 	%r180, %r179, %r178;
+	mul.lo.s32 	%r181, %r180, 2146121005;
+	shr.u32 	%r182, %r181, 15;
+	xor.b32 	%r183, %r182, %r181;
+	mul.lo.s32 	%r184, %r183, -2073254261;
+	shr.u32 	%r185, %r184, 16;
+	xor.b32 	%r479, %r185, %r184;
+	shr.u32 	%r186, %r479, 8;
+	cvt.rn.f32.u32 	%r187, %r186;
+	mul.f32 	%r64, %r187, 0f33800000;
+	// begin inline asm
+	sqrt.rn.f32 %r63,%r64;
+	// end inline asm
+	mul.f32 	%r188, %r63, %r138;
+	// begin inline asm
+	sin.approx.f32 %r65,%r66;
+	// end inline asm
+	mul.f32 	%r189, %r478, %r164;
+	neg.f32 	%r190, %r189;
+	fma.rn.f32 	%r191, %r477, %r165, %r190;
+	mul.f32 	%r192, %r476, %r165;
+	neg.f32 	%r193, %r192;
+	fma.rn.f32 	%r194, %r478, %r163, %r193;
+	mul.f32 	%r195, %r477, %r163;
+	neg.f32 	%r196, %r195;
+	fma.rn.f32 	%r197, %r476, %r164, %r196;
+	fma.rn.f32 	%r68, %r177, 0f40C90FDB, 0f3FC90FDA;
+	// begin inline asm
+	sin.approx.f32 %r67,%r68;
+	// end inline asm
+	mul.f32 	%r198, %r67, %r191;
+	mul.f32 	%r199, %r67, %r194;
+	mul.f32 	%r200, %r67, %r197;
+	fma.rn.f32 	%r201, %r65, %r163, %r198;
+	fma.rn.f32 	%r202, %r65, %r164, %r199;
+	fma.rn.f32 	%r203, %r65, %r165, %r200;
+	fma.rn.f32 	%r480, %r188, %r201, %r144;
+	fma.rn.f32 	%r481, %r188, %r202, %r145;
+	fma.rn.f32 	%r482, %r188, %r203, %r146;
+	setp.eq.b64 	%p7, %rd3, 0;
+	setp.eq.b64 	%p8, %rd3, 1;
+	selp.b64 	%rd43, 32, 40, %p8;
+	selp.b64 	%rd44, 24, %rd43, %p7;
+	add.s64 	%rd45, %rd7, %rd44;
+	ld.global.b64 	%rd46, [%rd45];
+	cvt.rn.f32.f64 	%r204, %rd46;
+	cvt.f64.f32 	%rd47, %r204;
+	mul.f64 	%rd48, %rd8, %rd47;
+	mul.f32 	%r205, %r138, 0f4116CBE4;
+	mul.f32 	%r206, %r205, %r138;
+	cvt.rn.f32.u64 	%r207, %rd6;
+	mul.f32 	%r208, %r206, %r207;
+	ld.param.b64 	%rd49, [%rd1+96];
+	cvt.rn.f32.u64 	%r209, %rd49;
+	div.rn.f32 	%r210, %r208, %r209;
+	cvt.f64.f32 	%rd50, %r210;
+	mul.f64 	%rd51, %rd48, %rd50;
+	cvt.rn.f32.f64 	%r459, %rd51;
+	ld.param.b64 	%rd9, [%rd1+48];
+	ld.param.b64 	%rd52, [%rd1+104];
+	cvta.to.global.u64 	%rd10, %rd52;
+	ld.param.b64 	%rd53, [%rd1+24];
+	cvta.to.global.u64 	%rd11, %rd53;
+	ld.param.b64 	%rd54, [%rd1+112];
+	cvta.to.global.u64 	%rd12, %rd54;
+	ld.param.b64 	%rd55, [%rd1];
+	cvta.to.global.u64 	%rd56, %rd55;
+	shl.b64 	%rd57, %rd3, 2;
+	add.s64 	%rd58, %rd56, %rd57;
+	cvta.global.u64 	%rd13, %rd58;
+	mov.b64 	%rd126, 0;
+	mov.b32 	%r460, 0;
+	setp.eq.b64 	%p15, %rd9, 0;
 	bra.uni 	$L__BB0_6;
-$L__BB0_29:                             //   in Loop: Header=BB0_4 Depth=1
-	setp.ne.b32 	%p56, %r560, 0;
-	@%p56 bra 	$L__BB0_33;
-	bra.uni 	$L__BB0_30;
-$L__BB0_33:                             //   in Loop: Header=BB0_4 Depth=1
-	setp.ne.b32 	%p59, %r549, 0;
-	or.pred 	%p60, %p2, %p59;
-	@%p60 bra 	$L__BB0_35;
-// %bb.34:                              //   in Loop: Header=BB0_4 Depth=1
-	fma.rn.f32 	%r218, %r570, %r555, %r567;
-	add.f32 	%r219, %r218, 0fBF147AE1;
-	mul.f32 	%r220, %r219, 0f41200000;
-	setp.lt.f32 	%p61, %r220, 0f00000000;
-	setp.gt.f32 	%p62, %r220, 0f3F800000;
-	selp.f32 	%r221, 0f3F800000, %r220, %p62;
-	selp.f32 	%r222, 0f00000000, %r221, %p61;
-	mul.f32 	%r223, %r222, %r222;
-	fma.rn.f32 	%r224, %r222, 0fC0000000, 0f40400000;
-	mul.f32 	%r225, %r223, %r224;
-	mov.b32 	%r226, 0f3FB5C28F;
-	sub.f32 	%r227, %r226, %r218;
-	mul.f32 	%r228, %r227, 0f41B00000;
-	setp.lt.f32 	%p63, %r228, 0f00000000;
-	setp.gt.f32 	%p64, %r228, 0f3F800000;
-	selp.f32 	%r229, 0f3F800000, %r228, %p64;
-	selp.f32 	%r230, 0f00000000, %r229, %p63;
-	mul.f32 	%r231, %r230, %r230;
-	fma.rn.f32 	%r232, %r230, 0fC0000000, 0f40400000;
-	mul.f32 	%r233, %r231, %r232;
-	mul.f32 	%r234, %r225, %r233;
-	mul.f32 	%r572, %r572, %r234;
-$L__BB0_35:                             //   in Loop: Header=BB0_4 Depth=1
-	setp.eq.b32 	%p58, %r560, 3;
-	setp.eq.b32 	%p65, %r564, 0;
-	mov.b32 	%r561, 0f3F800000;
-	@%p65 bra 	$L__BB0_37;
-// %bb.36:                              //   in Loop: Header=BB0_4 Depth=1
-	setp.eq.b32 	%p66, %r564, 1;
-	selp.f32 	%r235, %r2, %r3, %p66;
-	mul.f32 	%r236, %r235, %r555;
-	mul.f32 	%r237, %r236, 0fBFB8AA3B;
+$L__BB0_47:                             //   in Loop: Header=BB0_6 Depth=1
+	add.f32 	%r446, %r25, %r25;
+	fma.rn.f32 	%r447, %r22, %r446, %r476;
+	fma.rn.f32 	%r448, %r23, %r446, %r477;
+	fma.rn.f32 	%r449, %r24, %r446, %r478;
+	mul.f32 	%r450, %r448, %r448;
+	fma.rn.f32 	%r451, %r447, %r447, %r450;
+	fma.rn.f32 	%r452, %r449, %r449, %r451;
+	add.f32 	%r445, %r452, 0f0DA24260;
 	// begin inline asm
-	ex2.approx.f32 %r561,%r237;
+	sqrt.rn.f32 %r444,%r445;
 	// end inline asm
-$L__BB0_37:                             //   in Loop: Header=BB0_4 Depth=1
-	fma.rn.f32 	%r567, %r570, %r555, %r567;
-	fma.rn.f32 	%r565, %r568, %r555, %r565;
-	fma.rn.f32 	%r566, %r569, %r555, %r566;
-	abs.f32 	%r238, %r558;
-	setp.geu.f32 	%p67, %r238, 0f3F3851EC;
-	or.pred 	%p68, %p58, %p67;
-	@%p68 bra 	$L__BB0_43;
-// %bb.38:                              //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r259, %r566, 0f44154000;
-	fma.rn.f32 	%r260, %r565, 0f43EB8000, %r259;
-	fma.rn.f32 	%r240, %r567, 0f3F59999A, %r260;
-	// begin inline asm
-	sin.approx.f32 %r239,%r240;
-	// end inline asm
-	mul.f32 	%r261, %r566, 0f43E98000;
-	fma.rn.f32 	%r262, %r565, 0f444FC000, %r261;
-	fma.rn.f32 	%r242, %r567, 0fBF7851EC, %r262;
-	// begin inline asm
-	sin.approx.f32 %r241,%r242;
-	// end inline asm
-	fma.rn.f32 	%r263, %r241, 0f3F266666, %r239;
-	mul.f32 	%r264, %r566, %r566;
-	fma.rn.f32 	%r244, %r565, %r565, %r264;
-	// begin inline asm
-	sqrt.rn.f32 %r243,%r244;
-	// end inline asm
-	setp.lt.f32 	%p69, %r566, 0f00000000;
-	neg.f32 	%r265, %r566;
-	selp.f32 	%r266, %r265, %r566, %p69;
-	add.f32 	%r267, %r266, %r243;
-	add.f32 	%r268, %r267, 0f38D1B717;
-	div.rn.f32 	%r25, %r565, %r268;
-	mul.f32 	%r269, %r25, 0f432C0000;
-	mul.f32 	%r270, %r25, 0f40C00000;
-	fma.rn.f32 	%r246, %r567, 0f40E00000, %r270;
-	// begin inline asm
-	sin.approx.f32 %r245,%r246;
-	// end inline asm
-	fma.rn.f32 	%r271, %r245, 0f3DD91687, %r269;
-	mul.f32 	%r248, %r25, 0f41B80000;
-	// begin inline asm
-	sin.approx.f32 %r247,%r248;
-	// end inline asm
-	fma.rn.f32 	%r250, %r247, 0f3EB851EC, %r271;
-	// begin inline asm
-	cvt.rmi.s32.f32 %r249,%r250;
-	// end inline asm
-	shr.u32 	%r272, %r249, 16;
-	xor.b32 	%r273, %r272, %r249;
-	mul.lo.s32 	%r274, %r273, 2146121005;
-	shr.u32 	%r275, %r274, 15;
-	xor.b32 	%r276, %r275, %r274;
-	mul.lo.s32 	%r277, %r276, -2073254261;
-	shr.u32 	%r278, %r277, 16;
-	xor.b32 	%r279, %r278, %r277;
-	cvt.rn.f32.s32 	%r280, %r249;
-	sub.f32 	%r281, %r250, %r280;
-	add.s32 	%r282, %r279, -1640531527;
-	shr.u32 	%r283, %r282, 16;
-	xor.b32 	%r284, %r283, %r282;
-	mul.lo.s32 	%r285, %r284, 2146121005;
-	shr.u32 	%r286, %r285, 15;
-	xor.b32 	%r287, %r286, %r285;
-	mul.lo.s32 	%r288, %r287, -2073254261;
-	shr.u32 	%r289, %r288, 16;
-	xor.b32 	%r290, %r289, %r288;
-	shr.u32 	%r291, %r290, 8;
-	cvt.rn.f32.u32 	%r292, %r291;
-	fma.rn.f32 	%r293, %r292, 0fB3800000, %r281;
-	div.rn.f32 	%r294, %r293, 0f3DEB851F;
-	mul.f32 	%r295, %r294, %r294;
-	mul.f32 	%r252, %r295, 0fBFB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r251,%r252;
-	// end inline asm
-	add.s32 	%r296, %r290, -1640531527;
-	shr.u32 	%r297, %r296, 16;
-	xor.b32 	%r298, %r297, %r296;
-	mul.lo.s32 	%r299, %r298, 2146121005;
-	shr.u32 	%r300, %r299, 15;
-	xor.b32 	%r301, %r300, %r299;
-	mul.lo.s32 	%r302, %r301, -2073254261;
-	shr.u32 	%r303, %r302, 16;
-	xor.b32 	%r304, %r303, %r302;
-	shr.u32 	%r305, %r304, 8;
-	cvt.rn.f32.u32 	%r306, %r305;
-	fma.rn.f32 	%r307, %r306, 0f33800000, 0fBF000000;
-	mul.f32 	%r308, %r251, %r307;
-	mul.hi.u32 	%r309, %r304, 815661445;
-	shr.u32 	%r310, %r309, 6;
-	mul.lo.s32 	%r311, %r310, 337;
-	sub.s32 	%r312, %r304, %r311;
-	cvt.rn.f32.u32 	%r313, %r312;
-	fma.rn.f32 	%r254, %r567, 0f40800000, %r313;
-	// begin inline asm
-	sin.approx.f32 %r253,%r254;
-	// end inline asm
-	add.f32 	%r314, %r253, 0f3EE147AE;
-	mul.f32 	%r315, %r314, 0f3FA66666;
-	setp.lt.f32 	%p70, %r315, 0f00000000;
-	setp.gt.f32 	%p71, %r315, 0f3F800000;
-	selp.f32 	%r316, 0f3F800000, %r315, %p71;
-	selp.f32 	%r317, 0f00000000, %r316, %p70;
-	mul.f32 	%r318, %r317, %r317;
-	fma.rn.f32 	%r319, %r317, 0fC0000000, 0f40400000;
-	mul.f32 	%r320, %r318, %r319;
-	mul.f32 	%r321, %r320, %r308;
-	mul.f32 	%r322, %r321, 0f3F4A3D71;
-	fma.rn.f32 	%r323, %r263, 0f3C449BA6, %r322;
-	mul.f32 	%r324, %r25, 0f44BB8000;
-	fma.rn.f32 	%r256, %r567, 0f40C00000, %r324;
-	// begin inline asm
-	sin.approx.f32 %r255,%r256;
-	// end inline asm
-	fma.rn.f32 	%r325, %r255, 0f3ADED289, %r323;
-	add.s32 	%r326, %r571, -1640531527;
-	shr.u32 	%r327, %r326, 16;
-	xor.b32 	%r328, %r327, %r326;
-	mul.lo.s32 	%r329, %r328, 2146121005;
-	shr.u32 	%r330, %r329, 15;
-	xor.b32 	%r331, %r330, %r329;
-	mul.lo.s32 	%r332, %r331, -2073254261;
-	shr.u32 	%r333, %r332, 16;
-	xor.b32 	%r571, %r333, %r332;
-	shr.u32 	%r334, %r571, 8;
-	cvt.rn.f32.u32 	%r335, %r334;
-	fma.rn.f32 	%r336, %r335, 0f33800000, 0fBF000000;
-	fma.rn.f32 	%r337, %r265, %r325, %r556;
-	fma.rn.f32 	%r338, %r565, %r325, %r557;
-	fma.rn.f32 	%r339, %r325, 0f00000000, %r558;
-	add.f32 	%r340, %r337, 0f00000000;
-	add.f32 	%r341, %r338, 0f00000000;
-	fma.rn.f32 	%r342, %r336, 0f3B30F27C, %r339;
-	mul.f32 	%r343, %r341, %r341;
-	fma.rn.f32 	%r344, %r340, %r340, %r343;
-	fma.rn.f32 	%r345, %r342, %r342, %r344;
-	add.f32 	%r258, %r345, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r257,%r258;
-	// end inline asm
-	rcp.rn.f32 	%r346, %r257;
-	mul.f32 	%r556, %r346, %r340;
-	mul.f32 	%r557, %r346, %r341;
-	mul.f32 	%r558, %r346, %r342;
-	setp.leu.f32 	%p72, %r566, 0f00000000;
-	setp.ne.b32 	%p73, %r560, 1;
-	or.pred 	%p74, %p72, %p73;
-	@%p74 bra 	$L__BB0_43;
-// %bb.39:                              //   in Loop: Header=BB0_4 Depth=1
-	add.f32 	%r347, %r25, 0fBEAB851F;
-	mul.f32 	%r26, %r347, 0f41E00000;
-	add.f32 	%r348, %r567, 0fBFCEB852;
-	mul.f32 	%r27, %r348, 0f41980000;
-	mul.f32 	%r349, %r26, %r26;
-	fma.rn.f32 	%r350, %r27, %r27, %r349;
-	setp.geu.f32 	%p75, %r350, 0f3F800000;
-	@%p75 bra 	$L__BB0_41;
-// %bb.40:                              //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r353, %r566, %r26;
-	neg.f32 	%r354, %r565;
-	mul.f32 	%r355, %r26, %r354;
-	fma.rn.f32 	%r356, %r353, 0f3F2E147B, %r556;
-	fma.rn.f32 	%r357, %r355, 0f3F2E147B, %r557;
-	fma.rn.f32 	%r358, %r27, 0f3F2E147B, %r558;
-	mul.f32 	%r359, %r357, %r357;
-	fma.rn.f32 	%r360, %r356, %r356, %r359;
-	fma.rn.f32 	%r361, %r358, %r358, %r360;
-	add.f32 	%r352, %r361, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r351,%r352;
-	// end inline asm
-	rcp.rn.f32 	%r362, %r351;
-	mul.f32 	%r556, %r356, %r362;
-	mul.f32 	%r557, %r357, %r362;
-	mul.f32 	%r558, %r358, %r362;
-$L__BB0_41:                             //   in Loop: Header=BB0_4 Depth=1
-	add.f32 	%r363, %r25, 0fBE916873;
-	mul.f32 	%r28, %r363, 0f42DC0000;
-	add.f32 	%r364, %r567, 0fBF989375;
-	mul.f32 	%r29, %r364, 0f42700000;
-	mul.f32 	%r365, %r28, %r28;
-	fma.rn.f32 	%r366, %r29, %r29, %r365;
-	setp.geu.f32 	%p76, %r366, 0f3F800000;
-	@%p76 bra 	$L__BB0_43;
-// %bb.42:                              //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r369, %r566, %r28;
-	neg.f32 	%r370, %r565;
-	mul.f32 	%r371, %r28, %r370;
-	fma.rn.f32 	%r372, %r369, 0f3F5C28F6, %r556;
-	fma.rn.f32 	%r373, %r371, 0f3F5C28F6, %r557;
-	fma.rn.f32 	%r374, %r29, 0f3F5C28F6, %r558;
-	mul.f32 	%r375, %r373, %r373;
-	fma.rn.f32 	%r376, %r372, %r372, %r375;
-	fma.rn.f32 	%r377, %r374, %r374, %r376;
-	add.f32 	%r368, %r377, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r367,%r368;
-	// end inline asm
-	rcp.rn.f32 	%r378, %r367;
-	mul.f32 	%r556, %r372, %r378;
-	mul.f32 	%r557, %r373, %r378;
-	mul.f32 	%r558, %r374, %r378;
-$L__BB0_43:                             //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r379, %r569, %r557;
-	fma.rn.f32 	%r380, %r568, %r556, %r379;
-	fma.rn.f32 	%r381, %r570, %r558, %r380;
-	setp.gt.f32 	%p77, %r381, 0f00000000;
-	neg.f32 	%r382, %r556;
-	neg.f32 	%r383, %r557;
-	neg.f32 	%r384, %r558;
-	selp.f32 	%r30, %r382, %r556, %p77;
-	selp.f32 	%r31, %r383, %r557, %p77;
-	selp.f32 	%r32, %r384, %r558, %p77;
-	mul.f32 	%r385, %r569, %r31;
-	fma.rn.f32 	%r386, %r568, %r30, %r385;
-	mov.b32 	%r563, 0f3F800000;
-	mov.b32 	%r562, %r563;
-	@%p65 bra 	$L__BB0_46;
-// %bb.44:                              //   in Loop: Header=BB0_4 Depth=1
-	setp.ne.b32 	%p78, %r564, 1;
-	mov.b32 	%r562, %r4;
-	@%p78 bra 	$L__BB0_45;
-	bra.uni 	$L__BB0_46;
-$L__BB0_45:                             //   in Loop: Header=BB0_4 Depth=1
-	mov.b32 	%r562, %r5;
-$L__BB0_46:                             //   in Loop: Header=BB0_4 Depth=1
-	fma.rn.f32 	%r33, %r570, %r32, %r386;
-	setp.eq.b32 	%p79, %r559, 0;
-	@%p79 bra 	$L__BB0_49;
-// %bb.47:                              //   in Loop: Header=BB0_4 Depth=1
-	setp.ne.b32 	%p80, %r559, 1;
-	mov.b32 	%r563, %r4;
-	@%p80 bra 	$L__BB0_48;
+	rcp.rn.f32 	%r453, %r444;
+	mul.f32 	%r476, %r447, %r453;
+	mul.f32 	%r477, %r448, %r453;
+	mul.f32 	%r478, %r449, %r453;
+$L__BB0_48:                             //   in Loop: Header=BB0_6 Depth=1
+	add.s32 	%r460, %r460, 1;
+	setp.ne.b32 	%p61, %r460, 16;
+	and.pred 	%p62, %p44, %p61;
+	@%p62 bra 	$L__BB0_6;
 	bra.uni 	$L__BB0_49;
-$L__BB0_48:                             //   in Loop: Header=BB0_4 Depth=1
-	mov.b32 	%r563, %r5;
-$L__BB0_49:                             //   in Loop: Header=BB0_4 Depth=1
-	setp.eq.b32 	%p57, %r564, 2;
-	or.pred 	%p94, %p57, %p94;
-	or.pred 	%p93, %p93, %p58;
-	mul.f32 	%r572, %r572, %r561;
-	div.rn.f32 	%r34, %r562, %r563;
-	mul.f32 	%r387, %r34, %r34;
-	neg.f32 	%r388, %r33;
-	fma.rn.f32 	%r389, %r388, %r33, 0f3F800000;
-	neg.f32 	%r390, %r389;
-	fma.rn.f32 	%r392, %r390, %r387, 0f3F800000;
-	setp.leu.f32 	%p81, %r392, 0f00000000;
-	@%p81 bra 	$L__BB0_52;
-// %bb.50:                              //   in Loop: Header=BB0_4 Depth=1
-	// begin inline asm
-	sqrt.rn.f32 %r391,%r392;
-	// end inline asm
-	neg.f32 	%r393, %r391;
-	fma.rn.f32 	%r35, %r34, %r388, %r393;
-	fma.rn.f32 	%r394, %r34, %r388, %r391;
-	div.rn.f32 	%r395, %r35, %r394;
-	neg.f32 	%r396, %r34;
-	fma.rn.f32 	%r397, %r396, %r391, %r388;
-	fma.rn.f32 	%r398, %r34, %r391, %r388;
-	div.rn.f32 	%r399, %r397, %r398;
-	mul.f32 	%r400, %r399, %r399;
-	fma.rn.f32 	%r401, %r395, %r395, %r400;
-	mul.f32 	%r402, %r401, 0f3F000000;
-	add.s32 	%r403, %r571, -1640531527;
-	shr.u32 	%r404, %r403, 16;
-	xor.b32 	%r405, %r404, %r403;
-	mul.lo.s32 	%r406, %r405, 2146121005;
-	shr.u32 	%r407, %r406, 15;
-	xor.b32 	%r408, %r407, %r406;
-	mul.lo.s32 	%r409, %r408, -2073254261;
-	shr.u32 	%r410, %r409, 16;
-	xor.b32 	%r571, %r410, %r409;
-	shr.u32 	%r411, %r571, 8;
-	cvt.rn.f32.u32 	%r412, %r411;
-	mul.f32 	%r413, %r412, 0f33800000;
-	setp.leu.f32 	%p82, %r413, %r402;
-	@%p82 bra 	$L__BB0_52;
-// %bb.51:                              //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r416, %r30, %r35;
-	mul.f32 	%r417, %r31, %r35;
-	mul.f32 	%r418, %r32, %r35;
-	fma.rn.f32 	%r419, %r568, %r34, %r416;
-	fma.rn.f32 	%r420, %r569, %r34, %r417;
-	fma.rn.f32 	%r421, %r570, %r34, %r418;
-	mul.f32 	%r422, %r420, %r420;
-	fma.rn.f32 	%r423, %r419, %r419, %r422;
-	fma.rn.f32 	%r424, %r421, %r421, %r423;
-	add.f32 	%r415, %r424, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r414,%r415;
-	// end inline asm
-	rcp.rn.f32 	%r425, %r414;
-	mul.f32 	%r568, %r419, %r425;
-	mul.f32 	%r569, %r420, %r425;
-	mul.f32 	%r570, %r421, %r425;
-	mov.b32 	%r564, %r559;
-	bra.uni 	$L__BB0_53;
-$L__BB0_30:                             //   in Loop: Header=BB0_4 Depth=1
-	setp.eq.b32 	%p83, %r549, 0;
-	setp.ne.b32 	%p84, %r564, 0;
-	or.pred 	%p85, %p83, %p84;
-	or.pred 	%p86, %p85, %p6;
-	@%p86 bra 	$L__BB0_53;
-// %bb.31:                              //   in Loop: Header=BB0_4 Depth=1
-	setp.lt.f32 	%p87, %r1, 0f3ECCCCCD;
-	div.rn.f32 	%r440, %r567, %r570;
-	neg.f32 	%r441, %r568;
-	fma.rn.f32 	%r442, %r441, %r440, %r565;
-	neg.f32 	%r443, %r569;
-	fma.rn.f32 	%r444, %r443, %r440, %r566;
-	mul.f32 	%r445, %r572, 0f3DA3D70A;
-	selp.f32 	%r446, %r572, %r445, %p94;
-	mul.f32 	%r447, %r446, 0f4051EB85;
-	selp.f32 	%r448, %r447, %r446, %p93;
-	mul.f32 	%r449, %r6, %r448;
-	selp.f32 	%r450, %r449, %r448, %p94;
-	selp.f32 	%r451, %r450, %r448, %p2;
-	mul.f32 	%r452, %r7, %r451;
-	selp.f32 	%r572, %r452, %r451, %p87;
-	add.s32 	%r453, %r571, -1640531527;
-	shr.u32 	%r454, %r453, 16;
-	xor.b32 	%r455, %r454, %r453;
-	mul.lo.s32 	%r456, %r455, 2146121005;
-	shr.u32 	%r457, %r456, 15;
-	xor.b32 	%r458, %r457, %r456;
-	mul.lo.s32 	%r459, %r458, -2073254261;
-	shr.u32 	%r460, %r459, 16;
-	xor.b32 	%r461, %r460, %r459;
-	shr.u32 	%r462, %r461, 8;
-	cvt.rn.f32.u32 	%r463, %r462;
-	mul.f32 	%r464, %r463, 0f33800000;
-	setp.lt.f32 	%p88, %r464, 0f3EA3D70A;
-	selp.f32 	%r465, %r8, %r545, %p88;
-	add.s32 	%r466, %r461, -1640531527;
-	shr.u32 	%r467, %r466, 16;
-	xor.b32 	%r468, %r467, %r466;
-	mul.lo.s32 	%r469, %r468, 2146121005;
-	shr.u32 	%r470, %r469, 15;
-	xor.b32 	%r471, %r470, %r469;
-	mul.lo.s32 	%r472, %r471, -2073254261;
-	shr.u32 	%r473, %r472, 16;
-	xor.b32 	%r474, %r473, %r472;
-	shr.u32 	%r475, %r474, 8;
-	cvt.rn.f32.u32 	%r476, %r475;
-	add.s32 	%r477, %r474, -1640531527;
-	shr.u32 	%r478, %r477, 16;
-	xor.b32 	%r479, %r478, %r477;
-	mul.lo.s32 	%r480, %r479, 2146121005;
-	shr.u32 	%r481, %r480, 15;
-	xor.b32 	%r482, %r481, %r480;
-	mul.lo.s32 	%r483, %r482, -2073254261;
-	shr.u32 	%r484, %r483, 16;
-	xor.b32 	%r485, %r484, %r483;
-	shr.u32 	%r486, %r485, 8;
-	cvt.rn.f32.u32 	%r487, %r486;
-	mul.f32 	%r488, %r487, 0f33800000;
-	fma.rn.f32 	%r489, %r476, 0f33800000, %r488;
-	add.s32 	%r490, %r485, -1640531527;
-	shr.u32 	%r491, %r490, 16;
-	xor.b32 	%r492, %r491, %r490;
-	mul.lo.s32 	%r493, %r492, 2146121005;
-	shr.u32 	%r494, %r493, 15;
-	xor.b32 	%r495, %r494, %r493;
-	mul.lo.s32 	%r496, %r495, -2073254261;
-	shr.u32 	%r497, %r496, 16;
-	xor.b32 	%r498, %r497, %r496;
-	shr.u32 	%r499, %r498, 8;
-	cvt.rn.f32.u32 	%r500, %r499;
-	fma.rn.f32 	%r501, %r500, 0f33800000, %r489;
-	add.f32 	%r502, %r501, 0fBFC00000;
-	fma.rn.f32 	%r503, %r465, %r502, %r442;
-	add.s32 	%r504, %r498, -1640531527;
-	shr.u32 	%r505, %r504, 16;
-	xor.b32 	%r506, %r505, %r504;
-	mul.lo.s32 	%r507, %r506, 2146121005;
-	shr.u32 	%r508, %r507, 15;
-	xor.b32 	%r509, %r508, %r507;
-	mul.lo.s32 	%r510, %r509, -2073254261;
-	shr.u32 	%r511, %r510, 16;
-	xor.b32 	%r512, %r511, %r510;
-	shr.u32 	%r513, %r512, 8;
-	cvt.rn.f32.u32 	%r514, %r513;
-	add.s32 	%r515, %r512, -1640531527;
-	shr.u32 	%r516, %r515, 16;
-	xor.b32 	%r517, %r516, %r515;
-	mul.lo.s32 	%r518, %r517, 2146121005;
-	shr.u32 	%r519, %r518, 15;
-	xor.b32 	%r520, %r519, %r518;
-	mul.lo.s32 	%r521, %r520, -2073254261;
-	shr.u32 	%r522, %r521, 16;
-	xor.b32 	%r523, %r522, %r521;
-	shr.u32 	%r524, %r523, 8;
-	cvt.rn.f32.u32 	%r525, %r524;
-	mul.f32 	%r526, %r525, 0f33800000;
-	fma.rn.f32 	%r527, %r514, 0f33800000, %r526;
-	add.s32 	%r528, %r523, -1640531527;
-	shr.u32 	%r529, %r528, 16;
-	xor.b32 	%r530, %r529, %r528;
-	mul.lo.s32 	%r531, %r530, 2146121005;
-	shr.u32 	%r532, %r531, 15;
-	xor.b32 	%r533, %r532, %r531;
-	mul.lo.s32 	%r534, %r533, -2073254261;
-	shr.u32 	%r535, %r534, 16;
-	xor.b32 	%r571, %r535, %r534;
-	shr.u32 	%r536, %r571, 8;
-	cvt.rn.f32.u32 	%r537, %r536;
-	fma.rn.f32 	%r538, %r537, 0f33800000, %r527;
-	add.f32 	%r539, %r538, 0fBFC00000;
-	fma.rn.f32 	%r540, %r465, %r539, %r444;
-	add.f32 	%r541, %r503, 0f400CCCCD;
-	mul.f32 	%r542, %r541, %r9;
-	div.rn.f32 	%r437, %r542, 0f40A66666;
-	// begin inline asm
-	cvt.rmi.s32.f32 %r436,%r437;
-	// end inline asm
-	add.f32 	%r543, %r540, 0f3FCCCCCD;
-	mul.f32 	%r544, %r543, %r9;
-	div.rn.f32 	%r439, %r544, 0f40A66666;
-	// begin inline asm
-	cvt.rmi.s32.f32 %r438,%r439;
-	// end inline asm
-	cvt.u64.u32 	%rd35, %r436;
-	cvt.u64.u32 	%rd36, %r438;
-	mov.b32 	%r564, 0;
-	max.u64 	%rd37, %rd35, %rd36;
-	setp.ge.u64 	%p89, %rd37, %rd5;
-	@%p89 bra 	$L__BB0_53;
-// %bb.32:                              //   in Loop: Header=BB0_4 Depth=1
-	cvt.s64.s32 	%rd39, %r438;
-	cvt.s64.s32 	%rd40, %r436;
-	mad.lo.s64 	%rd41, %rd5, %rd39, %rd40;
-	mad.lo.s64 	%rd38, %rd41, 12, %rd6;
-	// begin inline asm
-	red.global.add.f32 [%rd38], %r572;
-	// end inline asm
-	bra.uni 	$L__BB0_53;
-$L__BB0_6:                              //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r160, %r566, %r569;
-	fma.rn.f32 	%r10, %r565, %r568, %r160;
-	mul.f32 	%r161, %r566, %r566;
-	fma.rn.f32 	%r11, %r565, %r565, %r161;
-	mul.f32 	%r162, %r569, %r569;
-	fma.rn.f32 	%r12, %r568, %r568, %r162;
-	setp.leu.f32 	%p11, %r11, 0f3F8F5C29;
-	@%p11 bra 	$L__BB0_9;
-// %bb.7:                               //   in Loop: Header=BB0_4 Depth=1
-	setp.ge.f32 	%p12, %r10, 0f00000000;
-	mov.b32 	%r557, %r556;
-	mov.b32 	%r558, %r556;
-	mov.b32 	%r559, %r120;
-	mov.b32 	%r560, %r120;
-	@%p12 bra 	$L__BB0_29;
-// %bb.8:                               //   in Loop: Header=BB0_4 Depth=1
-	mul.f32 	%r163, %r10, %r10;
-	add.f32 	%r164, %r11, 0fBF8F5C29;
-	mul.f32 	%r165, %r164, %r12;
-	setp.lt.f32 	%p13, %r163, %r165;
-	mov.b32 	%r557, %r556;
-	mov.b32 	%r558, %r556;
-	mov.b32 	%r559, %r120;
-	mov.b32 	%r560, %r120;
-	@%p13 bra 	$L__BB0_29;
-$L__BB0_9:                              //   in Loop: Header=BB0_4 Depth=1
-	setp.eq.b64 	%p14, %rd4, 0;
-	mov.b32 	%r557, %r556;
-	mov.b32 	%r558, %r556;
-	mov.b32 	%r559, %r120;
-	mov.b32 	%r560, %r120;
-	@%p14 bra 	$L__BB0_29;
-// %bb.10:                              //   in Loop: Header=BB0_4 Depth=1
-	mov.b32 	%r555, 0f42C80000;
-	mov.b32 	%r558, 0f00000000;
-	mov.b32 	%r560, 0;
-	mov.b64 	%rd42, %rd7;
-	mov.b64 	%rd43, %rd4;
-	mov.b32 	%r559, %r560;
-	mov.b32 	%r557, %r558;
-	mov.b32 	%r556, %r558;
-                                        // implicit-def: %r554
-                                        // implicit-def: %r553
-	bra.uni 	$L__BB0_11;
-$L__BB0_27:                             //   in Loop: Header=BB0_11 Depth=2
-	setp.eq.b32 	%p54, %r564, %r13;
-	add.f32 	%r197, %r550, 0f219392EF;
-	// begin inline asm
-	sqrt.rn.f32 %r196,%r197;
-	// end inline asm
-	ld.global.b64 	%rd30, [%rd42];
-	cvt.rn.f32.f64 	%r200, %rd30;
-	mov.b32 	%r201, 0f3F800000;
-	sub.f32 	%r202, %r201, %r553;
-	ld.global.b64 	%rd31, [%rd42+16];
-	cvt.rn.f32.f64 	%r203, %rd31;
-	mul.f32 	%r204, %r553, %r203;
-	fma.rn.f32 	%r205, %r202, %r200, %r204;
-	div.rn.f32 	%r206, %r205, %r196;
-	mul.f32 	%r207, %r552, %r206;
-	mul.f32 	%r208, %r551, %r206;
-	ld.global.b64 	%rd32, [%rd42+-8];
-	cvt.rn.f32.f64 	%r209, %rd32;
-	ld.global.b64 	%rd33, [%rd42+8];
-	cvt.rn.f32.f64 	%r210, %rd33;
-	mul.f32 	%r211, %r553, %r210;
-	fma.rn.f32 	%r212, %r202, %r209, %r211;
-	neg.f32 	%r213, %r212;
-	mul.f32 	%r214, %r208, %r208;
-	fma.rn.f32 	%r215, %r207, %r207, %r214;
-	fma.rn.f32 	%r216, %r212, %r212, %r215;
-	add.f32 	%r199, %r216, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r198,%r199;
-	// end inline asm
-	rcp.rn.f32 	%r217, %r198;
-	mul.f32 	%r556, %r217, %r207;
-	mul.f32 	%r557, %r217, %r208;
-	mul.f32 	%r558, %r217, %r213;
-	selp.b32 	%r559, %r166, %r13, %p54;
-	ld.global.b64 	%rd34, [%rd42+40];
-	cvt.rzi.s32.f64 	%r560, %rd34;
-	mov.b32 	%r555, %r554;
-$L__BB0_28:                             //   in Loop: Header=BB0_11 Depth=2
-	add.s64 	%rd43, %rd43, -1;
-	add.s64 	%rd42, %rd42, 96;
-	setp.ne.b64 	%p55, %rd43, 0;
-	@%p55 bra 	$L__BB0_11;
-	bra.uni 	$L__BB0_29;
-$L__BB0_11:                             //   Parent Loop BB0_4 Depth=1
-                                        // =>  This Inner Loop Header: Depth=2
-	ld.global.b64 	%rd24, [%rd42+24];
-	cvt.rzi.s32.f64 	%r13, %rd24;
-	ld.global.b64 	%rd25, [%rd42+32];
-	cvt.rzi.s32.f64 	%r166, %rd25;
-	setp.ne.b32 	%p15, %r564, %r13;
-	setp.ne.b32 	%p16, %r564, %r166;
-	and.pred 	%p17, %p15, %p16;
-	@%p17 bra 	$L__BB0_28;
-// %bb.12:                              //   in Loop: Header=BB0_11 Depth=2
-	setp.leu.f32 	%p18, %r570, 0f00000000;
-	ld.global.b64 	%rd26, [%rd42+-32];
-	cvt.rn.f32.f64 	%r14, %rd26;
-	ld.global.b64 	%rd27, [%rd42+-16];
-	cvt.rn.f32.f64 	%r15, %rd27;
-	ld.global.b64 	%rd28, [%rd42+-40];
-	ld.global.b64 	%rd29, [%rd42+-24];
-	@%p18 bra 	$L__BB0_14;
-// %bb.13:                              //   in Loop: Header=BB0_11 Depth=2
-	setp.gt.f32 	%p19, %r567, %r14;
-	setp.gt.f32 	%p20, %r567, %r15;
-	and.pred 	%p21, %p19, %p20;
-	@%p21 bra 	$L__BB0_28;
-$L__BB0_14:                             //   in Loop: Header=BB0_11 Depth=2
-	setp.geu.f32 	%p22, %r570, 0f00000000;
-	@%p22 bra 	$L__BB0_16;
-// %bb.15:                              //   in Loop: Header=BB0_11 Depth=2
-	setp.lt.f32 	%p23, %r567, %r14;
-	setp.lt.f32 	%p24, %r567, %r15;
-	and.pred 	%p25, %p23, %p24;
-	@%p25 bra 	$L__BB0_28;
-$L__BB0_16:                             //   in Loop: Header=BB0_11 Depth=2
-	cvt.rn.f32.f64 	%r16, %rd28;
-	cvt.rn.f32.f64 	%r17, %rd29;
-	sub.f32 	%r18, %r15, %r14;
-	sub.f32 	%r19, %r17, %r16;
-	setp.neu.f32 	%p26, %r18, 0f00000000;
-	@%p26 bra 	$L__BB0_20;
-// %bb.17:                              //   in Loop: Header=BB0_11 Depth=2
-	setp.eq.f32 	%p47, %r570, 0f00000000;
-	@%p47 bra 	$L__BB0_28;
-// %bb.18:                              //   in Loop: Header=BB0_11 Depth=2
-	sub.f32 	%r192, %r14, %r567;
-	div.rn.f32 	%r554, %r192, %r570;
-	setp.le.f32 	%p48, %r554, 0f37D1B717;
-	setp.ge.f32 	%p49, %r554, %r555;
-	or.pred 	%p50, %p48, %p49;
-	@%p50 bra 	$L__BB0_28;
-// %bb.19:                              //   in Loop: Header=BB0_11 Depth=2
-	fma.rn.f32 	%r552, %r568, %r554, %r565;
-	fma.rn.f32 	%r551, %r569, %r554, %r566;
-	mul.f32 	%r194, %r551, %r551;
-	fma.rn.f32 	%r550, %r552, %r552, %r194;
-	// begin inline asm
-	sqrt.rn.f32 %r193,%r550;
-	// end inline asm
-	sub.f32 	%r195, %r193, %r16;
-	div.rn.f32 	%r553, %r195, %r19;
-	setp.geu.f32 	%p51, %r553, 0f00000000;
-	setp.leu.f32 	%p52, %r553, 0f3F800000;
-	and.pred 	%p53, %p51, %p52;
-	@%p53 bra 	$L__BB0_27;
+$L__BB0_6:                              // =>This Loop Header: Depth=1
+                                        //     Child Loop BB0_17 Depth 2
+                                        //       Child Loop BB0_21 Depth 3
+	abs.f32 	%r211, %r476;
+	setp.leu.f32 	%p9, %r211, 0f1FEC1E4A;
+	@%p9 bra 	$L__BB0_8;
+// %bb.7:                               //   in Loop: Header=BB0_6 Depth=1
+	rcp.rn.f32 	%r461, %r476;
+	bra.uni 	$L__BB0_9;
+$L__BB0_8:                              //   in Loop: Header=BB0_6 Depth=1
+	setp.lt.f32 	%p10, %r476, 0f00000000;
+	selp.f32 	%r461, 0fDF0AC723, 0f5F0AC723, %p10;
+$L__BB0_9:                              //   in Loop: Header=BB0_6 Depth=1
+	abs.f32 	%r212, %r477;
+	setp.leu.f32 	%p11, %r212, 0f1FEC1E4A;
+	@%p11 bra 	$L__BB0_11;
+// %bb.10:                              //   in Loop: Header=BB0_6 Depth=1
+	rcp.rn.f32 	%r462, %r477;
+	bra.uni 	$L__BB0_12;
+$L__BB0_11:                             //   in Loop: Header=BB0_6 Depth=1
+	setp.lt.f32 	%p12, %r477, 0f00000000;
+	selp.f32 	%r462, 0fDF0AC723, 0f5F0AC723, %p12;
+$L__BB0_12:                             //   in Loop: Header=BB0_6 Depth=1
+	abs.f32 	%r213, %r478;
+	setp.leu.f32 	%p13, %r213, 0f1FEC1E4A;
+	@%p13 bra 	$L__BB0_14;
+// %bb.13:                              //   in Loop: Header=BB0_6 Depth=1
+	rcp.rn.f32 	%r463, %r478;
+	bra.uni 	$L__BB0_15;
+$L__BB0_14:                             //   in Loop: Header=BB0_6 Depth=1
+	setp.lt.f32 	%p14, %r478, 0f00000000;
+	selp.f32 	%r463, 0fDF0AC723, 0f5F0AC723, %p14;
+$L__BB0_15:                             //   in Loop: Header=BB0_6 Depth=1
+	mov.b32 	%r469, -1;
+	mov.b32 	%r467, 0f00000000;
+	mov.b32 	%r466, 0f60AD78EC;
+	mov.b32 	%r468, %r467;
+	@%p15 bra 	$L__BB0_28;
+// %bb.16:                              //   in Loop: Header=BB0_6 Depth=1
+	mov.b32 	%r464, 0;
+	mov.b32 	%r466, 0f60AD78EC;
+	mov.b32 	%r468, 0f00000000;
+	mov.b32 	%r469, -1;
+	mov.b64 	%rd124, 0;
+	mov.b32 	%r467, %r468;
+	bra.uni 	$L__BB0_17;
+$L__BB0_18:                             //   in Loop: Header=BB0_17 Depth=2
+	ld.global.b32 	%r464, [%rd14+48];
+$L__BB0_27:                             //   in Loop: Header=BB0_17 Depth=2
+	cvt.u64.u32 	%rd124, %r464;
+	setp.gt.u64 	%p38, %rd9, %rd124;
+	@%p38 bra 	$L__BB0_17;
 	bra.uni 	$L__BB0_28;
-$L__BB0_20:                             //   in Loop: Header=BB0_11 Depth=2
-	sub.f32 	%r167, %r567, %r14;
-	mul.f32 	%r168, %r167, %r19;
-	fma.rn.f32 	%r169, %r18, %r16, %r168;
-	mul.f32 	%r170, %r570, %r19;
-	mul.f32 	%r171, %r12, %r18;
-	mul.f32 	%r172, %r170, %r170;
-	neg.f32 	%r173, %r172;
-	fma.rn.f32 	%r20, %r18, %r171, %r173;
-	mul.f32 	%r174, %r10, %r18;
-	mul.f32 	%r175, %r170, %r169;
-	neg.f32 	%r176, %r175;
-	fma.rn.f32 	%r21, %r18, %r174, %r176;
-	mul.f32 	%r177, %r11, %r18;
-	mul.f32 	%r178, %r169, %r169;
-	neg.f32 	%r179, %r178;
-	fma.rn.f32 	%r22, %r18, %r177, %r179;
-	mul.f32 	%r180, %r20, %r22;
-	neg.f32 	%r181, %r180;
-	fma.rn.f32 	%r183, %r21, %r21, %r181;
-	setp.lt.f32 	%p27, %r183, 0f00000000;
-	mov.pred 	%p92, 0;
-	@%p27 bra 	$L__BB0_25;
-// %bb.21:                              //   in Loop: Header=BB0_11 Depth=2
-	setp.gt.f32 	%p28, %r21, 0f00000000;
-	// begin inline asm
-	sqrt.rn.f32 %r182,%r183;
-	// end inline asm
-	neg.f32 	%r184, %r182;
-	selp.f32 	%r185, %r184, %r182, %p28;
-	sub.f32 	%r186, %r185, %r21;
-	div.rn.f32 	%r23, %r186, %r20;
-	div.rn.f32 	%r24, %r22, %r186;
-	setp.gt.f32 	%p29, %r23, %r24;
-	selp.f32 	%r554, %r24, %r23, %p29;
-	fma.rn.f32 	%r187, %r570, %r554, %r567;
-	sub.f32 	%r188, %r187, %r14;
-	div.rn.f32 	%r553, %r188, %r18;
-	setp.gtu.f32 	%p30, %r554, 0f37D1B717;
-	setp.lt.f32 	%p31, %r553, 0f00000000;
-	setp.gt.f32 	%p32, %r553, 0f3F800000;
-	or.pred 	%p33, %p31, %p32;
-	not.pred 	%p34, %p33;
-	and.pred 	%p35, %p30, %p34;
-	@%p35 bra 	$L__BB0_23;
-// %bb.22:                              //   in Loop: Header=BB0_11 Depth=2
-	selp.f32 	%r554, %r23, %r24, %p29;
-	fma.rn.f32 	%r189, %r570, %r554, %r567;
-	sub.f32 	%r190, %r189, %r14;
-	div.rn.f32 	%r553, %r190, %r18;
-	setp.le.f32 	%p36, %r554, 0f37D1B717;
-	setp.lt.f32 	%p37, %r553, 0f00000000;
-	setp.gt.f32 	%p38, %r553, 0f3F800000;
-	or.pred 	%p39, %p37, %p38;
-	or.pred 	%p40, %p36, %p39;
-	@%p40 bra 	$L__BB0_25;
-$L__BB0_23:                             //   in Loop: Header=BB0_11 Depth=2
-	setp.leu.f32 	%p41, %r554, 0f37D1B717;
-	@%p41 bra 	$L__BB0_25;
-// %bb.24:                              //   in Loop: Header=BB0_11 Depth=2
-	setp.lt.f32 	%p42, %r554, %r555;
-	setp.ge.f32 	%p43, %r553, 0f00000000;
-	setp.le.f32 	%p44, %r553, 0f3F800000;
-	and.pred 	%p45, %p43, %p44;
-	and.pred 	%p92, %p42, %p45;
-$L__BB0_25:                             //   in Loop: Header=BB0_11 Depth=2
-	not.pred 	%p46, %p92;
-	@%p46 bra 	$L__BB0_28;
-// %bb.26:                              //   in Loop: Header=BB0_11 Depth=2
-	fma.rn.f32 	%r552, %r568, %r554, %r565;
-	fma.rn.f32 	%r551, %r569, %r554, %r566;
-	mul.f32 	%r191, %r551, %r551;
-	fma.rn.f32 	%r550, %r552, %r552, %r191;
+$L__BB0_17:                             //   Parent Loop BB0_6 Depth=1
+                                        // =>  This Loop Header: Depth=2
+                                        //       Child Loop BB0_21 Depth 3
+	mad.lo.s64 	%rd14, %rd124, 72, %rd10;
+	ld.global.b64 	%rd59, [%rd14];
+	cvt.rn.f32.f64 	%r214, %rd59;
+	ld.global.b64 	%rd60, [%rd14+24];
+	cvt.rn.f32.f64 	%r215, %rd60;
+	sub.f32 	%r216, %r214, %r480;
+	mul.f32 	%r217, %r461, %r216;
+	sub.f32 	%r218, %r215, %r480;
+	mul.f32 	%r219, %r461, %r218;
+	setp.gt.f32 	%p16, %r217, %r219;
+	selp.f32 	%r220, %r217, %r219, %p16;
+	selp.f32 	%r221, %r219, %r217, %p16;
+	setp.lt.f32 	%p17, %r221, 0f37D1B717;
+	selp.f32 	%r222, 0f37D1B717, %r221, %p17;
+	setp.lt.f32 	%p18, %r466, %r220;
+	selp.f32 	%r223, %r466, %r220, %p18;
+	ld.global.b64 	%rd61, [%rd14+8];
+	cvt.rn.f32.f64 	%r224, %rd61;
+	ld.global.b64 	%rd62, [%rd14+32];
+	cvt.rn.f32.f64 	%r225, %rd62;
+	sub.f32 	%r226, %r224, %r481;
+	mul.f32 	%r227, %r462, %r226;
+	sub.f32 	%r228, %r225, %r481;
+	mul.f32 	%r229, %r462, %r228;
+	setp.gt.f32 	%p19, %r227, %r229;
+	selp.f32 	%r230, %r227, %r229, %p19;
+	selp.f32 	%r231, %r229, %r227, %p19;
+	setp.gt.f32 	%p20, %r222, %r231;
+	selp.f32 	%r232, %r222, %r231, %p20;
+	setp.lt.f32 	%p21, %r223, %r230;
+	selp.f32 	%r233, %r223, %r230, %p21;
+	ld.global.b64 	%rd63, [%rd14+16];
+	cvt.rn.f32.f64 	%r234, %rd63;
+	ld.global.b64 	%rd64, [%rd14+40];
+	cvt.rn.f32.f64 	%r235, %rd64;
+	sub.f32 	%r236, %r234, %r482;
+	mul.f32 	%r237, %r463, %r236;
+	sub.f32 	%r238, %r235, %r482;
+	mul.f32 	%r239, %r463, %r238;
+	setp.gt.f32 	%p22, %r237, %r239;
+	selp.f32 	%r240, %r237, %r239, %p22;
+	selp.f32 	%r241, %r239, %r237, %p22;
+	setp.gt.f32 	%p23, %r232, %r241;
+	selp.f32 	%r242, %r232, %r241, %p23;
+	setp.lt.f32 	%p24, %r233, %r240;
+	selp.f32 	%r243, %r233, %r240, %p24;
+	add.f32 	%r244, %r243, 0f37D1B717;
+	setp.leu.f32 	%p25, %r242, %r244;
+	@%p25 bra 	$L__BB0_19;
+	bra.uni 	$L__BB0_18;
+$L__BB0_19:                             //   in Loop: Header=BB0_17 Depth=2
+	add.s32 	%r464, %r464, 1;
+	ld.global.b32 	%rd125, [%rd14+56];
+	ld.global.b64 	%rd15, [%rd14+64];
+	setp.le.u64 	%p26, %rd15, %rd125;
+	@%p26 bra 	$L__BB0_27;
+// %bb.20:                              //   in Loop: Header=BB0_17 Depth=2
+	cvt.u32.u64 	%r465, %rd125;
+	bra.uni 	$L__BB0_21;
+$L__BB0_26:                             //   in Loop: Header=BB0_21 Depth=3
+	add.s32 	%r465, %r465, 1;
+	cvt.u64.u32 	%rd125, %r465;
+	setp.gt.u64 	%p37, %rd15, %rd125;
+	@%p37 bra 	$L__BB0_21;
 	bra.uni 	$L__BB0_27;
-$L__BB0_54:
+$L__BB0_21:                             //   Parent Loop BB0_6 Depth=1
+                                        //     Parent Loop BB0_17 Depth=2
+                                        // =>    This Inner Loop Header: Depth=3
+	mad.lo.s64 	%rd16, %rd125, 176, %rd11;
+	ld.global.b64 	%rd65, [%rd16+24];
+	ld.global.b64 	%rd66, [%rd16+32];
+	ld.global.b64 	%rd67, [%rd16+40];
+	cvt.rn.f32.f64 	%r2, %rd65;
+	cvt.rn.f32.f64 	%r3, %rd66;
+	cvt.rn.f32.f64 	%r4, %rd67;
+	ld.global.b64 	%rd68, [%rd16+48];
+	ld.global.b64 	%rd69, [%rd16+56];
+	ld.global.b64 	%rd70, [%rd16+64];
+	cvt.rn.f32.f64 	%r5, %rd68;
+	cvt.rn.f32.f64 	%r6, %rd69;
+	cvt.rn.f32.f64 	%r7, %rd70;
+	mul.f32 	%r245, %r478, %r6;
+	neg.f32 	%r246, %r245;
+	fma.rn.f32 	%r8, %r477, %r7, %r246;
+	mul.f32 	%r247, %r476, %r7;
+	neg.f32 	%r248, %r247;
+	fma.rn.f32 	%r9, %r478, %r5, %r248;
+	mul.f32 	%r249, %r477, %r5;
+	neg.f32 	%r250, %r249;
+	fma.rn.f32 	%r10, %r476, %r6, %r250;
+	mul.f32 	%r251, %r9, %r3;
+	fma.rn.f32 	%r252, %r8, %r2, %r251;
+	fma.rn.f32 	%r11, %r10, %r4, %r252;
+	abs.f32 	%r253, %r11;
+	setp.lt.f32 	%p27, %r253, 0f2B8CBCCC;
+	@%p27 bra 	$L__BB0_26;
+// %bb.22:                              //   in Loop: Header=BB0_21 Depth=3
+	ld.global.b64 	%rd71, [%rd16];
+	ld.global.b64 	%rd72, [%rd16+8];
+	ld.global.b64 	%rd73, [%rd16+16];
+	cvt.rn.f32.f64 	%r254, %rd71;
+	cvt.rn.f32.f64 	%r255, %rd72;
+	cvt.rn.f32.f64 	%r256, %rd73;
+	sub.f32 	%r12, %r480, %r254;
+	sub.f32 	%r13, %r481, %r255;
+	sub.f32 	%r14, %r482, %r256;
+	mul.f32 	%r257, %r9, %r13;
+	fma.rn.f32 	%r258, %r8, %r12, %r257;
+	fma.rn.f32 	%r259, %r10, %r14, %r258;
+	div.rn.f32 	%r15, %r259, %r11;
+	setp.lt.f32 	%p28, %r15, 0f00000000;
+	setp.gt.f32 	%p29, %r15, 0f3F800000;
+	or.pred 	%p30, %p28, %p29;
+	@%p30 bra 	$L__BB0_26;
+// %bb.23:                              //   in Loop: Header=BB0_21 Depth=3
+	mul.f32 	%r260, %r14, %r3;
+	neg.f32 	%r261, %r260;
+	fma.rn.f32 	%r16, %r13, %r4, %r261;
+	mul.f32 	%r262, %r12, %r4;
+	neg.f32 	%r263, %r262;
+	fma.rn.f32 	%r17, %r14, %r2, %r263;
+	mul.f32 	%r264, %r13, %r2;
+	neg.f32 	%r265, %r264;
+	fma.rn.f32 	%r18, %r12, %r3, %r265;
+	mul.f32 	%r266, %r477, %r17;
+	fma.rn.f32 	%r267, %r476, %r16, %r266;
+	fma.rn.f32 	%r268, %r478, %r18, %r267;
+	div.rn.f32 	%r19, %r268, %r11;
+	setp.lt.f32 	%p31, %r19, 0f00000000;
+	add.f32 	%r269, %r15, %r19;
+	setp.gt.f32 	%p32, %r269, 0f3F800000;
+	or.pred 	%p33, %p31, %p32;
+	@%p33 bra 	$L__BB0_26;
+// %bb.24:                              //   in Loop: Header=BB0_21 Depth=3
+	mul.f32 	%r270, %r17, %r6;
+	fma.rn.f32 	%r271, %r16, %r5, %r270;
+	fma.rn.f32 	%r272, %r18, %r7, %r271;
+	div.rn.f32 	%r20, %r272, %r11;
+	setp.le.f32 	%p34, %r20, 0f37D1B717;
+	setp.ge.f32 	%p35, %r20, %r466;
+	or.pred 	%p36, %p34, %p35;
+	@%p36 bra 	$L__BB0_26;
+// %bb.25:                              //   in Loop: Header=BB0_21 Depth=3
+	mov.b32 	%r466, %r20;
+	mov.b32 	%r467, %r15;
+	mov.b32 	%r468, %r19;
+	mov.b32 	%r469, %r465;
+	bra.uni 	$L__BB0_26;
+$L__BB0_28:                             //   in Loop: Header=BB0_6 Depth=1
+	setp.lt.s32 	%p39, %r469, 0;
+	@%p39 bra 	$L__BB0_49;
+// %bb.29:                              //   in Loop: Header=BB0_6 Depth=1
+	mul.wide.u32 	%rd74, %r469, 176;
+	setp.eq.b64 	%p40, %rd126, 0;
+	mov.b32 	%r470, 0f3F800000;
+	@%p40 bra 	$L__BB0_32;
+// %bb.30:                              //   in Loop: Header=BB0_6 Depth=1
+	mad.lo.s64 	%rd76, %rd126, 176, %rd12;
+	selp.b64 	%rd77, 80, 88, %p8;
+	selp.b64 	%rd78, 72, %rd77, %p7;
+	add.s64 	%rd79, %rd76, %rd78;
+	ld.global.b64 	%rd80, [%rd79];
+	cvt.rn.f32.f64 	%r273, %rd80;
+	setp.lt.f64 	%p41, %rd80, 0dB690000000000000;
+	setp.gt.f32 	%p42, %r273, 0f3F800000;
+	selp.f32 	%r274, 0f3F800000, %r273, %p42;
+	selp.f32 	%r276, 0f00000000, %r274, %p41;
+	setp.le.f32 	%p43, %r276, 0f00000000;
+	mov.b32 	%r470, 0f00000000;
+	@%p43 bra 	$L__BB0_32;
+// %bb.31:                              //   in Loop: Header=BB0_6 Depth=1
+	// begin inline asm
+	lg2.approx.f32 %r275,%r276;
+	// end inline asm
+	mul.f32 	%r278, %r466, %r275;
+	mul.f32 	%r279, %r278, 0f3F317218;
+	mul.f32 	%r277, %r279, 0f3FB8AA3B;
+	// begin inline asm
+	ex2.approx.f32 %r470,%r277;
+	// end inline asm
+$L__BB0_32:                             //   in Loop: Header=BB0_6 Depth=1
+	add.s64 	%rd17, %rd11, %rd74;
+	ld.global.b64 	%rd75, [%rd17+144];
+	mad.lo.s64 	%rd18, %rd75, 176, %rd12;
+	mul.f32 	%r459, %r459, %r470;
+	ld.global.b64 	%rd19, [%rd18+136];
+	setp.ltu.f64 	%p44, %rd19, 0d3FF0000000000000;
+	@%p44 bra 	$L__BB0_38;
+// %bb.33:                              //   in Loop: Header=BB0_6 Depth=1
+	setp.eq.b32 	%p57, %r460, 0;
+	@%p57 bra 	$L__BB0_48;
+// %bb.34:                              //   in Loop: Header=BB0_6 Depth=1
+	ld.global.b64 	%rd20, [%rd17+160];
+	setp.eq.b64 	%p58, %rd20, 0;
+	@%p58 bra 	$L__BB0_48;
+// %bb.35:                              //   in Loop: Header=BB0_6 Depth=1
+	cvt.rn.f32.u64 	%r21, %rd20;
+	mul.f32 	%r454, %r467, %r21;
+	cvt.rzi.u32.f32 	%r455, %r454;
+	cvt.u64.u32 	%rd21, %r455;
+	setp.le.u64 	%p59, %rd20, %rd21;
+	@%p59 bra 	$L__BB0_48;
+// %bb.36:                              //   in Loop: Header=BB0_6 Depth=1
+	mul.f32 	%r456, %r468, %r21;
+	cvt.rzi.u32.f32 	%r457, %r456;
+	cvt.u64.u32 	%rd22, %r457;
+	setp.le.u64 	%p60, %rd20, %rd22;
+	@%p60 bra 	$L__BB0_48;
+// %bb.37:                              //   in Loop: Header=BB0_6 Depth=1
+	ld.global.b64 	%rd117, [%rd17+152];
+	mad.lo.s64 	%rd118, %rd20, %rd22, %rd21;
+	add.s64 	%rd119, %rd118, %rd117;
+	mad.lo.s64 	%rd116, %rd119, 12, %rd13;
+	cvt.f64.f32 	%rd120, %r459;
+	ld.global.b64 	%rd121, [%rd17+168];
+	div.rn.f64 	%rd122, %rd120, %rd121;
+	cvt.rn.f32.f64 	%r458, %rd122;
+	// begin inline asm
+	red.global.add.f32 [%rd116], %r458;
+	// end inline asm
+	bra.uni 	$L__BB0_48;
+$L__BB0_38:                             //   in Loop: Header=BB0_6 Depth=1
+	fma.rn.f32 	%r480, %r476, %r466, %r480;
+	fma.rn.f32 	%r481, %r477, %r466, %r481;
+	fma.rn.f32 	%r482, %r478, %r466, %r482;
+	ld.global.b64 	%rd81, [%rd17+72];
+	ld.global.b64 	%rd82, [%rd17+80];
+	ld.global.b64 	%rd83, [%rd17+88];
+	cvt.rn.f32.f64 	%r282, %rd81;
+	cvt.rn.f32.f64 	%r283, %rd82;
+	cvt.rn.f32.f64 	%r284, %rd83;
+	mov.b32 	%r474, 0f3F800000;
+	sub.f32 	%r285, %r474, %r467;
+	sub.f32 	%r286, %r285, %r468;
+	ld.global.b64 	%rd84, [%rd17+96];
+	ld.global.b64 	%rd85, [%rd17+104];
+	ld.global.b64 	%rd86, [%rd17+112];
+	cvt.rn.f32.f64 	%r287, %rd84;
+	cvt.rn.f32.f64 	%r288, %rd85;
+	cvt.rn.f32.f64 	%r289, %rd86;
+	mul.f32 	%r290, %r467, %r287;
+	mul.f32 	%r291, %r467, %r288;
+	mul.f32 	%r292, %r467, %r289;
+	fma.rn.f32 	%r293, %r286, %r282, %r290;
+	fma.rn.f32 	%r294, %r286, %r283, %r291;
+	fma.rn.f32 	%r295, %r286, %r284, %r292;
+	ld.global.b64 	%rd87, [%rd17+120];
+	ld.global.b64 	%rd88, [%rd17+128];
+	ld.global.b64 	%rd89, [%rd17+136];
+	cvt.rn.f32.f64 	%r296, %rd87;
+	cvt.rn.f32.f64 	%r297, %rd88;
+	cvt.rn.f32.f64 	%r298, %rd89;
+	fma.rn.f32 	%r299, %r468, %r296, %r293;
+	fma.rn.f32 	%r300, %r468, %r297, %r294;
+	fma.rn.f32 	%r301, %r468, %r298, %r295;
+	mul.f32 	%r302, %r300, %r300;
+	fma.rn.f32 	%r303, %r299, %r299, %r302;
+	fma.rn.f32 	%r304, %r301, %r301, %r303;
+	add.f32 	%r281, %r304, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r280,%r281;
+	// end inline asm
+	rcp.rn.f32 	%r305, %r280;
+	mul.f32 	%r471, %r299, %r305;
+	mul.f32 	%r472, %r300, %r305;
+	mul.f32 	%r473, %r305, %r301;
+	ld.global.b64 	%rd23, [%rd18+96];
+	ld.global.b64 	%rd90, [%rd18+104];
+	setp.leu.f64 	%p45, %rd23, 0d0000000000000000;
+	setp.leu.f64 	%p46, %rd90, 0d0000000000000000;
+	or.pred 	%p47, %p45, %p46;
+	abs.f32 	%r306, %r473;
+	setp.geu.f32 	%p48, %r306, 0f3F666666;
+	or.pred 	%p49, %p47, %p48;
+	@%p49 bra 	$L__BB0_40;
+// %bb.39:                              //   in Loop: Header=BB0_6 Depth=1
+	ld.global.b64 	%rd91, [%rd18+112];
+	fma.rn.f32 	%r321, %r481, 0f3F028F5C, %r480;
+	cvt.f64.f32 	%rd92, %r321;
+	cvt.f64.f32 	%rd93, %r482;
+	mul.f64 	%rd94, %rd91, %rd93;
+	mul.f64 	%rd95, %rd94, 0d401C000000000000;
+	cvt.rn.f32.f64 	%r308, %rd95;
+	// begin inline asm
+	sin.approx.f32 %r307,%r308;
+	// end inline asm
+	mul.f32 	%r322, %r307, 0f3DE147AE;
+	cvt.f64.f32 	%rd96, %r322;
+	fma.rn.f64 	%rd97, %rd90, %rd92, %rd96;
+	cvt.rn.f32.f64 	%r310, %rd97;
+	// begin inline asm
+	cvt.rmi.s32.f32 %r309,%r310;
+	// end inline asm
+	shr.u32 	%r323, %r309, 16;
+	xor.b32 	%r324, %r323, %r309;
+	mul.lo.s32 	%r325, %r324, 2146121005;
+	shr.u32 	%r326, %r325, 15;
+	xor.b32 	%r327, %r326, %r325;
+	mul.lo.s32 	%r328, %r327, -2073254261;
+	shr.u32 	%r329, %r328, 16;
+	xor.b32 	%r330, %r329, %r328;
+	cvt.rn.f32.s32 	%r331, %r309;
+	sub.f32 	%r332, %r310, %r331;
+	add.s32 	%r333, %r330, -1640531527;
+	shr.u32 	%r334, %r333, 16;
+	xor.b32 	%r335, %r334, %r333;
+	mul.lo.s32 	%r336, %r335, 2146121005;
+	shr.u32 	%r337, %r336, 15;
+	xor.b32 	%r338, %r337, %r336;
+	mul.lo.s32 	%r339, %r338, -2073254261;
+	shr.u32 	%r340, %r339, 16;
+	xor.b32 	%r341, %r340, %r339;
+	shr.u32 	%r342, %r341, 8;
+	cvt.rn.f32.u32 	%r343, %r342;
+	fma.rn.f32 	%r344, %r343, 0fB3800000, %r332;
+	div.rn.f32 	%r345, %r344, 0f3DCCCCCD;
+	mul.f32 	%r346, %r345, %r345;
+	mul.f32 	%r312, %r346, 0fBFB8AA3B;
+	// begin inline asm
+	ex2.approx.f32 %r311,%r312;
+	// end inline asm
+	add.s32 	%r347, %r341, -1640531527;
+	shr.u32 	%r348, %r347, 16;
+	xor.b32 	%r349, %r348, %r347;
+	mul.lo.s32 	%r350, %r349, 2146121005;
+	shr.u32 	%r351, %r350, 15;
+	xor.b32 	%r352, %r351, %r350;
+	mul.lo.s32 	%r353, %r352, -2073254261;
+	shr.u32 	%r354, %r353, 24;
+	shr.u32 	%r355, %r353, 8;
+	xor.b32 	%r356, %r354, %r355;
+	cvt.rn.f32.u32 	%r357, %r356;
+	fma.rn.f32 	%r358, %r357, 0f33800000, 0fBF000000;
+	mul.f32 	%r359, %r311, %r358;
+	mul.f32 	%r314, %r310, 0f40466666;
+	// begin inline asm
+	sin.approx.f32 %r313,%r314;
+	// end inline asm
+	mul.f32 	%r360, %r359, 0f41800000;
+	mul.hi.s32 	%r361, %r309, -1274330955;
+	add.s32 	%r362, %r361, %r309;
+	shr.u32 	%r363, %r362, 31;
+	shr.s32 	%r364, %r362, 6;
+	add.s32 	%r365, %r364, %r363;
+	mul.lo.s32 	%r366, %r365, 91;
+	sub.s32 	%r367, %r309, %r366;
+	cvt.rn.f64.s32 	%rd98, %r367;
+	fma.rn.f64 	%rd99, %rd94, 0d4008000000000000, %rd98;
+	cvt.rn.f32.f64 	%r316, %rd99;
+	// begin inline asm
+	sin.approx.f32 %r315,%r316;
+	// end inline asm
+	fma.rn.f32 	%r368, %r315, %r360, %r313;
+	cvt.f64.f32 	%rd100, %r368;
+	mul.f64 	%rd101, %rd23, %rd100;
+	cvt.rn.f32.f64 	%r369, %rd101;
+	neg.f32 	%r370, %r472;
+	mul.f32 	%r371, %r471, %r471;
+	fma.rn.f32 	%r372, %r472, %r472, %r371;
+	add.f32 	%r318, %r372, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r317,%r318;
+	// end inline asm
+	rcp.rn.f32 	%r373, %r317;
+	mul.f32 	%r374, %r373, %r370;
+	mul.f32 	%r375, %r471, %r373;
+	mul.f32 	%r376, %r373, 0f00000000;
+	fma.rn.f32 	%r377, %r374, %r369, %r471;
+	fma.rn.f32 	%r378, %r375, %r369, %r472;
+	fma.rn.f32 	%r379, %r376, %r369, %r473;
+	mul.f32 	%r380, %r378, %r378;
+	fma.rn.f32 	%r381, %r377, %r377, %r380;
+	fma.rn.f32 	%r382, %r379, %r379, %r381;
+	add.f32 	%r320, %r382, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r319,%r320;
+	// end inline asm
+	rcp.rn.f32 	%r383, %r319;
+	mul.f32 	%r471, %r383, %r377;
+	mul.f32 	%r472, %r383, %r378;
+	mul.f32 	%r473, %r383, %r379;
+$L__BB0_40:                             //   in Loop: Header=BB0_6 Depth=1
+	@%p40 bra 	$L__BB0_42;
+// %bb.41:                              //   in Loop: Header=BB0_6 Depth=1
+	mad.lo.s64 	%rd104, %rd126, 176, %rd12;
+	ld.global.b64 	%rd105, [%rd104+128];
+	ld.global.b64 	%rd106, [%rd104+144];
+	cvt.rn.f32.f64 	%r395, %rd106;
+	neg.f32 	%r396, %r395;
+	ld.global.b64 	%rd107, [%rd104+152];
+	cvt.rn.f32.f64 	%r397, %rd107;
+	selp.f32 	%r398, 0f00000000, %r397, %p8;
+	selp.f32 	%r399, %r396, %r398, %p7;
+	cvt.f64.f32 	%rd108, %r399;
+	add.f64 	%rd109, %rd105, %rd108;
+	cvt.rn.f32.f64 	%r474, %rd109;
+$L__BB0_42:                             //   in Loop: Header=BB0_6 Depth=1
+	mul.f32 	%r384, %r477, %r472;
+	fma.rn.f32 	%r385, %r476, %r471, %r384;
+	fma.rn.f32 	%r386, %r478, %r473, %r385;
+	setp.gt.f32 	%p50, %r386, 0f00000000;
+	neg.f32 	%r387, %r471;
+	neg.f32 	%r388, %r472;
+	neg.f32 	%r389, %r473;
+	selp.f32 	%r22, %r387, %r471, %p50;
+	selp.f32 	%r23, %r388, %r472, %p50;
+	selp.f32 	%r24, %r389, %r473, %p50;
+	ld.global.b64 	%rd102, [%rd18+160];
+	setp.eq.b64 	%p51, %rd126, %rd102;
+	ld.global.b64 	%rd103, [%rd18+168];
+	selp.b64 	%rd24, %rd103, %rd102, %p51;
+	mul.f32 	%r390, %r477, %r23;
+	fma.rn.f32 	%r391, %r476, %r22, %r390;
+	fma.rn.f32 	%r392, %r478, %r24, %r391;
+	neg.f32 	%r393, %r392;
+	setp.gt.f32 	%p52, %r392, 0f00000000;
+	setp.lt.f32 	%p53, %r392, 0fBF800000;
+	selp.f32 	%r394, 0f3F800000, %r393, %p53;
+	selp.f32 	%r25, 0f00000000, %r394, %p52;
+	setp.eq.b64 	%p54, %rd24, 0;
+	mov.b32 	%r475, 0f3F800000;
+	@%p54 bra 	$L__BB0_44;
+// %bb.43:                              //   in Loop: Header=BB0_6 Depth=1
+	mad.lo.s64 	%rd110, %rd24, 176, %rd12;
+	ld.global.b64 	%rd111, [%rd110+128];
+	ld.global.b64 	%rd112, [%rd110+144];
+	cvt.rn.f32.f64 	%r400, %rd112;
+	neg.f32 	%r401, %r400;
+	ld.global.b64 	%rd113, [%rd110+152];
+	cvt.rn.f32.f64 	%r402, %rd113;
+	selp.f32 	%r403, 0f00000000, %r402, %p8;
+	selp.f32 	%r404, %r401, %r403, %p7;
+	cvt.f64.f32 	%rd114, %r404;
+	add.f64 	%rd115, %rd111, %rd114;
+	cvt.rn.f32.f64 	%r475, %rd115;
+$L__BB0_44:                             //   in Loop: Header=BB0_6 Depth=1
+	div.rn.f32 	%r26, %r474, %r475;
+	mul.f32 	%r405, %r26, %r26;
+	neg.f32 	%r406, %r25;
+	fma.rn.f32 	%r407, %r406, %r25, 0f3F800000;
+	neg.f32 	%r408, %r407;
+	fma.rn.f32 	%r410, %r408, %r405, 0f3F800000;
+	setp.leu.f32 	%p55, %r410, 0f00000000;
+	@%p55 bra 	$L__BB0_47;
+// %bb.45:                              //   in Loop: Header=BB0_6 Depth=1
+	// begin inline asm
+	sqrt.rn.f32 %r409,%r410;
+	// end inline asm
+	neg.f32 	%r411, %r409;
+	fma.rn.f32 	%r27, %r25, %r26, %r411;
+	fma.rn.f32 	%r412, %r25, %r26, %r409;
+	div.rn.f32 	%r413, %r27, %r412;
+	neg.f32 	%r414, %r26;
+	fma.rn.f32 	%r415, %r414, %r409, %r25;
+	fma.rn.f32 	%r416, %r26, %r409, %r25;
+	div.rn.f32 	%r417, %r415, %r416;
+	mul.f32 	%r418, %r417, %r417;
+	fma.rn.f32 	%r419, %r413, %r413, %r418;
+	mul.f32 	%r420, %r419, 0f3F000000;
+	add.s32 	%r421, %r479, -1640531527;
+	shr.u32 	%r422, %r421, 16;
+	xor.b32 	%r423, %r422, %r421;
+	mul.lo.s32 	%r424, %r423, 2146121005;
+	shr.u32 	%r425, %r424, 15;
+	xor.b32 	%r426, %r425, %r424;
+	mul.lo.s32 	%r427, %r426, -2073254261;
+	shr.u32 	%r428, %r427, 16;
+	xor.b32 	%r479, %r428, %r427;
+	shr.u32 	%r429, %r479, 8;
+	cvt.rn.f32.u32 	%r430, %r429;
+	mul.f32 	%r431, %r430, 0f33800000;
+	setp.leu.f32 	%p56, %r431, %r420;
+	@%p56 bra 	$L__BB0_47;
+// %bb.46:                              //   in Loop: Header=BB0_6 Depth=1
+	mul.f32 	%r434, %r22, %r27;
+	mul.f32 	%r435, %r23, %r27;
+	mul.f32 	%r436, %r24, %r27;
+	fma.rn.f32 	%r437, %r476, %r26, %r434;
+	fma.rn.f32 	%r438, %r477, %r26, %r435;
+	fma.rn.f32 	%r439, %r478, %r26, %r436;
+	mul.f32 	%r440, %r438, %r438;
+	fma.rn.f32 	%r441, %r437, %r437, %r440;
+	fma.rn.f32 	%r442, %r439, %r439, %r441;
+	add.f32 	%r433, %r442, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r432,%r433;
+	// end inline asm
+	rcp.rn.f32 	%r443, %r432;
+	mul.f32 	%r476, %r437, %r443;
+	mul.f32 	%r477, %r438, %r443;
+	mul.f32 	%r478, %r439, %r443;
+	mov.b64 	%rd126, %rd24;
+	bra.uni 	$L__BB0_48;
+$L__BB0_49:
 	ret;
                                         // -- End function
 }
@@ -989,42 +891,42 @@ $L__BB0_54:
 	.reg .b64 	%SPL;
 	.reg .pred 	%p<5>;
 	.reg .b16 	%rs<2>;
-	.reg .b32 	%r<115>;
-	.reg .b64 	%rd<41>;
+	.reg .b32 	%r<120>;
+	.reg .b64 	%rd<54>;
 
 // %bb.0:
 	mov.b64 	%SPL, __local_depot1;
 	cvta.local.u64 	%SP, %SPL;
 	mov.b64 	%rd2, camera_param_0;
-	add.u64 	%rd12, %SP, 0;
+	add.u64 	%rd13, %SP, 0;
 	add.u64 	%rd1, %SPL, 0;
-	mov.b64 	%rd39, 0;
+	mov.b64 	%rd52, 0;
 $L__BB1_1:                              // =>This Inner Loop Header: Depth=1
-	add.s64 	%rd13, %rd2, %rd39;
-	ld.param.b8 	%rs1, [%rd13];
-	add.s64 	%rd14, %rd1, %rd39;
-	st.local.b8 	[%rd14], %rs1;
-	add.s64 	%rd39, %rd39, 1;
-	setp.lt.u64 	%p1, %rd39, 160;
+	add.s64 	%rd14, %rd2, %rd52;
+	ld.param.b8 	%rs1, [%rd14];
+	add.s64 	%rd15, %rd1, %rd52;
+	st.local.b8 	[%rd15], %rs1;
+	add.s64 	%rd52, %rd52, 1;
+	setp.lt.u64 	%p1, %rd52, 160;
 	@%p1 bra 	$L__BB1_1;
 // %bb.2:
-	add.u64 	%rd15, %SP, 160;
+	add.u64 	%rd16, %SP, 160;
 	add.u64 	%rd3, %SPL, 160;
-	add.u64 	%rd16, %SP, 164;
+	add.u64 	%rd17, %SP, 164;
 	add.u64 	%rd4, %SPL, 164;
-	add.u64 	%rd17, %SP, 168;
+	add.u64 	%rd18, %SP, 168;
 	add.u64 	%rd5, %SPL, 168;
-	add.u64 	%rd18, %SP, 172;
+	add.u64 	%rd19, %SP, 172;
 	add.u64 	%rd6, %SPL, 172;
-	add.u64 	%rd19, %SP, 184;
+	add.u64 	%rd20, %SP, 184;
 	add.u64 	%rd7, %SPL, 184;
-	add.u64 	%rd20, %SP, 196;
+	add.u64 	%rd21, %SP, 196;
 	add.u64 	%rd8, %SPL, 196;
-	add.u64 	%rd21, %SP, 208;
+	add.u64 	%rd22, %SP, 208;
 	add.u64 	%rd9, %SPL, 208;
-	add.u64 	%rd22, %SP, 220;
+	add.u64 	%rd23, %SP, 220;
 	add.u64 	%rd10, %SPL, 220;
-	add.u64 	%rd23, %SP, 232;
+	add.u64 	%rd24, %SP, 232;
 	add.u64 	%rd11, %SPL, 232;
 	mov.u32 	%r9, %ctaid.x;
 	mov.u32 	%r10, %ntid.x;
@@ -1035,113 +937,129 @@ $L__BB1_1:                              // =>This Inner Loop Header: Depth=1
 	setp.ge.u32 	%p2, %r1, %r12;
 	@%p2 bra 	$L__BB1_7;
 // %bb.3:
-	ld.local.b32 	%r15, [%rd1+88];
-	add.s32 	%r16, %r15, 99;
-	shr.u32 	%r17, %r16, 16;
-	xor.b32 	%r18, %r17, %r16;
-	mul.lo.s32 	%r19, %r18, 2146121005;
-	shr.u32 	%r20, %r19, 15;
-	xor.b32 	%r21, %r20, %r19;
-	mul.lo.s32 	%r22, %r21, -2073254261;
-	shr.u32 	%r23, %r22, 16;
-	xor.b32 	%r24, %r1, %r23;
-	xor.b32 	%r25, %r24, %r22;
-	shr.u32 	%r26, %r25, 16;
-	xor.b32 	%r27, %r26, %r25;
-	mul.lo.s32 	%r28, %r27, 2146121005;
-	shr.u32 	%r29, %r28, 15;
-	xor.b32 	%r30, %r29, %r28;
-	mul.lo.s32 	%r31, %r30, -2073254261;
-	shr.u32 	%r32, %r31, 16;
-	xor.b32 	%r33, %r32, %r31;
-	st.local.b32 	[%rd3], %r33;
-	ld.local.b64 	%rd24, [%rd1+120];
-	cvt.rn.f32.f64 	%r3, %rd24;
-	neg.f32 	%r34, %r3;
-	fma.rn.f32 	%r14, %r34, %r3, 0f3F800000;
-	// begin inline asm
-	sqrt.rn.f32 %r13,%r14;
-	// end inline asm
-	ld.local.b64 	%rd26, [%rd1+80];
-	setp.eq.b64 	%p3, %rd26, 0;
-	mov.b32 	%r114, 0f00000000;
-	mov.b32 	%r113, %r114;
-	mov.b32 	%r112, %r114;
+	ld.local.b32 	%r13, [%rd1+88];
+	add.s32 	%r14, %r13, 99;
+	shr.u32 	%r15, %r14, 16;
+	xor.b32 	%r16, %r15, %r14;
+	mul.lo.s32 	%r17, %r16, 2146121005;
+	shr.u32 	%r18, %r17, 15;
+	xor.b32 	%r19, %r18, %r17;
+	mul.lo.s32 	%r20, %r19, -2073254261;
+	shr.u32 	%r21, %r20, 16;
+	xor.b32 	%r22, %r1, %r21;
+	xor.b32 	%r23, %r22, %r20;
+	shr.u32 	%r24, %r23, 16;
+	xor.b32 	%r25, %r24, %r23;
+	mul.lo.s32 	%r26, %r25, 2146121005;
+	shr.u32 	%r27, %r26, 15;
+	xor.b32 	%r28, %r27, %r26;
+	mul.lo.s32 	%r29, %r28, -2073254261;
+	shr.u32 	%r30, %r29, 16;
+	xor.b32 	%r31, %r30, %r29;
+	st.local.b32 	[%rd3], %r31;
+	ld.local.b64 	%rd25, [%rd1+120];
+	cvta.to.global.u64 	%rd12, %rd25;
+	ld.local.b64 	%rd29, [%rd1+80];
+	setp.eq.b64 	%p3, %rd29, 0;
+	mov.b32 	%r119, 0f00000000;
+	mov.b32 	%r118, %r119;
+	mov.b32 	%r117, %r119;
 	@%p3 bra 	$L__BB1_6;
 // %bb.4:
-	mul.f32 	%r4, %r13, 0f41200000;
-	ld.local.b64 	%rd25, [%rd1+128];
-	cvt.rn.f32.f64 	%r35, %rd25;
-	fma.rn.f32 	%r5, %r3, 0f41200000, %r35;
-	div.u32 	%r36, %r1, %r2;
-	mul.lo.s32 	%r37, %r36, %r2;
-	sub.s32 	%r38, %r1, %r37;
-	cvt.rn.f32.u32 	%r6, %r38;
+	ld.global.b64 	%rd26, [%rd12];
+	ld.global.b64 	%rd27, [%rd12+8];
+	ld.global.b64 	%rd28, [%rd12+16];
+	cvt.rn.f32.f64 	%r3, %rd26;
+	cvt.rn.f32.f64 	%r4, %rd27;
+	cvt.rn.f32.f64 	%r5, %rd28;
+	div.u32 	%r32, %r1, %r2;
+	mul.lo.s32 	%r33, %r32, %r2;
+	sub.s32 	%r34, %r1, %r33;
+	cvt.rn.f32.u32 	%r6, %r34;
 	cvt.rn.f32.u32 	%r7, %r2;
-	cvt.rn.f32.u32 	%r8, %r36;
-	mov.b32 	%r112, 0f00000000;
-	mov.b64 	%rd40, 0;
-	neg.f32 	%r75, %r13;
-	mov.b32 	%r113, %r112;
-	mov.b32 	%r114, %r112;
+	cvt.rn.f32.u32 	%r8, %r32;
+	mov.b32 	%r117, 0f00000000;
+	mov.b64 	%rd53, 0;
+	mov.b32 	%r118, %r117;
+	mov.b32 	%r119, %r117;
 $L__BB1_5:                              // =>This Inner Loop Header: Depth=1
-	ld.local.b32 	%r41, [%rd3];
-	add.s32 	%r42, %r41, -1640531527;
-	shr.u32 	%r43, %r42, 16;
-	xor.b32 	%r44, %r43, %r42;
-	mul.lo.s32 	%r45, %r44, 2146121005;
-	shr.u32 	%r46, %r45, 15;
-	xor.b32 	%r47, %r46, %r45;
-	mul.lo.s32 	%r48, %r47, -2073254261;
-	shr.u32 	%r49, %r48, 16;
-	xor.b32 	%r50, %r49, %r48;
-	shr.u32 	%r51, %r50, 8;
-	cvt.rn.f32.u32 	%r52, %r51;
-	fma.rn.f32 	%r53, %r52, 0f33800000, %r6;
-	div.rn.f32 	%r54, %r53, %r7;
-	add.f32 	%r55, %r54, 0fBEED9168;
-	mul.f32 	%r56, %r55, 0f44248000;
-	ld.local.b64 	%rd27, [%rd1+136];
-	cvt.rn.f32.f64 	%r57, %rd27;
-	div.rn.f32 	%r58, %r56, %r57;
-	add.s32 	%r59, %r50, -1640531527;
+	ld.local.b32 	%r37, [%rd3];
+	add.s32 	%r38, %r37, -1640531527;
+	shr.u32 	%r39, %r38, 16;
+	xor.b32 	%r40, %r39, %r38;
+	mul.lo.s32 	%r41, %r40, 2146121005;
+	shr.u32 	%r42, %r41, 15;
+	xor.b32 	%r43, %r42, %r41;
+	mul.lo.s32 	%r44, %r43, -2073254261;
+	shr.u32 	%r45, %r44, 16;
+	xor.b32 	%r46, %r45, %r44;
+	shr.u32 	%r47, %r46, 8;
+	cvt.rn.f32.u32 	%r48, %r47;
+	fma.rn.f32 	%r49, %r48, 0f33800000, %r6;
+	div.rn.f32 	%r50, %r49, %r7;
+	ld.global.b64 	%rd30, [%rd12+200];
+	cvt.rn.f32.f64 	%r51, %rd30;
+	sub.f32 	%r52, %r50, %r51;
+	add.s32 	%r53, %r46, -1640531527;
+	shr.u32 	%r54, %r53, 16;
+	xor.b32 	%r55, %r54, %r53;
+	mul.lo.s32 	%r56, %r55, 2146121005;
+	shr.u32 	%r57, %r56, 15;
+	xor.b32 	%r58, %r57, %r56;
+	mul.lo.s32 	%r59, %r58, -2073254261;
 	shr.u32 	%r60, %r59, 16;
 	xor.b32 	%r61, %r60, %r59;
-	mul.lo.s32 	%r62, %r61, 2146121005;
-	shr.u32 	%r63, %r62, 15;
-	xor.b32 	%r64, %r63, %r62;
-	mul.lo.s32 	%r65, %r64, -2073254261;
-	shr.u32 	%r66, %r65, 16;
-	xor.b32 	%r67, %r66, %r65;
-	st.local.b32 	[%rd3], %r67;
-	shr.u32 	%r68, %r67, 8;
-	cvt.rn.f32.u32 	%r69, %r68;
-	fma.rn.f32 	%r70, %r69, 0f33800000, %r8;
-	div.rn.f32 	%r71, %r70, %r7;
-	add.f32 	%r72, %r71, 0fBEB33333;
-	mul.f32 	%r73, %r72, 0f44248000;
-	div.rn.f32 	%r74, %r73, %r57;
-	fma.rn.f32 	%r76, %r74, %r3, %r75;
-	fma.rn.f32 	%r77, %r75, %r74, %r34;
-	mul.f32 	%r78, %r76, %r76;
-	fma.rn.f32 	%r79, %r58, %r58, %r78;
-	fma.rn.f32 	%r80, %r77, %r77, %r79;
-	add.f32 	%r40, %r80, 0f0DA24260;
+	st.local.b32 	[%rd3], %r61;
+	shr.u32 	%r62, %r61, 8;
+	cvt.rn.f32.u32 	%r63, %r62;
+	fma.rn.f32 	%r64, %r63, 0f33800000, %r8;
+	div.rn.f32 	%r65, %r64, %r7;
+	ld.global.b64 	%rd31, [%rd12+208];
+	cvt.rn.f32.f64 	%r66, %rd31;
+	sub.f32 	%r67, %r65, %r66;
+	ld.global.b64 	%rd32, [%rd12+24];
+	ld.global.b64 	%rd33, [%rd12+32];
+	ld.global.b64 	%rd34, [%rd12+40];
+	cvt.rn.f32.f64 	%r68, %rd32;
+	cvt.rn.f32.f64 	%r69, %rd33;
+	cvt.rn.f32.f64 	%r70, %rd34;
+	ld.global.b64 	%rd35, [%rd12+48];
+	ld.global.b64 	%rd36, [%rd12+56];
+	ld.global.b64 	%rd37, [%rd12+64];
+	cvt.rn.f32.f64 	%r71, %rd35;
+	cvt.rn.f32.f64 	%r72, %rd36;
+	cvt.rn.f32.f64 	%r73, %rd37;
+	fma.rn.f32 	%r74, %r52, %r71, %r68;
+	fma.rn.f32 	%r75, %r52, %r72, %r69;
+	fma.rn.f32 	%r76, %r52, %r73, %r70;
+	ld.global.b64 	%rd38, [%rd12+72];
+	ld.global.b64 	%rd39, [%rd12+80];
+	ld.global.b64 	%rd40, [%rd12+88];
+	cvt.rn.f32.f64 	%r77, %rd38;
+	cvt.rn.f32.f64 	%r78, %rd39;
+	cvt.rn.f32.f64 	%r79, %rd40;
+	fma.rn.f32 	%r80, %r67, %r77, %r74;
+	fma.rn.f32 	%r81, %r67, %r78, %r75;
+	fma.rn.f32 	%r82, %r67, %r79, %r76;
+	mul.f32 	%r83, %r81, %r81;
+	fma.rn.f32 	%r84, %r80, %r80, %r83;
+	fma.rn.f32 	%r85, %r82, %r82, %r84;
+	add.f32 	%r36, %r85, 0f0DA24260;
 	// begin inline asm
-	sqrt.rn.f32 %r39,%r40;
+	sqrt.rn.f32 %r35,%r36;
 	// end inline asm
-	rcp.rn.f32 	%r81, %r39;
-	mul.f32 	%r82, %r81, %r58;
-	mul.f32 	%r83, %r81, %r76;
-	mul.f32 	%r84, %r81, %r77;
-	st.local.b32 	[%rd4], %r67;
-	st.local.b32 	[%rd5], %r67;
-	st.local.b32 	[%rd6], 0;
+	rcp.rn.f32 	%r86, %r35;
+	mul.f32 	%r87, %r86, %r80;
+	mul.f32 	%r88, %r86, %r81;
+	mul.f32 	%r89, %r86, %r82;
+	st.local.b32 	[%rd4], %r61;
+	st.local.b32 	[%rd5], %r61;
+	st.local.b32 	[%rd6], %r3;
 	st.local.b32 	[%rd6+4], %r4;
 	st.local.b32 	[%rd6+8], %r5;
-	st.local.b32 	[%rd7], %r82;
-	st.local.b32 	[%rd7+4], %r83;
-	st.local.b32 	[%rd7+8], %r84;
+	st.local.b32 	[%rd7], %r87;
+	st.local.b32 	[%rd7+4], %r88;
+	st.local.b32 	[%rd7+8], %r89;
 	{ // callseq 0, 0
 	.param .b64 	param0;
 	.param .align 4 .b8 	param1[12];
@@ -1149,33 +1067,33 @@ $L__BB1_5:                              // =>This Inner Loop Header: Depth=1
 	.param .b32 	param3;
 	.param .b64 	param4;
 	.param .b32 	retval0;
-	st.param.b64 	[param4], %rd16;
-	cvta.to.local.u64 	%rd28, %rd19;
-	ld.local.b32 	%r85, [%rd28+8];
-	st.param.b32 	[param2+8], %r85;
-	ld.local.b32 	%r86, [%rd28+4];
-	st.param.b32 	[param2+4], %r86;
-	ld.local.b32 	%r87, [%rd28];
-	st.param.b32 	[param2], %r87;
-	cvta.to.local.u64 	%rd29, %rd18;
-	ld.local.b32 	%r88, [%rd29+8];
-	st.param.b32 	[param1+8], %r88;
-	ld.local.b32 	%r89, [%rd29+4];
-	st.param.b32 	[param1+4], %r89;
-	ld.local.b32 	%r90, [%rd29];
-	st.param.b32 	[param1], %r90;
-	st.param.b64 	[param0], %rd12;
+	st.param.b64 	[param4], %rd17;
+	cvta.to.local.u64 	%rd41, %rd20;
+	ld.local.b32 	%r90, [%rd41+8];
+	st.param.b32 	[param2+8], %r90;
+	ld.local.b32 	%r91, [%rd41+4];
+	st.param.b32 	[param2+4], %r91;
+	ld.local.b32 	%r92, [%rd41];
+	st.param.b32 	[param2], %r92;
+	cvta.to.local.u64 	%rd42, %rd19;
+	ld.local.b32 	%r93, [%rd42+8];
+	st.param.b32 	[param1+8], %r93;
+	ld.local.b32 	%r94, [%rd42+4];
+	st.param.b32 	[param1+4], %r94;
+	ld.local.b32 	%r95, [%rd42];
+	st.param.b32 	[param1], %r95;
+	st.param.b64 	[param0], %rd13;
 	st.param.b32 	[param3], 0;
 	call.uni (retval0), _Z4pathRK5Scene1VS2_iRj, (param0, param1, param2, param3, param4);
-	ld.param.b32 	%r91, [retval0];
+	ld.param.b32 	%r96, [retval0];
 	} // callseq 0
-	add.f32 	%r112, %r112, %r91;
-	st.local.b32 	[%rd8], 0;
+	add.f32 	%r117, %r117, %r96;
+	st.local.b32 	[%rd8], %r3;
 	st.local.b32 	[%rd8+4], %r4;
 	st.local.b32 	[%rd8+8], %r5;
-	st.local.b32 	[%rd9], %r82;
-	st.local.b32 	[%rd9+4], %r83;
-	st.local.b32 	[%rd9+8], %r84;
+	st.local.b32 	[%rd9], %r87;
+	st.local.b32 	[%rd9+4], %r88;
+	st.local.b32 	[%rd9+8], %r89;
 	{ // callseq 1, 0
 	.param .b64 	param0;
 	.param .align 4 .b8 	param1[12];
@@ -1183,33 +1101,33 @@ $L__BB1_5:                              // =>This Inner Loop Header: Depth=1
 	.param .b32 	param3;
 	.param .b64 	param4;
 	.param .b32 	retval0;
-	st.param.b64 	[param4], %rd17;
-	cvta.to.local.u64 	%rd30, %rd21;
-	ld.local.b32 	%r92, [%rd30+8];
-	st.param.b32 	[param2+8], %r92;
-	ld.local.b32 	%r93, [%rd30+4];
-	st.param.b32 	[param2+4], %r93;
-	ld.local.b32 	%r94, [%rd30];
-	st.param.b32 	[param2], %r94;
-	cvta.to.local.u64 	%rd31, %rd20;
-	ld.local.b32 	%r95, [%rd31+8];
-	st.param.b32 	[param1+8], %r95;
-	ld.local.b32 	%r96, [%rd31+4];
-	st.param.b32 	[param1+4], %r96;
-	ld.local.b32 	%r97, [%rd31];
-	st.param.b32 	[param1], %r97;
-	st.param.b64 	[param0], %rd12;
+	st.param.b64 	[param4], %rd18;
+	cvta.to.local.u64 	%rd43, %rd22;
+	ld.local.b32 	%r97, [%rd43+8];
+	st.param.b32 	[param2+8], %r97;
+	ld.local.b32 	%r98, [%rd43+4];
+	st.param.b32 	[param2+4], %r98;
+	ld.local.b32 	%r99, [%rd43];
+	st.param.b32 	[param2], %r99;
+	cvta.to.local.u64 	%rd44, %rd21;
+	ld.local.b32 	%r100, [%rd44+8];
+	st.param.b32 	[param1+8], %r100;
+	ld.local.b32 	%r101, [%rd44+4];
+	st.param.b32 	[param1+4], %r101;
+	ld.local.b32 	%r102, [%rd44];
+	st.param.b32 	[param1], %r102;
+	st.param.b64 	[param0], %rd13;
 	st.param.b32 	[param3], 1;
 	call.uni (retval0), _Z4pathRK5Scene1VS2_iRj, (param0, param1, param2, param3, param4);
-	ld.param.b32 	%r98, [retval0];
+	ld.param.b32 	%r103, [retval0];
 	} // callseq 1
-	add.f32 	%r113, %r113, %r98;
-	st.local.b32 	[%rd10], 0;
+	add.f32 	%r118, %r118, %r103;
+	st.local.b32 	[%rd10], %r3;
 	st.local.b32 	[%rd10+4], %r4;
 	st.local.b32 	[%rd10+8], %r5;
-	st.local.b32 	[%rd11], %r82;
-	st.local.b32 	[%rd11+4], %r83;
-	st.local.b32 	[%rd11+8], %r84;
+	st.local.b32 	[%rd11], %r87;
+	st.local.b32 	[%rd11+4], %r88;
+	st.local.b32 	[%rd11+8], %r89;
 	{ // callseq 2, 0
 	.param .b64 	param0;
 	.param .align 4 .b8 	param1[12];
@@ -1217,45 +1135,45 @@ $L__BB1_5:                              // =>This Inner Loop Header: Depth=1
 	.param .b32 	param3;
 	.param .b64 	param4;
 	.param .b32 	retval0;
-	st.param.b64 	[param4], %rd15;
-	cvta.to.local.u64 	%rd32, %rd23;
-	ld.local.b32 	%r99, [%rd32+8];
-	st.param.b32 	[param2+8], %r99;
-	ld.local.b32 	%r100, [%rd32+4];
-	st.param.b32 	[param2+4], %r100;
-	ld.local.b32 	%r101, [%rd32];
-	st.param.b32 	[param2], %r101;
-	cvta.to.local.u64 	%rd33, %rd22;
-	ld.local.b32 	%r102, [%rd33+8];
-	st.param.b32 	[param1+8], %r102;
-	ld.local.b32 	%r103, [%rd33+4];
-	st.param.b32 	[param1+4], %r103;
-	ld.local.b32 	%r104, [%rd33];
-	st.param.b32 	[param1], %r104;
-	st.param.b64 	[param0], %rd12;
+	st.param.b64 	[param4], %rd16;
+	cvta.to.local.u64 	%rd45, %rd24;
+	ld.local.b32 	%r104, [%rd45+8];
+	st.param.b32 	[param2+8], %r104;
+	ld.local.b32 	%r105, [%rd45+4];
+	st.param.b32 	[param2+4], %r105;
+	ld.local.b32 	%r106, [%rd45];
+	st.param.b32 	[param2], %r106;
+	cvta.to.local.u64 	%rd46, %rd23;
+	ld.local.b32 	%r107, [%rd46+8];
+	st.param.b32 	[param1+8], %r107;
+	ld.local.b32 	%r108, [%rd46+4];
+	st.param.b32 	[param1+4], %r108;
+	ld.local.b32 	%r109, [%rd46];
+	st.param.b32 	[param1], %r109;
+	st.param.b64 	[param0], %rd13;
 	st.param.b32 	[param3], 2;
 	call.uni (retval0), _Z4pathRK5Scene1VS2_iRj, (param0, param1, param2, param3, param4);
-	ld.param.b32 	%r105, [retval0];
+	ld.param.b32 	%r110, [retval0];
 	} // callseq 2
-	add.f32 	%r114, %r114, %r105;
-	ld.local.b64 	%rd34, [%rd1+80];
-	add.s64 	%rd40, %rd40, 1;
-	setp.gt.u64 	%p4, %rd34, %rd40;
+	add.f32 	%r119, %r119, %r110;
+	ld.local.b64 	%rd47, [%rd1+80];
+	add.s64 	%rd53, %rd53, 1;
+	setp.gt.u64 	%p4, %rd47, %rd53;
 	@%p4 bra 	$L__BB1_5;
 $L__BB1_6:
-	ld.local.b64 	%rd35, [%rd1+16];
-	cvta.to.global.u64 	%rd36, %rd35;
-	mul.wide.u32 	%rd37, %r1, 12;
-	add.s64 	%rd38, %rd36, %rd37;
-	ld.global.b32 	%r106, [%rd38];
-	ld.global.b32 	%r107, [%rd38+4];
-	ld.global.b32 	%r108, [%rd38+8];
-	add.f32 	%r109, %r112, %r106;
-	add.f32 	%r110, %r113, %r107;
-	add.f32 	%r111, %r114, %r108;
-	st.global.b32 	[%rd38], %r109;
-	st.global.b32 	[%rd38+4], %r110;
-	st.global.b32 	[%rd38+8], %r111;
+	ld.local.b64 	%rd48, [%rd1+16];
+	cvta.to.global.u64 	%rd49, %rd48;
+	mul.wide.u32 	%rd50, %r1, 12;
+	add.s64 	%rd51, %rd49, %rd50;
+	ld.global.b32 	%r111, [%rd51];
+	ld.global.b32 	%r112, [%rd51+4];
+	ld.global.b32 	%r113, [%rd51+8];
+	add.f32 	%r114, %r117, %r111;
+	add.f32 	%r115, %r118, %r112;
+	add.f32 	%r116, %r119, %r113;
+	st.global.b32 	[%rd51], %r114;
+	st.global.b32 	[%rd51+4], %r115;
+	st.global.b32 	[%rd51+8], %r116;
 $L__BB1_7:
 	ret;
                                         // -- End function
@@ -1269,1436 +1187,1412 @@ $L__BB1_7:
 	.param .b64 _Z4pathRK5Scene1VS2_iRj_param_4
 )                                       // @_Z4pathRK5Scene1VS2_iRj
 {
-	.reg .pred 	%p<177>;
-	.reg .b32 	%r<843>;
-	.reg .b64 	%rd<44>;
+	.reg .pred 	%p<126>;
+	.reg .b32 	%r<715>;
+	.reg .b64 	%rd<201>;
 
 // %bb.0:
-	ld.param.b64 	%rd4, [_Z4pathRK5Scene1VS2_iRj_param_4];
-	ld.param.b64 	%rd3, [_Z4pathRK5Scene1VS2_iRj_param_0];
-	ld.param.b32 	%r839, [_Z4pathRK5Scene1VS2_iRj_param_1];
-	ld.param.s32 	%rd1, [_Z4pathRK5Scene1VS2_iRj_param_3];
-	setp.eq.b64 	%p1, %rd1, 0;
-	setp.eq.b64 	%p2, %rd1, 1;
-	ld.param.b32 	%r838, [_Z4pathRK5Scene1VS2_iRj_param_2];
-	selp.f32 	%r63, 0f3EF0A3D7, 0f3F27AE14, %p2;
-	selp.f32 	%r1, 0f3EB33333, %r63, %p1;
-	selp.f32 	%r64, 0f3EA8F5C3, 0f3E19999A, %p2;
-	selp.f32 	%r2, 0f3F0A3D71, %r64, %p1;
-	selp.f32 	%r65, 0f3C9BA5E3, 0f3C343958, %p2;
-	selp.f32 	%r3, 0f3D408312, %r65, %p1;
-	selp.f32 	%r66, 0f00000000, 0f3BE56042, %p2;
-	selp.f32 	%r4, 0fBBA3D70A, %r66, %p1;
-	selp.f32 	%r67, 0f00000000, 0f3B83126F, %p2;
-	selp.f32 	%r5, 0fBB449BA6, %r67, %p1;
-	selp.f32 	%r68, 0f3DA5E354, 0f3DCAC083, %p2;
-	selp.f32 	%r6, 0f3C9BA5E3, %r68, %p1;
-	selp.f32 	%r69, 0f3DB22D0E, 0f3DEB851F, %p2;
-	selp.f32 	%r7, 0f3D75C28F, %r69, %p1;
-	selp.f32 	%r70, 0f3EDA1CAC, 0f3ED60419, %p2;
-	selp.f32 	%r8, 0f3EC41893, %r70, %p1;
-	selp.f32 	%r71, 0f3DDF3B64, 0f3E48B439, %p2;
-	selp.f32 	%r9, 0f3D072B02, %r71, %p1;
-	selp.f32 	%r72, 0f3D810625, 0f3DD2F1AA, %p2;
-	selp.f32 	%r10, 0f00000000, %r72, %p1;
-	selp.f32 	%r11, 0f3B03126F, 0f3C03126F, %p1;
-	selp.f32 	%r73, 0f3F170A3D, 0f3F3D70A4, %p2;
-	selp.f32 	%r12, 0f3EF5C28F, %r73, %p1;
-	selp.f32 	%r74, 0f3F570A3D, 0f3F7BE76D, %p2;
-	selp.f32 	%r13, 0f3F3AE148, %r74, %p1;
-	ld.param.b32 	%r837, [_Z4pathRK5Scene1VS2_iRj_param_1+4];
-	ld.param.b32 	%r836, [_Z4pathRK5Scene1VS2_iRj_param_1+8];
-	ld.param.b32 	%r835, [_Z4pathRK5Scene1VS2_iRj_param_2+4];
-	ld.param.b32 	%r834, [_Z4pathRK5Scene1VS2_iRj_param_2+8];
-	mov.b32 	%r62, 0;
-	mov.b32 	%r841, 0f3F800000;
-                                        // implicit-def: %r810
-	mov.b32 	%r811, %r62;
-	mov.b32 	%r840, %r62;
+	ld.param.b64 	%rd29, [_Z4pathRK5Scene1VS2_iRj_param_4];
+	ld.param.b32 	%r71, [_Z4pathRK5Scene1VS2_iRj_param_3];
+	ld.param.b64 	%rd28, [_Z4pathRK5Scene1VS2_iRj_param_0];
+	ld.param.b32 	%r712, [_Z4pathRK5Scene1VS2_iRj_param_1];
+	ld.param.b32 	%r4, [_Z4pathRK5Scene1VS2_iRj_param_2];
+	cvt.s64.s32 	%rd1, %r71;
+	ld.param.b32 	%r711, [_Z4pathRK5Scene1VS2_iRj_param_1+4];
+	ld.param.b32 	%r710, [_Z4pathRK5Scene1VS2_iRj_param_1+8];
+	ld.param.b32 	%r2, [_Z4pathRK5Scene1VS2_iRj_param_2+4];
+	ld.param.b32 	%r1, [_Z4pathRK5Scene1VS2_iRj_param_2+8];
+	mov.b64 	%rd2, 0;
+	mov.b32 	%r675, 0;
+	mov.b32 	%r713, 0f3F800000;
+	setp.eq.b32 	%p116, %r71, 1;
+	setp.eq.b32 	%p117, %r71, 0;
+	shl.b64 	%rd121, %rd1, 2;
+                                        // implicit-def: %r3
 $L__BB2_2:                              // =>This Loop Header: Depth=1
-                                        //     Child Loop BB2_9 Depth 2
-                                        //     Child Loop BB2_37 Depth 2
-	setp.gt.f32 	%p3, %r836, 0f3FF374BC;
-	setp.ge.f32 	%p4, %r834, 0f00000000;
-	and.pred 	%p5, %p3, %p4;
-	mov.b32 	%r818, 0f00000000;
-	mov.b32 	%r817, 0f42C80000;
-	mov.b32 	%r819, %r818;
-	mov.b32 	%r820, %r818;
-	mov.b32 	%r821, %r62;
-	mov.b32 	%r822, %r62;
-	@%p5 bra 	$L__BB2_27;
+                                        //     Child Loop BB2_13 Depth 2
+                                        //       Child Loop BB2_17 Depth 3
+                                        //     Child Loop BB2_54 Depth 2
+                                        //       Child Loop BB2_72 Depth 3
+                                        //         Child Loop BB2_76 Depth 4
+                                        //     Child Loop BB2_27 Depth 2
+	abs.f32 	%r72, %r4;
+	setp.leu.f32 	%p1, %r72, 0f1FEC1E4A;
+	@%p1 bra 	$L__BB2_4;
 // %bb.3:                               //   in Loop: Header=BB2_2 Depth=1
-	setp.lt.f32 	%p6, %r836, 0f3B03126F;
-	setp.le.f32 	%p7, %r834, 0f00000000;
-	and.pred 	%p8, %p6, %p7;
-	mov.b32 	%r819, %r818;
-	mov.b32 	%r820, %r818;
-	mov.b32 	%r821, %r62;
-	mov.b32 	%r822, %r62;
-	@%p8 bra 	$L__BB2_27;
-	bra.uni 	$L__BB2_4;
-$L__BB2_27:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.ne.b32 	%p54, %r822, 0;
-	@%p54 bra 	$L__BB2_60;
-	bra.uni 	$L__BB2_28;
-$L__BB2_60:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.ne.b32 	%p55, %r811, 0;
-	setp.ne.b32 	%p56, %r822, 1;
-	or.pred 	%p57, %p55, %p56;
-	mov.b32 	%r842, %r810;
-	@%p57 bra 	$L__BB2_65;
-// %bb.61:                              //   in Loop: Header=BB2_2 Depth=1
-	fma.rn.f32 	%r135, %r834, %r817, %r836;
-	add.f32 	%r136, %r135, 0fBFD9BA5E;
-	mul.f32 	%r137, %r136, 0f41A80000;
-	setp.lt.f32 	%p58, %r137, 0f00000000;
-	setp.gt.f32 	%p59, %r137, 0f3F800000;
-	selp.f32 	%r138, 0f3F800000, %r137, %p59;
-	selp.f32 	%r139, 0f00000000, %r138, %p58;
-	mul.f32 	%r140, %r139, %r139;
-	fma.rn.f32 	%r141, %r139, 0fC0000000, 0f40400000;
-	mul.f32 	%r50, %r140, %r141;
-	add.f32 	%r142, %r818, 0fBE2E147B;
-	div.rn.f32 	%r143, %r142, 0f3EC28F5C;
-	mul.f32 	%r144, %r143, %r143;
-	mul.f32 	%r134, %r144, 0fBFB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r133,%r134;
-	// end inline asm
-	setp.leu.f32 	%p60, %r50, 0f00000000;
-	mov.pred 	%p175, -1;
-	mov.b32 	%r842, %r810;
-	@%p60 bra 	$L__BB2_64;
-// %bb.62:                              //   in Loop: Header=BB2_2 Depth=1
-	ld.b32 	%r145, [%rd4];
-	add.s32 	%r146, %r145, -1640531527;
-	shr.u32 	%r147, %r146, 16;
-	xor.b32 	%r148, %r147, %r146;
-	mul.lo.s32 	%r149, %r148, 2146121005;
-	shr.u32 	%r150, %r149, 15;
-	xor.b32 	%r151, %r150, %r149;
-	mul.lo.s32 	%r152, %r151, -2073254261;
-	shr.u32 	%r153, %r152, 16;
-	xor.b32 	%r154, %r153, %r152;
-	st.b32 	[%rd4], %r154;
-	shr.u32 	%r155, %r154, 8;
-	cvt.rn.f32.u32 	%r156, %r155;
-	mul.f32 	%r157, %r156, 0f33800000;
-	fma.rn.f32 	%r158, %r133, 0f3EC28F5C, 0f3E75C28F;
-	mul.f32 	%r159, %r50, %r158;
-	setp.geu.f32 	%p61, %r157, %r159;
-	mov.b32 	%r842, %r810;
-	@%p61 bra 	$L__BB2_64;
-// %bb.63:                              //   in Loop: Header=BB2_2 Depth=1
-	fma.rn.f32 	%r842, %r133, 0f3EF5C28F, %r1;
-	mov.pred 	%p175, 0;
-$L__BB2_64:                             //   in Loop: Header=BB2_2 Depth=1
-	mov.pred 	%p176, 0;
-	not.pred 	%p62, %p175;
-	@%p62 bra 	$L__BB2_85;
-$L__BB2_65:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.eq.b32 	%p63, %r840, 0;
-	mov.b32 	%r831, 0f3F800000;
-	@%p63 bra 	$L__BB2_67;
-// %bb.66:                              //   in Loop: Header=BB2_2 Depth=1
-	setp.eq.b32 	%p64, %r840, 1;
-	selp.f32 	%r160, %r2, %r3, %p64;
-	mul.f32 	%r161, %r160, %r817;
-	mul.f32 	%r162, %r161, 0fBFB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r831,%r162;
-	// end inline asm
-$L__BB2_67:                             //   in Loop: Header=BB2_2 Depth=1
-	fma.rn.f32 	%r836, %r834, %r817, %r836;
-	fma.rn.f32 	%r839, %r838, %r817, %r839;
-	fma.rn.f32 	%r837, %r835, %r817, %r837;
-	setp.eq.b32 	%p65, %r822, 3;
-	abs.f32 	%r163, %r820;
-	setp.geu.f32 	%p66, %r163, 0f3F3851EC;
-	or.pred 	%p67, %p65, %p66;
-	@%p67 bra 	$L__BB2_73;
-// %bb.68:                              //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r184, %r837, 0f44154000;
-	fma.rn.f32 	%r185, %r839, 0f43EB8000, %r184;
-	fma.rn.f32 	%r165, %r836, 0f3F59999A, %r185;
-	// begin inline asm
-	sin.approx.f32 %r164,%r165;
-	// end inline asm
-	mul.f32 	%r186, %r837, 0f43E98000;
-	fma.rn.f32 	%r187, %r839, 0f444FC000, %r186;
-	fma.rn.f32 	%r167, %r836, 0fBF7851EC, %r187;
-	// begin inline asm
-	sin.approx.f32 %r166,%r167;
-	// end inline asm
-	fma.rn.f32 	%r188, %r166, 0f3F266666, %r164;
-	mul.f32 	%r189, %r837, %r837;
-	fma.rn.f32 	%r169, %r839, %r839, %r189;
-	// begin inline asm
-	sqrt.rn.f32 %r168,%r169;
-	// end inline asm
-	setp.lt.f32 	%p68, %r837, 0f00000000;
-	neg.f32 	%r190, %r837;
-	selp.f32 	%r191, %r190, %r837, %p68;
-	add.f32 	%r192, %r191, %r168;
-	add.f32 	%r193, %r192, 0f38D1B717;
-	div.rn.f32 	%r51, %r839, %r193;
-	mul.f32 	%r194, %r51, 0f432C0000;
-	mul.f32 	%r195, %r51, 0f40C00000;
-	fma.rn.f32 	%r171, %r836, 0f40E00000, %r195;
-	// begin inline asm
-	sin.approx.f32 %r170,%r171;
-	// end inline asm
-	fma.rn.f32 	%r196, %r170, 0f3DD91687, %r194;
-	mul.f32 	%r173, %r51, 0f41B80000;
-	// begin inline asm
-	sin.approx.f32 %r172,%r173;
-	// end inline asm
-	fma.rn.f32 	%r175, %r172, 0f3EB851EC, %r196;
-	// begin inline asm
-	cvt.rmi.s32.f32 %r174,%r175;
-	// end inline asm
-	shr.u32 	%r197, %r174, 16;
-	xor.b32 	%r198, %r197, %r174;
-	mul.lo.s32 	%r199, %r198, 2146121005;
-	shr.u32 	%r200, %r199, 15;
-	xor.b32 	%r201, %r200, %r199;
-	mul.lo.s32 	%r202, %r201, -2073254261;
-	shr.u32 	%r203, %r202, 16;
-	xor.b32 	%r204, %r203, %r202;
-	cvt.rn.f32.s32 	%r205, %r174;
-	sub.f32 	%r206, %r175, %r205;
-	add.s32 	%r207, %r204, -1640531527;
-	shr.u32 	%r208, %r207, 16;
-	xor.b32 	%r209, %r208, %r207;
-	mul.lo.s32 	%r210, %r209, 2146121005;
-	shr.u32 	%r211, %r210, 15;
-	xor.b32 	%r212, %r211, %r210;
-	mul.lo.s32 	%r213, %r212, -2073254261;
-	shr.u32 	%r214, %r213, 16;
-	xor.b32 	%r215, %r214, %r213;
-	shr.u32 	%r216, %r215, 8;
-	cvt.rn.f32.u32 	%r217, %r216;
-	fma.rn.f32 	%r218, %r217, 0fB3800000, %r206;
-	div.rn.f32 	%r219, %r218, 0f3DEB851F;
-	mul.f32 	%r220, %r219, %r219;
-	mul.f32 	%r177, %r220, 0fBFB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r176,%r177;
-	// end inline asm
-	add.s32 	%r221, %r215, -1640531527;
-	shr.u32 	%r222, %r221, 16;
-	xor.b32 	%r223, %r222, %r221;
-	mul.lo.s32 	%r224, %r223, 2146121005;
-	shr.u32 	%r225, %r224, 15;
-	xor.b32 	%r226, %r225, %r224;
-	mul.lo.s32 	%r227, %r226, -2073254261;
-	shr.u32 	%r228, %r227, 16;
-	xor.b32 	%r229, %r228, %r227;
-	shr.u32 	%r230, %r229, 8;
-	cvt.rn.f32.u32 	%r231, %r230;
-	fma.rn.f32 	%r232, %r231, 0f33800000, 0fBF000000;
-	mul.f32 	%r233, %r176, %r232;
-	mul.hi.u32 	%r234, %r229, 815661445;
-	shr.u32 	%r235, %r234, 6;
-	mul.lo.s32 	%r236, %r235, 337;
-	sub.s32 	%r237, %r229, %r236;
-	cvt.rn.f32.u32 	%r238, %r237;
-	fma.rn.f32 	%r179, %r836, 0f40800000, %r238;
-	// begin inline asm
-	sin.approx.f32 %r178,%r179;
-	// end inline asm
-	add.f32 	%r239, %r178, 0f3EE147AE;
-	mul.f32 	%r240, %r239, 0f3FA66666;
-	setp.lt.f32 	%p69, %r240, 0f00000000;
-	setp.gt.f32 	%p70, %r240, 0f3F800000;
-	selp.f32 	%r241, 0f3F800000, %r240, %p70;
-	selp.f32 	%r242, 0f00000000, %r241, %p69;
-	mul.f32 	%r243, %r242, %r242;
-	fma.rn.f32 	%r244, %r242, 0fC0000000, 0f40400000;
-	mul.f32 	%r245, %r243, %r244;
-	mul.f32 	%r246, %r245, %r233;
-	mul.f32 	%r247, %r246, 0f3F4A3D71;
-	fma.rn.f32 	%r248, %r188, 0f3C449BA6, %r247;
-	mul.f32 	%r249, %r51, 0f44BB8000;
-	fma.rn.f32 	%r181, %r836, 0f40C00000, %r249;
-	// begin inline asm
-	sin.approx.f32 %r180,%r181;
-	// end inline asm
-	fma.rn.f32 	%r250, %r180, 0f3ADED289, %r248;
-	ld.b32 	%r251, [%rd4];
-	add.s32 	%r252, %r251, -1640531527;
-	shr.u32 	%r253, %r252, 16;
-	xor.b32 	%r254, %r253, %r252;
-	mul.lo.s32 	%r255, %r254, 2146121005;
-	shr.u32 	%r256, %r255, 15;
-	xor.b32 	%r257, %r256, %r255;
-	mul.lo.s32 	%r258, %r257, -2073254261;
-	shr.u32 	%r259, %r258, 16;
-	xor.b32 	%r260, %r259, %r258;
-	st.b32 	[%rd4], %r260;
-	shr.u32 	%r261, %r260, 8;
-	cvt.rn.f32.u32 	%r262, %r261;
-	fma.rn.f32 	%r263, %r262, 0f33800000, 0fBF000000;
-	fma.rn.f32 	%r264, %r190, %r250, %r818;
-	fma.rn.f32 	%r265, %r839, %r250, %r819;
-	fma.rn.f32 	%r266, %r250, 0f00000000, %r820;
-	add.f32 	%r267, %r264, 0f00000000;
-	add.f32 	%r268, %r265, 0f00000000;
-	fma.rn.f32 	%r269, %r263, 0f3B30F27C, %r266;
-	mul.f32 	%r270, %r268, %r268;
-	fma.rn.f32 	%r271, %r267, %r267, %r270;
-	fma.rn.f32 	%r272, %r269, %r269, %r271;
-	add.f32 	%r183, %r272, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r182,%r183;
-	// end inline asm
-	rcp.rn.f32 	%r273, %r182;
-	mul.f32 	%r818, %r273, %r267;
-	mul.f32 	%r819, %r273, %r268;
-	mul.f32 	%r820, %r273, %r269;
-	setp.leu.f32 	%p71, %r837, 0f00000000;
-	or.pred 	%p72, %p71, %p56;
-	@%p72 bra 	$L__BB2_73;
-// %bb.69:                              //   in Loop: Header=BB2_2 Depth=1
-	add.f32 	%r274, %r51, 0fBEAB851F;
-	mul.f32 	%r52, %r274, 0f41E00000;
-	add.f32 	%r275, %r836, 0fBFCEB852;
-	mul.f32 	%r53, %r275, 0f41980000;
-	mul.f32 	%r276, %r52, %r52;
-	fma.rn.f32 	%r277, %r53, %r53, %r276;
-	setp.geu.f32 	%p73, %r277, 0f3F800000;
-	neg.f32 	%r809, %r839;
-	@%p73 bra 	$L__BB2_71;
-// %bb.70:                              //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r280, %r837, %r52;
-	mul.f32 	%r281, %r52, %r809;
-	fma.rn.f32 	%r282, %r280, 0f3F2E147B, %r818;
-	fma.rn.f32 	%r283, %r281, 0f3F2E147B, %r819;
-	fma.rn.f32 	%r284, %r53, 0f3F2E147B, %r820;
-	mul.f32 	%r285, %r283, %r283;
-	fma.rn.f32 	%r286, %r282, %r282, %r285;
-	fma.rn.f32 	%r287, %r284, %r284, %r286;
-	add.f32 	%r279, %r287, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r278,%r279;
-	// end inline asm
-	rcp.rn.f32 	%r288, %r278;
-	mul.f32 	%r818, %r282, %r288;
-	mul.f32 	%r819, %r283, %r288;
-	mul.f32 	%r820, %r284, %r288;
-$L__BB2_71:                             //   in Loop: Header=BB2_2 Depth=1
-	add.f32 	%r289, %r51, 0fBE916873;
-	mul.f32 	%r54, %r289, 0f42DC0000;
-	add.f32 	%r290, %r836, 0fBF989375;
-	mul.f32 	%r55, %r290, 0f42700000;
-	mul.f32 	%r291, %r54, %r54;
-	fma.rn.f32 	%r292, %r55, %r55, %r291;
-	setp.geu.f32 	%p74, %r292, 0f3F800000;
-	@%p74 bra 	$L__BB2_73;
-// %bb.72:                              //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r295, %r837, %r54;
-	mul.f32 	%r296, %r54, %r809;
-	fma.rn.f32 	%r297, %r295, 0f3F5C28F6, %r818;
-	fma.rn.f32 	%r298, %r296, 0f3F5C28F6, %r819;
-	fma.rn.f32 	%r299, %r55, 0f3F5C28F6, %r820;
-	mul.f32 	%r300, %r298, %r298;
-	fma.rn.f32 	%r301, %r297, %r297, %r300;
-	fma.rn.f32 	%r302, %r299, %r299, %r301;
-	add.f32 	%r294, %r302, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r293,%r294;
-	// end inline asm
-	rcp.rn.f32 	%r303, %r293;
-	mul.f32 	%r818, %r297, %r303;
-	mul.f32 	%r819, %r298, %r303;
-	mul.f32 	%r820, %r299, %r303;
-$L__BB2_73:                             //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r304, %r835, %r819;
-	fma.rn.f32 	%r305, %r838, %r818, %r304;
-	fma.rn.f32 	%r306, %r834, %r820, %r305;
-	setp.gt.f32 	%p75, %r306, 0f00000000;
-	neg.f32 	%r307, %r818;
-	neg.f32 	%r308, %r819;
-	neg.f32 	%r309, %r820;
-	selp.f32 	%r56, %r307, %r818, %p75;
-	selp.f32 	%r57, %r308, %r819, %p75;
-	selp.f32 	%r58, %r309, %r820, %p75;
-	mul.f32 	%r310, %r835, %r57;
-	fma.rn.f32 	%r311, %r838, %r56, %r310;
-	mov.b32 	%r833, 0f3F800000;
-	mov.b32 	%r832, %r833;
-	@%p63 bra 	$L__BB2_77;
-// %bb.74:                              //   in Loop: Header=BB2_2 Depth=1
-	setp.ne.b32 	%p76, %r840, 1;
-	@%p76 bra 	$L__BB2_76;
-// %bb.75:                              //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd17, [%rd3+144];
-	cvt.rn.f32.f64 	%r312, %rd17;
-	add.f32 	%r832, %r4, %r312;
-	bra.uni 	$L__BB2_77;
-$L__BB2_28:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.ne.b32 	%p81, %r840, 0;
-	mov.b32 	%r842, 0f00000000;
-	mov.pred 	%p176, 0;
-	@%p81 bra 	$L__BB2_85;
-// %bb.29:                              //   in Loop: Header=BB2_2 Depth=1
-	setp.geu.f32 	%p82, %r834, 0fBD75C28F;
-	setp.leu.f32 	%p83, %r836, 0f00000000;
-	or.pred 	%p84, %p83, %p82;
-	@%p84 bra 	$L__BB2_59;
-// %bb.30:                              //   in Loop: Header=BB2_2 Depth=1
-	div.rn.f32 	%r367, %r836, %r834;
-	neg.f32 	%r368, %r838;
-	fma.rn.f32 	%r29, %r368, %r367, %r839;
-	neg.f32 	%r369, %r835;
-	fma.rn.f32 	%r30, %r369, %r367, %r837;
-	mul.f32 	%r371, %r30, %r30;
-	fma.rn.f32 	%r451, %r29, %r29, %r371;
-	setp.geu.f32 	%p85, %r451, 0f43100000;
-	mov.b32 	%r842, %r810;
-	@%p85 bra 	$L__BB2_58;
-// %bb.31:                              //   in Loop: Header=BB2_2 Depth=1
-	neg.f32 	%r370, %r834;
-	fma.rn.f32 	%r31, %r370, %r367, %r836;
-	ld.b32 	%r378, [%rd4];
-	add.s32 	%r379, %r378, -1640531527;
-	shr.u32 	%r380, %r379, 16;
-	xor.b32 	%r381, %r380, %r379;
-	mul.lo.s32 	%r382, %r381, 2146121005;
-	shr.u32 	%r383, %r382, 15;
-	xor.b32 	%r384, %r383, %r382;
-	mul.lo.s32 	%r385, %r384, -2073254261;
-	shr.u32 	%r386, %r385, 16;
-	xor.b32 	%r387, %r386, %r385;
-	shr.u32 	%r388, %r387, 8;
-	cvt.rn.f32.u32 	%r389, %r388;
-	mul.f32 	%r390, %r389, 0f33800000;
-	mul.f32 	%r375, %r390, 0f40C90FDB;
-	add.s32 	%r391, %r387, -1640531527;
-	shr.u32 	%r392, %r391, 16;
-	xor.b32 	%r393, %r392, %r391;
-	mul.lo.s32 	%r394, %r393, 2146121005;
-	shr.u32 	%r395, %r394, 15;
-	xor.b32 	%r396, %r395, %r394;
-	mul.lo.s32 	%r397, %r396, -2073254261;
-	shr.u32 	%r398, %r397, 16;
-	xor.b32 	%r399, %r398, %r397;
-	st.b32 	[%rd4], %r399;
-	shr.u32 	%r400, %r399, 8;
-	cvt.rn.f32.u32 	%r401, %r400;
-	mul.f32 	%r373, %r401, 0f33800000;
-	// begin inline asm
-	sqrt.rn.f32 %r372,%r373;
-	// end inline asm
-	// begin inline asm
-	sin.approx.f32 %r374,%r375;
-	// end inline asm
-	fma.rn.f32 	%r377, %r390, 0f40C90FDB, 0f3FC90FDA;
-	// begin inline asm
-	sin.approx.f32 %r376,%r377;
-	// end inline asm
-	setp.gt.f32 	%p86, %r31, 0f3FF374BC;
-	mov.b32 	%r827, 0f3F800000;
-	@%p86 bra 	$L__BB2_51;
-// %bb.32:                              //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r402, %r372, 0f3C75C28F;
-	ld.b64 	%rd21, [%rd3+104];
-	cvt.rn.f32.f64 	%r403, %rd21;
-	fma.rn.f32 	%r32, %r402, %r374, %r403;
-	ld.b64 	%rd22, [%rd3+112];
-	cvt.rn.f32.f64 	%r404, %rd22;
-	fma.rn.f32 	%r33, %r402, %r376, %r404;
-	neg.f32 	%r405, %r33;
-	mul.f32 	%r406, %r29, %r32;
-	neg.f32 	%r407, %r406;
-	fma.rn.f32 	%r34, %r30, %r405, %r407;
-	mul.f32 	%r408, %r33, %r33;
-	fma.rn.f32 	%r35, %r32, %r32, %r408;
-	setp.leu.f32 	%p87, %r451, 0f3F8F5C29;
-	@%p87 bra 	$L__BB2_35;
-// %bb.33:                              //   in Loop: Header=BB2_2 Depth=1
-	setp.ge.f32 	%p88, %r34, 0f00000000;
-	@%p88 bra 	$L__BB2_51;
-// %bb.34:                              //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r409, %r34, %r34;
-	add.f32 	%r410, %r451, 0fBF8F5C29;
-	mul.f32 	%r411, %r410, %r35;
-	setp.lt.f32 	%p89, %r409, %r411;
-	@%p89 bra 	$L__BB2_51;
-$L__BB2_35:                             //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd43, [%rd3+48];
-	setp.eq.b64 	%p90, %rd43, 0;
-	@%p90 bra 	$L__BB2_51;
-// %bb.36:                              //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd23, [%rd3+24];
-	add.s64 	%rd42, %rd23, 40;
-	mov.b32 	%r825, 0f42C80000;
-	mov.b32 	%r826, 0;
-                                        // implicit-def: %r824
-	bra.uni 	$L__BB2_37;
+	rcp.rn.f32 	%r676, %r4;
+	bra.uni 	$L__BB2_5;
 $L__BB2_4:                              //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r75, %r837, %r835;
-	fma.rn.f32 	%r14, %r839, %r838, %r75;
-	mul.f32 	%r76, %r837, %r837;
-	fma.rn.f32 	%r15, %r839, %r839, %r76;
-	mul.f32 	%r77, %r835, %r835;
-	fma.rn.f32 	%r16, %r838, %r838, %r77;
-	setp.leu.f32 	%p9, %r15, 0f3F8F5C29;
-	@%p9 bra 	$L__BB2_7;
-// %bb.5:                               //   in Loop: Header=BB2_2 Depth=1
-	setp.ge.f32 	%p10, %r14, 0f00000000;
-	mov.b32 	%r819, %r818;
-	mov.b32 	%r820, %r818;
-	mov.b32 	%r821, %r62;
-	mov.b32 	%r822, %r62;
-	@%p10 bra 	$L__BB2_27;
+	setp.lt.f32 	%p2, %r4, 0f00000000;
+	selp.f32 	%r676, 0fDF0AC723, 0f5F0AC723, %p2;
+$L__BB2_5:                              //   in Loop: Header=BB2_2 Depth=1
+	abs.f32 	%r73, %r2;
+	setp.leu.f32 	%p3, %r73, 0f1FEC1E4A;
+	@%p3 bra 	$L__BB2_7;
 // %bb.6:                               //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r78, %r14, %r14;
-	add.f32 	%r79, %r15, 0fBF8F5C29;
-	mul.f32 	%r80, %r79, %r16;
-	setp.lt.f32 	%p11, %r78, %r80;
-	mov.b32 	%r819, %r818;
-	mov.b32 	%r820, %r818;
-	mov.b32 	%r821, %r62;
-	mov.b32 	%r822, %r62;
-	@%p11 bra 	$L__BB2_27;
+	rcp.rn.f32 	%r677, %r2;
+	bra.uni 	$L__BB2_8;
 $L__BB2_7:                              //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd41, [%rd3+48];
-	setp.eq.b64 	%p12, %rd41, 0;
-	mov.b32 	%r819, %r818;
-	mov.b32 	%r820, %r818;
-	mov.b32 	%r821, %r62;
-	mov.b32 	%r822, %r62;
-	@%p12 bra 	$L__BB2_27;
-// %bb.8:                               //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd5, [%rd3+24];
-	add.s64 	%rd40, %rd5, 40;
-	mov.b32 	%r817, 0f42C80000;
-	mov.b32 	%r820, 0f00000000;
-	mov.b32 	%r822, 0;
-	mov.b32 	%r821, %r822;
-	mov.b32 	%r819, %r820;
-	mov.b32 	%r818, %r820;
-                                        // implicit-def: %r816
-                                        // implicit-def: %r815
-	bra.uni 	$L__BB2_9;
-$L__BB2_25:                             //   in Loop: Header=BB2_9 Depth=2
-	setp.eq.b32 	%p52, %r840, %r17;
-	add.f32 	%r112, %r812, 0f219392EF;
-	// begin inline asm
-	sqrt.rn.f32 %r111,%r112;
-	// end inline asm
-	ld.b64 	%rd12, [%rd40];
-	cvt.rn.f32.f64 	%r115, %rd12;
-	mov.b32 	%r116, 0f3F800000;
-	sub.f32 	%r117, %r116, %r815;
-	ld.b64 	%rd13, [%rd40+16];
-	cvt.rn.f32.f64 	%r118, %rd13;
-	mul.f32 	%r119, %r815, %r118;
-	fma.rn.f32 	%r120, %r117, %r115, %r119;
-	div.rn.f32 	%r121, %r120, %r111;
-	mul.f32 	%r122, %r814, %r121;
-	mul.f32 	%r123, %r813, %r121;
-	ld.b64 	%rd14, [%rd40+-8];
-	cvt.rn.f32.f64 	%r124, %rd14;
-	ld.b64 	%rd15, [%rd40+8];
-	cvt.rn.f32.f64 	%r125, %rd15;
-	mul.f32 	%r126, %r815, %r125;
-	fma.rn.f32 	%r127, %r117, %r124, %r126;
-	neg.f32 	%r128, %r127;
-	mul.f32 	%r129, %r123, %r123;
-	fma.rn.f32 	%r130, %r122, %r122, %r129;
-	fma.rn.f32 	%r131, %r127, %r127, %r130;
-	add.f32 	%r114, %r131, 0f0DA24260;
-	// begin inline asm
-	sqrt.rn.f32 %r113,%r114;
-	// end inline asm
-	rcp.rn.f32 	%r132, %r113;
-	mul.f32 	%r818, %r132, %r122;
-	mul.f32 	%r819, %r132, %r123;
-	mul.f32 	%r820, %r132, %r128;
-	selp.b32 	%r821, %r81, %r17, %p52;
-	ld.b64 	%rd16, [%rd40+40];
-	cvt.rzi.s32.f64 	%r822, %rd16;
-	mov.b32 	%r817, %r816;
-$L__BB2_26:                             //   in Loop: Header=BB2_9 Depth=2
-	add.s64 	%rd41, %rd41, -1;
-	add.s64 	%rd40, %rd40, 96;
-	setp.ne.b64 	%p53, %rd41, 0;
-	@%p53 bra 	$L__BB2_9;
-	bra.uni 	$L__BB2_27;
-$L__BB2_9:                              //   Parent Loop BB2_2 Depth=1
-                                        // =>  This Inner Loop Header: Depth=2
-	ld.b64 	%rd6, [%rd40+24];
-	cvt.rzi.s32.f64 	%r17, %rd6;
-	ld.b64 	%rd7, [%rd40+32];
-	cvt.rzi.s32.f64 	%r81, %rd7;
-	setp.ne.b32 	%p13, %r840, %r17;
-	setp.ne.b32 	%p14, %r840, %r81;
-	and.pred 	%p15, %p13, %p14;
-	@%p15 bra 	$L__BB2_26;
-// %bb.10:                              //   in Loop: Header=BB2_9 Depth=2
-	setp.leu.f32 	%p16, %r834, 0f00000000;
-	ld.b64 	%rd8, [%rd40+-32];
-	cvt.rn.f32.f64 	%r18, %rd8;
-	ld.b64 	%rd9, [%rd40+-16];
-	cvt.rn.f32.f64 	%r19, %rd9;
-	ld.b64 	%rd10, [%rd40+-40];
-	ld.b64 	%rd11, [%rd40+-24];
-	@%p16 bra 	$L__BB2_12;
-// %bb.11:                              //   in Loop: Header=BB2_9 Depth=2
-	setp.gt.f32 	%p17, %r836, %r18;
-	setp.gt.f32 	%p18, %r836, %r19;
-	and.pred 	%p19, %p17, %p18;
-	@%p19 bra 	$L__BB2_26;
-$L__BB2_12:                             //   in Loop: Header=BB2_9 Depth=2
-	setp.geu.f32 	%p20, %r834, 0f00000000;
-	@%p20 bra 	$L__BB2_14;
-// %bb.13:                              //   in Loop: Header=BB2_9 Depth=2
-	setp.lt.f32 	%p21, %r836, %r18;
-	setp.lt.f32 	%p22, %r836, %r19;
-	and.pred 	%p23, %p21, %p22;
-	@%p23 bra 	$L__BB2_26;
-$L__BB2_14:                             //   in Loop: Header=BB2_9 Depth=2
-	cvt.rn.f32.f64 	%r20, %rd10;
-	cvt.rn.f32.f64 	%r21, %rd11;
-	sub.f32 	%r22, %r19, %r18;
-	sub.f32 	%r23, %r21, %r20;
-	setp.neu.f32 	%p24, %r22, 0f00000000;
-	@%p24 bra 	$L__BB2_18;
-// %bb.15:                              //   in Loop: Header=BB2_9 Depth=2
-	setp.eq.f32 	%p45, %r834, 0f00000000;
-	@%p45 bra 	$L__BB2_26;
-// %bb.16:                              //   in Loop: Header=BB2_9 Depth=2
-	sub.f32 	%r107, %r18, %r836;
-	div.rn.f32 	%r816, %r107, %r834;
-	setp.le.f32 	%p46, %r816, 0f37D1B717;
-	setp.ge.f32 	%p47, %r816, %r817;
-	or.pred 	%p48, %p46, %p47;
-	@%p48 bra 	$L__BB2_26;
-// %bb.17:                              //   in Loop: Header=BB2_9 Depth=2
-	fma.rn.f32 	%r814, %r838, %r816, %r839;
-	fma.rn.f32 	%r813, %r835, %r816, %r837;
-	mul.f32 	%r109, %r813, %r813;
-	fma.rn.f32 	%r812, %r814, %r814, %r109;
-	// begin inline asm
-	sqrt.rn.f32 %r108,%r812;
-	// end inline asm
-	sub.f32 	%r110, %r108, %r20;
-	div.rn.f32 	%r815, %r110, %r23;
-	setp.geu.f32 	%p49, %r815, 0f00000000;
-	setp.leu.f32 	%p50, %r815, 0f3F800000;
-	and.pred 	%p51, %p49, %p50;
-	@%p51 bra 	$L__BB2_25;
-	bra.uni 	$L__BB2_26;
-$L__BB2_18:                             //   in Loop: Header=BB2_9 Depth=2
-	sub.f32 	%r82, %r836, %r18;
-	mul.f32 	%r83, %r82, %r23;
-	fma.rn.f32 	%r84, %r22, %r20, %r83;
-	mul.f32 	%r85, %r834, %r23;
-	mul.f32 	%r86, %r16, %r22;
-	mul.f32 	%r87, %r85, %r85;
-	neg.f32 	%r88, %r87;
-	fma.rn.f32 	%r24, %r22, %r86, %r88;
-	mul.f32 	%r89, %r14, %r22;
-	mul.f32 	%r90, %r85, %r84;
-	neg.f32 	%r91, %r90;
-	fma.rn.f32 	%r25, %r22, %r89, %r91;
-	mul.f32 	%r92, %r15, %r22;
-	mul.f32 	%r93, %r84, %r84;
-	neg.f32 	%r94, %r93;
-	fma.rn.f32 	%r26, %r22, %r92, %r94;
-	mul.f32 	%r95, %r24, %r26;
-	neg.f32 	%r96, %r95;
-	fma.rn.f32 	%r98, %r25, %r25, %r96;
-	setp.lt.f32 	%p25, %r98, 0f00000000;
-	mov.pred 	%p173, 0;
-	@%p25 bra 	$L__BB2_23;
-// %bb.19:                              //   in Loop: Header=BB2_9 Depth=2
-	setp.gt.f32 	%p26, %r25, 0f00000000;
-	// begin inline asm
-	sqrt.rn.f32 %r97,%r98;
-	// end inline asm
-	neg.f32 	%r99, %r97;
-	selp.f32 	%r100, %r99, %r97, %p26;
-	sub.f32 	%r101, %r100, %r25;
-	div.rn.f32 	%r27, %r101, %r24;
-	div.rn.f32 	%r28, %r26, %r101;
-	setp.gt.f32 	%p27, %r27, %r28;
-	selp.f32 	%r816, %r28, %r27, %p27;
-	fma.rn.f32 	%r102, %r834, %r816, %r836;
-	sub.f32 	%r103, %r102, %r18;
-	div.rn.f32 	%r815, %r103, %r22;
-	setp.gtu.f32 	%p28, %r816, 0f37D1B717;
-	setp.lt.f32 	%p29, %r815, 0f00000000;
-	setp.gt.f32 	%p30, %r815, 0f3F800000;
-	or.pred 	%p31, %p29, %p30;
-	not.pred 	%p32, %p31;
-	and.pred 	%p33, %p28, %p32;
-	@%p33 bra 	$L__BB2_21;
-// %bb.20:                              //   in Loop: Header=BB2_9 Depth=2
-	selp.f32 	%r816, %r27, %r28, %p27;
-	fma.rn.f32 	%r104, %r834, %r816, %r836;
-	sub.f32 	%r105, %r104, %r18;
-	div.rn.f32 	%r815, %r105, %r22;
-	setp.le.f32 	%p34, %r816, 0f37D1B717;
-	setp.lt.f32 	%p35, %r815, 0f00000000;
-	setp.gt.f32 	%p36, %r815, 0f3F800000;
-	or.pred 	%p37, %p35, %p36;
-	or.pred 	%p38, %p34, %p37;
-	@%p38 bra 	$L__BB2_23;
-$L__BB2_21:                             //   in Loop: Header=BB2_9 Depth=2
-	setp.leu.f32 	%p39, %r816, 0f37D1B717;
-	@%p39 bra 	$L__BB2_23;
-// %bb.22:                              //   in Loop: Header=BB2_9 Depth=2
-	setp.lt.f32 	%p40, %r816, %r817;
-	setp.ge.f32 	%p41, %r815, 0f00000000;
-	setp.le.f32 	%p42, %r815, 0f3F800000;
-	and.pred 	%p43, %p41, %p42;
-	and.pred 	%p173, %p40, %p43;
-$L__BB2_23:                             //   in Loop: Header=BB2_9 Depth=2
-	not.pred 	%p44, %p173;
-	@%p44 bra 	$L__BB2_26;
-// %bb.24:                              //   in Loop: Header=BB2_9 Depth=2
-	fma.rn.f32 	%r814, %r838, %r816, %r839;
-	fma.rn.f32 	%r813, %r835, %r816, %r837;
-	mul.f32 	%r106, %r813, %r813;
-	fma.rn.f32 	%r812, %r814, %r814, %r106;
+	setp.lt.f32 	%p4, %r2, 0f00000000;
+	selp.f32 	%r677, 0fDF0AC723, 0f5F0AC723, %p4;
+$L__BB2_8:                              //   in Loop: Header=BB2_2 Depth=1
+	abs.f32 	%r74, %r1;
+	setp.leu.f32 	%p5, %r74, 0f1FEC1E4A;
+	@%p5 bra 	$L__BB2_10;
+// %bb.9:                               //   in Loop: Header=BB2_2 Depth=1
+	rcp.rn.f32 	%r678, %r1;
+	bra.uni 	$L__BB2_11;
+$L__BB2_10:                             //   in Loop: Header=BB2_2 Depth=1
+	setp.lt.f32 	%p6, %r1, 0f00000000;
+	selp.f32 	%r678, 0fDF0AC723, 0f5F0AC723, %p6;
+$L__BB2_11:                             //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd3, [%rd28+48];
+	setp.eq.b64 	%p7, %rd3, 0;
+	mov.b32 	%r684, -1;
+	mov.b32 	%r682, 0f00000000;
+	mov.b32 	%r681, 0f60AD78EC;
+	mov.b32 	%r683, %r682;
+	@%p7 bra 	$L__BB2_24;
+// %bb.12:                              //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd4, [%rd28+104];
+	ld.b64 	%rd5, [%rd28+24];
+	mov.b32 	%r679, 0;
+	mov.b32 	%r681, 0f60AD78EC;
+	mov.b32 	%r683, 0f00000000;
+	mov.b32 	%r684, -1;
+	mov.b64 	%rd194, 0;
+	mov.b32 	%r682, %r683;
+	bra.uni 	$L__BB2_13;
+$L__BB2_14:                             //   in Loop: Header=BB2_13 Depth=2
+	ld.b32 	%r679, [%rd6+48];
+$L__BB2_23:                             //   in Loop: Header=BB2_13 Depth=2
+	cvt.u64.u32 	%rd194, %r679;
+	setp.gt.u64 	%p30, %rd3, %rd194;
+	@%p30 bra 	$L__BB2_13;
+	bra.uni 	$L__BB2_24;
+$L__BB2_13:                             //   Parent Loop BB2_2 Depth=1
+                                        // =>  This Loop Header: Depth=2
+                                        //       Child Loop BB2_17 Depth 3
+	mad.lo.s64 	%rd6, %rd194, 72, %rd4;
+	ld.b64 	%rd30, [%rd6];
+	cvt.rn.f32.f64 	%r75, %rd30;
+	ld.b64 	%rd31, [%rd6+24];
+	cvt.rn.f32.f64 	%r76, %rd31;
+	sub.f32 	%r77, %r75, %r712;
+	mul.f32 	%r78, %r676, %r77;
+	sub.f32 	%r79, %r76, %r712;
+	mul.f32 	%r80, %r676, %r79;
+	setp.gt.f32 	%p8, %r78, %r80;
+	selp.f32 	%r81, %r78, %r80, %p8;
+	selp.f32 	%r82, %r80, %r78, %p8;
+	setp.lt.f32 	%p9, %r82, 0f37D1B717;
+	selp.f32 	%r83, 0f37D1B717, %r82, %p9;
+	setp.lt.f32 	%p10, %r681, %r81;
+	selp.f32 	%r84, %r681, %r81, %p10;
+	ld.b64 	%rd32, [%rd6+8];
+	cvt.rn.f32.f64 	%r85, %rd32;
+	ld.b64 	%rd33, [%rd6+32];
+	cvt.rn.f32.f64 	%r86, %rd33;
+	sub.f32 	%r87, %r85, %r711;
+	mul.f32 	%r88, %r677, %r87;
+	sub.f32 	%r89, %r86, %r711;
+	mul.f32 	%r90, %r677, %r89;
+	setp.gt.f32 	%p11, %r88, %r90;
+	selp.f32 	%r91, %r88, %r90, %p11;
+	selp.f32 	%r92, %r90, %r88, %p11;
+	setp.gt.f32 	%p12, %r83, %r92;
+	selp.f32 	%r93, %r83, %r92, %p12;
+	setp.lt.f32 	%p13, %r84, %r91;
+	selp.f32 	%r94, %r84, %r91, %p13;
+	ld.b64 	%rd34, [%rd6+16];
+	cvt.rn.f32.f64 	%r95, %rd34;
+	ld.b64 	%rd35, [%rd6+40];
+	cvt.rn.f32.f64 	%r96, %rd35;
+	sub.f32 	%r97, %r95, %r710;
+	mul.f32 	%r98, %r678, %r97;
+	sub.f32 	%r99, %r96, %r710;
+	mul.f32 	%r100, %r678, %r99;
+	setp.gt.f32 	%p14, %r98, %r100;
+	selp.f32 	%r101, %r98, %r100, %p14;
+	selp.f32 	%r102, %r100, %r98, %p14;
+	setp.gt.f32 	%p15, %r93, %r102;
+	selp.f32 	%r103, %r93, %r102, %p15;
+	setp.lt.f32 	%p16, %r94, %r101;
+	selp.f32 	%r104, %r94, %r101, %p16;
+	add.f32 	%r105, %r104, 0f37D1B717;
+	setp.leu.f32 	%p17, %r103, %r105;
+	@%p17 bra 	$L__BB2_15;
+	bra.uni 	$L__BB2_14;
+$L__BB2_15:                             //   in Loop: Header=BB2_13 Depth=2
+	add.s32 	%r679, %r679, 1;
+	ld.b32 	%rd195, [%rd6+56];
+	ld.b64 	%rd7, [%rd6+64];
+	setp.le.u64 	%p18, %rd7, %rd195;
+	@%p18 bra 	$L__BB2_23;
+// %bb.16:                              //   in Loop: Header=BB2_13 Depth=2
+	cvt.u32.u64 	%r680, %rd195;
+	bra.uni 	$L__BB2_17;
+$L__BB2_22:                             //   in Loop: Header=BB2_17 Depth=3
+	add.s32 	%r680, %r680, 1;
+	cvt.u64.u32 	%rd195, %r680;
+	setp.gt.u64 	%p29, %rd7, %rd195;
+	@%p29 bra 	$L__BB2_17;
+	bra.uni 	$L__BB2_23;
+$L__BB2_17:                             //   Parent Loop BB2_2 Depth=1
+                                        //     Parent Loop BB2_13 Depth=2
+                                        // =>    This Inner Loop Header: Depth=3
+	mad.lo.s64 	%rd8, %rd195, 176, %rd5;
+	ld.b64 	%rd36, [%rd8+24];
+	ld.b64 	%rd37, [%rd8+32];
+	ld.b64 	%rd38, [%rd8+40];
+	cvt.rn.f32.f64 	%r5, %rd36;
+	cvt.rn.f32.f64 	%r6, %rd37;
+	cvt.rn.f32.f64 	%r7, %rd38;
+	ld.b64 	%rd39, [%rd8+48];
+	ld.b64 	%rd40, [%rd8+56];
+	ld.b64 	%rd41, [%rd8+64];
+	cvt.rn.f32.f64 	%r8, %rd39;
+	cvt.rn.f32.f64 	%r9, %rd40;
+	cvt.rn.f32.f64 	%r10, %rd41;
+	mul.f32 	%r106, %r1, %r9;
+	neg.f32 	%r107, %r106;
+	fma.rn.f32 	%r11, %r2, %r10, %r107;
+	mul.f32 	%r108, %r4, %r10;
+	neg.f32 	%r109, %r108;
+	fma.rn.f32 	%r12, %r1, %r8, %r109;
+	mul.f32 	%r110, %r2, %r8;
+	neg.f32 	%r111, %r110;
+	fma.rn.f32 	%r13, %r4, %r9, %r111;
+	mul.f32 	%r112, %r12, %r6;
+	fma.rn.f32 	%r113, %r11, %r5, %r112;
+	fma.rn.f32 	%r14, %r13, %r7, %r113;
+	abs.f32 	%r114, %r14;
+	setp.lt.f32 	%p19, %r114, 0f2B8CBCCC;
+	@%p19 bra 	$L__BB2_22;
+// %bb.18:                              //   in Loop: Header=BB2_17 Depth=3
+	ld.b64 	%rd42, [%rd8];
+	ld.b64 	%rd43, [%rd8+8];
+	ld.b64 	%rd44, [%rd8+16];
+	cvt.rn.f32.f64 	%r115, %rd42;
+	cvt.rn.f32.f64 	%r116, %rd43;
+	cvt.rn.f32.f64 	%r117, %rd44;
+	sub.f32 	%r15, %r712, %r115;
+	sub.f32 	%r16, %r711, %r116;
+	sub.f32 	%r17, %r710, %r117;
+	mul.f32 	%r118, %r12, %r16;
+	fma.rn.f32 	%r119, %r11, %r15, %r118;
+	fma.rn.f32 	%r120, %r13, %r17, %r119;
+	div.rn.f32 	%r18, %r120, %r14;
+	setp.lt.f32 	%p20, %r18, 0f00000000;
+	setp.gt.f32 	%p21, %r18, 0f3F800000;
+	or.pred 	%p22, %p20, %p21;
+	@%p22 bra 	$L__BB2_22;
+// %bb.19:                              //   in Loop: Header=BB2_17 Depth=3
+	mul.f32 	%r121, %r17, %r6;
+	neg.f32 	%r122, %r121;
+	fma.rn.f32 	%r19, %r16, %r7, %r122;
+	mul.f32 	%r123, %r15, %r7;
+	neg.f32 	%r124, %r123;
+	fma.rn.f32 	%r20, %r17, %r5, %r124;
+	mul.f32 	%r125, %r16, %r5;
+	neg.f32 	%r126, %r125;
+	fma.rn.f32 	%r21, %r15, %r6, %r126;
+	mul.f32 	%r127, %r2, %r20;
+	fma.rn.f32 	%r128, %r4, %r19, %r127;
+	fma.rn.f32 	%r129, %r1, %r21, %r128;
+	div.rn.f32 	%r22, %r129, %r14;
+	setp.lt.f32 	%p23, %r22, 0f00000000;
+	add.f32 	%r130, %r18, %r22;
+	setp.gt.f32 	%p24, %r130, 0f3F800000;
+	or.pred 	%p25, %p23, %p24;
+	@%p25 bra 	$L__BB2_22;
+// %bb.20:                              //   in Loop: Header=BB2_17 Depth=3
+	mul.f32 	%r131, %r20, %r9;
+	fma.rn.f32 	%r132, %r19, %r8, %r131;
+	fma.rn.f32 	%r133, %r21, %r10, %r132;
+	div.rn.f32 	%r23, %r133, %r14;
+	setp.le.f32 	%p26, %r23, 0f37D1B717;
+	setp.ge.f32 	%p27, %r23, %r681;
+	or.pred 	%p28, %p26, %p27;
+	@%p28 bra 	$L__BB2_22;
+// %bb.21:                              //   in Loop: Header=BB2_17 Depth=3
+	mov.b32 	%r681, %r23;
+	mov.b32 	%r682, %r18;
+	mov.b32 	%r683, %r22;
+	mov.b32 	%r684, %r680;
+	bra.uni 	$L__BB2_22;
+$L__BB2_24:                             //   in Loop: Header=BB2_2 Depth=1
+	setp.gt.s32 	%p31, %r684, -1;
+	@%p31 bra 	$L__BB2_31;
 	bra.uni 	$L__BB2_25;
-$L__BB2_76:                             //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd18, [%rd3+152];
-	cvt.rn.f32.f64 	%r313, %rd18;
-	add.f32 	%r832, %r5, %r313;
-$L__BB2_77:                             //   in Loop: Header=BB2_2 Depth=1
-	fma.rn.f32 	%r59, %r834, %r58, %r311;
-	setp.eq.b32 	%p77, %r821, 0;
-	@%p77 bra 	$L__BB2_81;
-// %bb.78:                              //   in Loop: Header=BB2_2 Depth=1
-	setp.ne.b32 	%p78, %r821, 1;
-	@%p78 bra 	$L__BB2_80;
-// %bb.79:                              //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd19, [%rd3+144];
-	cvt.rn.f32.f64 	%r314, %rd19;
-	add.f32 	%r833, %r4, %r314;
-	bra.uni 	$L__BB2_81;
-$L__BB2_80:                             //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd20, [%rd3+152];
-	cvt.rn.f32.f64 	%r315, %rd20;
-	add.f32 	%r833, %r5, %r315;
-$L__BB2_81:                             //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r841, %r841, %r831;
-	div.rn.f32 	%r60, %r832, %r833;
-	mul.f32 	%r316, %r60, %r60;
-	neg.f32 	%r317, %r59;
-	fma.rn.f32 	%r318, %r317, %r59, 0f3F800000;
-	neg.f32 	%r319, %r318;
-	fma.rn.f32 	%r321, %r319, %r316, 0f3F800000;
-	setp.leu.f32 	%p79, %r321, 0f00000000;
-	@%p79 bra 	$L__BB2_84;
-// %bb.82:                              //   in Loop: Header=BB2_2 Depth=1
+$L__BB2_31:                             //   in Loop: Header=BB2_2 Depth=1
+	setp.eq.b64 	%p32, %rd2, 0;
+	ld.b64 	%rd9, [%rd28+112];
+	mov.b32 	%r134, 0f3F800000;
+	mov.b32 	%r686, %r134;
+	@%p32 bra 	$L__BB2_34;
+// %bb.32:                              //   in Loop: Header=BB2_2 Depth=1
+	mad.lo.s64 	%rd45, %rd2, 176, %rd9;
+	selp.b64 	%rd46, 80, 88, %p116;
+	selp.b64 	%rd47, 72, %rd46, %p117;
+	add.s64 	%rd48, %rd45, %rd47;
+	ld.b64 	%rd49, [%rd48];
+	cvt.rn.f32.f64 	%r135, %rd49;
+	setp.lt.f64 	%p33, %rd49, 0dB690000000000000;
+	setp.gt.f32 	%p34, %r135, 0f3F800000;
+	selp.f32 	%r136, 0f3F800000, %r135, %p34;
+	selp.f32 	%r138, 0f00000000, %r136, %p33;
+	setp.le.f32 	%p35, %r138, 0f00000000;
+	mov.b32 	%r686, 0f00000000;
+	@%p35 bra 	$L__BB2_34;
+// %bb.33:                              //   in Loop: Header=BB2_2 Depth=1
 	// begin inline asm
-	sqrt.rn.f32 %r320,%r321;
+	lg2.approx.f32 %r137,%r138;
 	// end inline asm
-	neg.f32 	%r322, %r320;
-	fma.rn.f32 	%r61, %r60, %r317, %r322;
-	fma.rn.f32 	%r323, %r60, %r317, %r320;
-	div.rn.f32 	%r324, %r61, %r323;
-	neg.f32 	%r325, %r60;
-	fma.rn.f32 	%r326, %r325, %r320, %r317;
-	fma.rn.f32 	%r327, %r60, %r320, %r317;
-	div.rn.f32 	%r328, %r326, %r327;
-	mul.f32 	%r329, %r328, %r328;
-	fma.rn.f32 	%r330, %r324, %r324, %r329;
-	mul.f32 	%r331, %r330, 0f3F000000;
-	ld.b32 	%r332, [%rd4];
-	add.s32 	%r333, %r332, -1640531527;
-	shr.u32 	%r334, %r333, 16;
-	xor.b32 	%r335, %r334, %r333;
-	mul.lo.s32 	%r336, %r335, 2146121005;
-	shr.u32 	%r337, %r336, 15;
-	xor.b32 	%r338, %r337, %r336;
-	mul.lo.s32 	%r339, %r338, -2073254261;
-	shr.u32 	%r340, %r339, 16;
-	xor.b32 	%r341, %r340, %r339;
-	st.b32 	[%rd4], %r341;
-	shr.u32 	%r342, %r341, 8;
-	cvt.rn.f32.u32 	%r343, %r342;
-	mul.f32 	%r344, %r343, 0f33800000;
-	setp.leu.f32 	%p80, %r344, %r331;
-	@%p80 bra 	$L__BB2_84;
-	bra.uni 	$L__BB2_83;
-$L__BB2_84:                             //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r359, %r59, 0fC0000000;
-	fma.rn.f32 	%r360, %r56, %r359, %r838;
-	fma.rn.f32 	%r361, %r57, %r359, %r835;
-	fma.rn.f32 	%r362, %r58, %r359, %r834;
-	mul.f32 	%r363, %r361, %r361;
-	fma.rn.f32 	%r364, %r360, %r360, %r363;
-	fma.rn.f32 	%r365, %r362, %r362, %r364;
-	add.f32 	%r358, %r365, 0f0DA24260;
+	mul.f32 	%r140, %r681, %r137;
+	mul.f32 	%r141, %r140, 0f3F317218;
+	mul.f32 	%r139, %r141, 0f3FB8AA3B;
 	// begin inline asm
-	sqrt.rn.f32 %r357,%r358;
+	ex2.approx.f32 %r686,%r139;
 	// end inline asm
-	rcp.rn.f32 	%r366, %r357;
-	mul.f32 	%r838, %r360, %r366;
-	mul.f32 	%r835, %r361, %r366;
-	mul.f32 	%r834, %r362, %r366;
-	mov.pred 	%p176, -1;
-	bra.uni 	$L__BB2_85;
-$L__BB2_83:                             //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r347, %r56, %r61;
-	mul.f32 	%r348, %r57, %r61;
-	mul.f32 	%r349, %r58, %r61;
-	fma.rn.f32 	%r350, %r838, %r60, %r347;
-	fma.rn.f32 	%r351, %r835, %r60, %r348;
-	fma.rn.f32 	%r352, %r834, %r60, %r349;
-	mul.f32 	%r353, %r351, %r351;
-	fma.rn.f32 	%r354, %r350, %r350, %r353;
-	fma.rn.f32 	%r355, %r352, %r352, %r354;
-	add.f32 	%r346, %r355, 0f0DA24260;
+$L__BB2_34:                             //   in Loop: Header=BB2_2 Depth=1
+	fma.rn.f32 	%r712, %r4, %r681, %r712;
+	fma.rn.f32 	%r711, %r2, %r681, %r711;
+	fma.rn.f32 	%r710, %r1, %r681, %r710;
+	ld.b64 	%rd50, [%rd28+24];
+	mul.wide.u32 	%rd51, %r684, 176;
+	add.s64 	%rd52, %rd50, %rd51;
+	ld.b64 	%rd53, [%rd52+144];
+	mad.lo.s64 	%rd11, %rd53, 176, %rd9;
+	ld.b64 	%rd54, [%rd52+72];
+	ld.b64 	%rd55, [%rd52+80];
+	ld.b64 	%rd56, [%rd52+88];
+	cvt.rn.f32.f64 	%r144, %rd54;
+	cvt.rn.f32.f64 	%r145, %rd55;
+	cvt.rn.f32.f64 	%r146, %rd56;
+	sub.f32 	%r147, %r134, %r682;
+	sub.f32 	%r148, %r147, %r683;
+	ld.b64 	%rd57, [%rd52+96];
+	ld.b64 	%rd58, [%rd52+104];
+	ld.b64 	%rd59, [%rd52+112];
+	cvt.rn.f32.f64 	%r149, %rd57;
+	cvt.rn.f32.f64 	%r150, %rd58;
+	cvt.rn.f32.f64 	%r151, %rd59;
+	mul.f32 	%r152, %r682, %r149;
+	mul.f32 	%r153, %r682, %r150;
+	mul.f32 	%r154, %r682, %r151;
+	fma.rn.f32 	%r155, %r148, %r144, %r152;
+	fma.rn.f32 	%r156, %r148, %r145, %r153;
+	fma.rn.f32 	%r157, %r148, %r146, %r154;
+	ld.b64 	%rd60, [%rd52+120];
+	ld.b64 	%rd61, [%rd52+128];
+	ld.b64 	%rd62, [%rd52+136];
+	cvt.rn.f32.f64 	%r158, %rd60;
+	cvt.rn.f32.f64 	%r159, %rd61;
+	cvt.rn.f32.f64 	%r160, %rd62;
+	fma.rn.f32 	%r161, %r683, %r158, %r155;
+	fma.rn.f32 	%r162, %r683, %r159, %r156;
+	fma.rn.f32 	%r163, %r683, %r160, %r157;
+	mul.f32 	%r164, %r162, %r162;
+	fma.rn.f32 	%r165, %r161, %r161, %r164;
+	fma.rn.f32 	%r166, %r163, %r163, %r165;
+	add.f32 	%r143, %r166, 0f0DA24260;
 	// begin inline asm
-	sqrt.rn.f32 %r345,%r346;
+	sqrt.rn.f32 %r142,%r143;
 	// end inline asm
-	rcp.rn.f32 	%r356, %r345;
-	mul.f32 	%r838, %r350, %r356;
-	mul.f32 	%r835, %r351, %r356;
-	mul.f32 	%r834, %r352, %r356;
-	mov.pred 	%p176, -1;
-	mov.b32 	%r840, %r821;
-	bra.uni 	$L__BB2_85;
-$L__BB2_48:                             //   in Loop: Header=BB2_37 Depth=2
-	ld.b64 	%rd30, [%rd42+40];
-	cvt.rzi.s32.f64 	%r826, %rd30;
-	mov.b32 	%r825, %r824;
-$L__BB2_49:                             //   in Loop: Header=BB2_37 Depth=2
-	add.s64 	%rd43, %rd43, -1;
-	add.s64 	%rd42, %rd42, 96;
-	setp.ne.b64 	%p123, %rd43, 0;
-	@%p123 bra 	$L__BB2_37;
-	bra.uni 	$L__BB2_50;
-$L__BB2_37:                             //   Parent Loop BB2_2 Depth=1
-                                        // =>  This Inner Loop Header: Depth=2
-	ld.b64 	%rd24, [%rd42+24];
-	cvt.rzi.s32.f64 	%r412, %rd24;
-	ld.b64 	%rd25, [%rd42+32];
-	cvt.rzi.s32.f64 	%r413, %rd25;
-	setp.ne.b32 	%p91, %r412, 0;
-	setp.ne.b32 	%p92, %r413, 0;
-	and.pred 	%p93, %p91, %p92;
-	@%p93 bra 	$L__BB2_49;
-// %bb.38:                              //   in Loop: Header=BB2_37 Depth=2
-	ld.b64 	%rd26, [%rd42+-32];
-	cvt.rn.f32.f64 	%r36, %rd26;
-	ld.b64 	%rd27, [%rd42+-16];
-	cvt.rn.f32.f64 	%r414, %rd27;
-	setp.gt.f32 	%p94, %r31, %r36;
-	setp.gt.f32 	%p95, %r31, %r414;
-	and.pred 	%p96, %p94, %p95;
-	@%p96 bra 	$L__BB2_49;
-// %bb.39:                              //   in Loop: Header=BB2_37 Depth=2
-	ld.b64 	%rd28, [%rd42+-40];
-	cvt.rn.f32.f64 	%r37, %rd28;
-	ld.b64 	%rd29, [%rd42+-24];
-	cvt.rn.f32.f64 	%r415, %rd29;
-	sub.f32 	%r38, %r414, %r36;
-	sub.f32 	%r39, %r415, %r37;
-	setp.neu.f32 	%p97, %r38, 0f00000000;
-	@%p97 bra 	$L__BB2_42;
-// %bb.40:                              //   in Loop: Header=BB2_37 Depth=2
-	sub.f32 	%r824, %r36, %r31;
-	setp.le.f32 	%p117, %r824, 0f37D1B717;
-	setp.ge.f32 	%p118, %r824, %r825;
-	or.pred 	%p119, %p117, %p118;
-	@%p119 bra 	$L__BB2_49;
-// %bb.41:                              //   in Loop: Header=BB2_37 Depth=2
-	neg.f32 	%r441, %r32;
-	fma.rn.f32 	%r40, %r441, %r824, %r29;
-	fma.rn.f32 	%r41, %r405, %r824, %r30;
-	mul.f32 	%r442, %r41, %r41;
-	fma.rn.f32 	%r440, %r40, %r40, %r442;
+	rcp.rn.f32 	%r167, %r142;
+	mul.f32 	%r687, %r161, %r167;
+	mul.f32 	%r688, %r162, %r167;
+	mul.f32 	%r689, %r167, %r163;
+	ld.b64 	%rd12, [%rd11+96];
+	ld.b64 	%rd63, [%rd11+104];
+	setp.leu.f64 	%p36, %rd12, 0d0000000000000000;
+	setp.leu.f64 	%p37, %rd63, 0d0000000000000000;
+	or.pred 	%p38, %p36, %p37;
+	abs.f32 	%r168, %r689;
+	setp.geu.f32 	%p39, %r168, 0f3F666666;
+	or.pred 	%p40, %p38, %p39;
+	@%p40 bra 	$L__BB2_36;
+// %bb.35:                              //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd64, [%rd11+112];
+	fma.rn.f32 	%r183, %r711, 0f3F028F5C, %r712;
+	cvt.f64.f32 	%rd65, %r183;
+	cvt.f64.f32 	%rd66, %r710;
+	mul.f64 	%rd67, %rd64, %rd66;
+	mul.f64 	%rd68, %rd67, 0d401C000000000000;
+	cvt.rn.f32.f64 	%r170, %rd68;
 	// begin inline asm
-	sqrt.rn.f32 %r439,%r440;
+	sin.approx.f32 %r169,%r170;
 	// end inline asm
-	sub.f32 	%r443, %r439, %r37;
-	div.rn.f32 	%r42, %r443, %r39;
-	setp.geu.f32 	%p120, %r42, 0f00000000;
-	setp.leu.f32 	%p121, %r42, 0f3F800000;
-	and.pred 	%p122, %p120, %p121;
-	@%p122 bra 	$L__BB2_48;
-	bra.uni 	$L__BB2_49;
-$L__BB2_42:                             //   in Loop: Header=BB2_37 Depth=2
-	sub.f32 	%r416, %r31, %r36;
-	mul.f32 	%r417, %r416, %r39;
-	fma.rn.f32 	%r418, %r38, %r37, %r417;
-	mul.f32 	%r419, %r35, %r38;
-	mul.f32 	%r420, %r39, %r39;
-	neg.f32 	%r421, %r420;
-	fma.rn.f32 	%r43, %r38, %r419, %r421;
-	mul.f32 	%r422, %r34, %r38;
-	mul.f32 	%r423, %r39, %r418;
-	neg.f32 	%r424, %r423;
-	fma.rn.f32 	%r44, %r38, %r422, %r424;
-	mul.f32 	%r425, %r451, %r38;
-	mul.f32 	%r426, %r418, %r418;
-	neg.f32 	%r427, %r426;
-	fma.rn.f32 	%r45, %r38, %r425, %r427;
-	mul.f32 	%r428, %r43, %r45;
-	neg.f32 	%r429, %r428;
-	fma.rn.f32 	%r431, %r44, %r44, %r429;
-	setp.lt.f32 	%p98, %r431, 0f00000000;
-	mov.pred 	%p174, 0;
-	@%p98 bra 	$L__BB2_47;
-// %bb.43:                              //   in Loop: Header=BB2_37 Depth=2
-	setp.gt.f32 	%p99, %r44, 0f00000000;
+	mul.f32 	%r184, %r169, 0f3DE147AE;
+	cvt.f64.f32 	%rd69, %r184;
+	fma.rn.f64 	%rd70, %rd63, %rd65, %rd69;
+	cvt.rn.f32.f64 	%r172, %rd70;
 	// begin inline asm
-	sqrt.rn.f32 %r430,%r431;
+	cvt.rmi.s32.f32 %r171,%r172;
 	// end inline asm
-	neg.f32 	%r432, %r430;
-	selp.f32 	%r433, %r432, %r430, %p99;
-	sub.f32 	%r434, %r433, %r44;
-	div.rn.f32 	%r46, %r434, %r43;
-	div.rn.f32 	%r47, %r45, %r434;
-	setp.gt.f32 	%p100, %r46, %r47;
-	selp.f32 	%r824, %r47, %r46, %p100;
-	add.f32 	%r435, %r31, %r824;
-	sub.f32 	%r436, %r435, %r36;
-	div.rn.f32 	%r823, %r436, %r38;
-	setp.gtu.f32 	%p101, %r824, 0f37D1B717;
-	setp.geu.f32 	%p102, %r823, 0f00000000;
-	setp.leu.f32 	%p103, %r823, 0f3F800000;
-	and.pred 	%p104, %p102, %p103;
-	and.pred 	%p105, %p101, %p104;
-	@%p105 bra 	$L__BB2_45;
-// %bb.44:                              //   in Loop: Header=BB2_37 Depth=2
-	selp.f32 	%r824, %r46, %r47, %p100;
-	add.f32 	%r437, %r31, %r824;
-	sub.f32 	%r438, %r437, %r36;
-	div.rn.f32 	%r823, %r438, %r38;
-	setp.le.f32 	%p106, %r824, 0f37D1B717;
-	setp.lt.f32 	%p107, %r823, 0f00000000;
-	setp.gt.f32 	%p108, %r823, 0f3F800000;
-	or.pred 	%p109, %p107, %p108;
-	or.pred 	%p110, %p106, %p109;
-	@%p110 bra 	$L__BB2_47;
-$L__BB2_45:                             //   in Loop: Header=BB2_37 Depth=2
-	setp.leu.f32 	%p111, %r824, 0f37D1B717;
-	@%p111 bra 	$L__BB2_47;
-// %bb.46:                              //   in Loop: Header=BB2_37 Depth=2
-	setp.lt.f32 	%p112, %r824, %r825;
-	setp.ge.f32 	%p113, %r823, 0f00000000;
-	setp.le.f32 	%p114, %r823, 0f3F800000;
-	and.pred 	%p115, %p113, %p114;
-	and.pred 	%p174, %p112, %p115;
-$L__BB2_47:                             //   in Loop: Header=BB2_37 Depth=2
-	not.pred 	%p116, %p174;
-	@%p116 bra 	$L__BB2_49;
+	shr.u32 	%r185, %r171, 16;
+	xor.b32 	%r186, %r185, %r171;
+	mul.lo.s32 	%r187, %r186, 2146121005;
+	shr.u32 	%r188, %r187, 15;
+	xor.b32 	%r189, %r188, %r187;
+	mul.lo.s32 	%r190, %r189, -2073254261;
+	shr.u32 	%r191, %r190, 16;
+	xor.b32 	%r192, %r191, %r190;
+	cvt.rn.f32.s32 	%r193, %r171;
+	sub.f32 	%r194, %r172, %r193;
+	add.s32 	%r195, %r192, -1640531527;
+	shr.u32 	%r196, %r195, 16;
+	xor.b32 	%r197, %r196, %r195;
+	mul.lo.s32 	%r198, %r197, 2146121005;
+	shr.u32 	%r199, %r198, 15;
+	xor.b32 	%r200, %r199, %r198;
+	mul.lo.s32 	%r201, %r200, -2073254261;
+	shr.u32 	%r202, %r201, 16;
+	xor.b32 	%r203, %r202, %r201;
+	shr.u32 	%r204, %r203, 8;
+	cvt.rn.f32.u32 	%r205, %r204;
+	fma.rn.f32 	%r206, %r205, 0fB3800000, %r194;
+	div.rn.f32 	%r207, %r206, 0f3DCCCCCD;
+	mul.f32 	%r208, %r207, %r207;
+	mul.f32 	%r174, %r208, 0fBFB8AA3B;
+	// begin inline asm
+	ex2.approx.f32 %r173,%r174;
+	// end inline asm
+	add.s32 	%r209, %r203, -1640531527;
+	shr.u32 	%r210, %r209, 16;
+	xor.b32 	%r211, %r210, %r209;
+	mul.lo.s32 	%r212, %r211, 2146121005;
+	shr.u32 	%r213, %r212, 15;
+	xor.b32 	%r214, %r213, %r212;
+	mul.lo.s32 	%r215, %r214, -2073254261;
+	shr.u32 	%r216, %r215, 24;
+	shr.u32 	%r217, %r215, 8;
+	xor.b32 	%r218, %r216, %r217;
+	cvt.rn.f32.u32 	%r219, %r218;
+	fma.rn.f32 	%r220, %r219, 0f33800000, 0fBF000000;
+	mul.f32 	%r221, %r173, %r220;
+	mul.f32 	%r176, %r172, 0f40466666;
+	// begin inline asm
+	sin.approx.f32 %r175,%r176;
+	// end inline asm
+	mul.f32 	%r222, %r221, 0f41800000;
+	mul.hi.s32 	%r223, %r171, -1274330955;
+	add.s32 	%r224, %r223, %r171;
+	shr.u32 	%r225, %r224, 31;
+	shr.s32 	%r226, %r224, 6;
+	add.s32 	%r227, %r226, %r225;
+	mul.lo.s32 	%r228, %r227, 91;
+	sub.s32 	%r229, %r171, %r228;
+	cvt.rn.f64.s32 	%rd71, %r229;
+	fma.rn.f64 	%rd72, %rd67, 0d4008000000000000, %rd71;
+	cvt.rn.f32.f64 	%r178, %rd72;
+	// begin inline asm
+	sin.approx.f32 %r177,%r178;
+	// end inline asm
+	fma.rn.f32 	%r230, %r177, %r222, %r175;
+	cvt.f64.f32 	%rd73, %r230;
+	mul.f64 	%rd74, %rd12, %rd73;
+	cvt.rn.f32.f64 	%r231, %rd74;
+	neg.f32 	%r232, %r688;
+	mul.f32 	%r233, %r687, %r687;
+	fma.rn.f32 	%r234, %r688, %r688, %r233;
+	add.f32 	%r180, %r234, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r179,%r180;
+	// end inline asm
+	rcp.rn.f32 	%r235, %r179;
+	mul.f32 	%r236, %r235, %r232;
+	mul.f32 	%r237, %r687, %r235;
+	mul.f32 	%r238, %r235, 0f00000000;
+	fma.rn.f32 	%r239, %r236, %r231, %r687;
+	fma.rn.f32 	%r240, %r237, %r231, %r688;
+	fma.rn.f32 	%r241, %r238, %r231, %r689;
+	mul.f32 	%r242, %r240, %r240;
+	fma.rn.f32 	%r243, %r239, %r239, %r242;
+	fma.rn.f32 	%r244, %r241, %r241, %r243;
+	add.f32 	%r182, %r244, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r181,%r182;
+	// end inline asm
+	rcp.rn.f32 	%r245, %r181;
+	mul.f32 	%r687, %r245, %r239;
+	mul.f32 	%r688, %r245, %r240;
+	mul.f32 	%r689, %r245, %r241;
+$L__BB2_36:                             //   in Loop: Header=BB2_2 Depth=1
+	mul.f32 	%r713, %r713, %r686;
+	mul.f32 	%r246, %r2, %r688;
+	fma.rn.f32 	%r247, %r4, %r687, %r246;
+	fma.rn.f32 	%r248, %r1, %r689, %r247;
+	setp.gt.f32 	%p41, %r248, 0f00000000;
+	neg.f32 	%r249, %r687;
+	neg.f32 	%r250, %r688;
+	neg.f32 	%r251, %r689;
+	selp.f32 	%r24, %r249, %r687, %p41;
+	selp.f32 	%r25, %r250, %r688, %p41;
+	selp.f32 	%r26, %r251, %r689, %p41;
+	ld.b64 	%rd75, [%rd11+136];
+	setp.ge.f64 	%p42, %rd75, 0d3FF0000000000000;
+	@%p42 bra 	$L__BB2_38;
+// %bb.37:                              //   in Loop: Header=BB2_2 Depth=1
+	ld.b32 	%r252, [%rd29];
+	add.s32 	%r253, %r252, -1640531527;
+	shr.u32 	%r254, %r253, 16;
+	xor.b32 	%r255, %r254, %r253;
+	mul.lo.s32 	%r256, %r255, 2146121005;
+	shr.u32 	%r257, %r256, 15;
+	xor.b32 	%r258, %r257, %r256;
+	mul.lo.s32 	%r259, %r258, -2073254261;
+	shr.u32 	%r260, %r259, 16;
+	xor.b32 	%r27, %r260, %r259;
+	st.b32 	[%rd29], %r27;
+	shr.u32 	%r261, %r27, 8;
+	cvt.rn.f32.u32 	%r262, %r261;
+	mul.f32 	%r263, %r262, 0f33800000;
+	cvt.f64.f32 	%rd76, %r263;
+	ld.b64 	%rd77, [%rd11+136];
+	setp.leu.f64 	%p43, %rd77, %rd76;
+	@%p43 bra 	$L__BB2_93;
+$L__BB2_38:                             //   in Loop: Header=BB2_2 Depth=1
+	cvt.u64.u32 	%rd10, %r684;
+	ld.b64 	%rd95, [%rd28+24];
+	mad.lo.s64 	%rd14, %rd10, 176, %rd95;
+	ld.b32 	%r32, [%rd14+160];
+	setp.eq.b32 	%p50, %r32, 0;
+	mov.b32 	%r692, 0f00000000;
+	@%p50 bra 	$L__BB2_52;
+// %bb.39:                              //   in Loop: Header=BB2_2 Depth=1
+	cvt.rn.f32.s32 	%r333, %r32;
+	fma.rn.f32 	%r330, %r682, %r333, 0fBF000000;
+	fma.rn.f32 	%r332, %r683, %r333, 0fBF000000;
+	// begin inline asm
+	cvt.rmi.s32.f32 %r329,%r330;
+	// end inline asm
+	// begin inline asm
+	cvt.rmi.s32.f32 %r331,%r332;
+	// end inline asm
+	add.s32 	%r33, %r32, -1;
+	ld.b64 	%rd120, [%rd28];
+	add.s64 	%rd16, %rd120, %rd121;
+	cvt.rn.f32.u32 	%r334, %r331;
+	sub.f32 	%r335, %r332, %r334;
+	setp.lt.f32 	%p51, %r335, 0f00000000;
+	neg.f32 	%r336, %r335;
+	selp.f32 	%r337, %r336, %r335, %p51;
+	mov.b32 	%r338, 0f3F800000;
+	sub.f32 	%r34, %r338, %r337;
+	mul.lo.s32 	%r339, %r331, %r32;
+	cvt.u64.u32 	%rd17, %r339;
+	or.b32 	%r340, %r331, %r329;
+	setp.gt.s32 	%p52, %r340, -1;
+	mov.b32 	%r690, 0f00000000;
+	mov.b32 	%r691, %r690;
+	@%p52 bra 	$L__BB2_40;
+	bra.uni 	$L__BB2_42;
+$L__BB2_40:                             //   in Loop: Header=BB2_2 Depth=1
+	add.s32 	%r36, %r331, %r329;
+	setp.ge.s32 	%p53, %r36, %r32;
+	mov.b32 	%r691, %r690;
+	@%p53 bra 	$L__BB2_42;
+// %bb.41:                              //   in Loop: Header=BB2_2 Depth=1
+	cvt.rn.f32.u32 	%r341, %r329;
+	sub.f32 	%r342, %r330, %r341;
+	setp.lt.f32 	%p54, %r342, 0f00000000;
+	neg.f32 	%r343, %r342;
+	selp.f32 	%r344, %r343, %r342, %p54;
+	mov.b32 	%r345, 0f3F800000;
+	sub.f32 	%r346, %r345, %r344;
+	mul.f32 	%r347, %r346, %r34;
+	setp.eq.b32 	%p55, %r36, %r33;
+	selp.b32 	%r348, 2, 1, %p55;
+	cvt.rn.f32.u32 	%r349, %r348;
+	ld.b64 	%rd122, [%rd14+152];
+	cvt.u64.u32 	%rd123, %r329;
+	add.s64 	%rd124, %rd17, %rd123;
+	add.s64 	%rd125, %rd124, %rd122;
+	mad.lo.s64 	%rd126, %rd125, 12, %rd16;
+	ld.b32 	%r350, [%rd126];
+	mul.f32 	%r351, %r347, %r350;
+	fma.rn.f32 	%r690, %r351, %r349, 0f00000000;
+	fma.rn.f32 	%r691, %r346, %r34, 0f00000000;
+$L__BB2_42:                             //   in Loop: Header=BB2_2 Depth=1
+	add.s32 	%r37, %r329, 1;
+	or.b32 	%r352, %r37, %r331;
+	setp.lt.s32 	%p56, %r352, 0;
+	add.s32 	%r674, %r37, %r331;
+	@%p56 bra 	$L__BB2_45;
+// %bb.43:                              //   in Loop: Header=BB2_2 Depth=1
+	setp.ge.s32 	%p57, %r674, %r32;
+	@%p57 bra 	$L__BB2_45;
+// %bb.44:                              //   in Loop: Header=BB2_2 Depth=1
+	cvt.rn.f32.u32 	%r353, %r37;
+	sub.f32 	%r354, %r330, %r353;
+	setp.lt.f32 	%p58, %r354, 0f00000000;
+	neg.f32 	%r355, %r354;
+	selp.f32 	%r356, %r355, %r354, %p58;
+	mov.b32 	%r357, 0f3F800000;
+	sub.f32 	%r358, %r357, %r356;
+	mul.f32 	%r359, %r34, %r358;
+	setp.eq.b32 	%p59, %r674, %r33;
+	selp.b32 	%r360, 2, 1, %p59;
+	cvt.rn.f32.u32 	%r361, %r360;
+	ld.b64 	%rd127, [%rd14+152];
+	cvt.u64.u32 	%rd128, %r37;
+	add.s64 	%rd129, %rd17, %rd128;
+	add.s64 	%rd130, %rd129, %rd127;
+	mad.lo.s64 	%rd131, %rd130, 12, %rd16;
+	ld.b32 	%r362, [%rd131];
+	mul.f32 	%r363, %r359, %r362;
+	fma.rn.f32 	%r690, %r363, %r361, %r690;
+	fma.rn.f32 	%r691, %r34, %r358, %r691;
+$L__BB2_45:                             //   in Loop: Header=BB2_2 Depth=1
+	cvt.u32.u64 	%r364, %rd17;
+	add.s32 	%r38, %r331, 1;
+	cvt.rn.f32.u32 	%r365, %r38;
+	sub.f32 	%r366, %r332, %r365;
+	setp.lt.f32 	%p60, %r366, 0f00000000;
+	neg.f32 	%r367, %r366;
+	selp.f32 	%r368, %r367, %r366, %p60;
+	mov.b32 	%r369, 0f3F800000;
+	sub.f32 	%r39, %r369, %r368;
+	add.s32 	%r370, %r364, %r32;
+	cvt.u64.u32 	%rd18, %r370;
+	or.b32 	%r371, %r38, %r329;
+	setp.gt.s32 	%p61, %r371, -1;
+	@%p61 bra 	$L__BB2_46;
 	bra.uni 	$L__BB2_48;
-$L__BB2_50:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.eq.b32 	%p124, %r826, 0;
-	selp.f32 	%r827, 0f3F800000, 0f00000000, %p124;
+$L__BB2_46:                             //   in Loop: Header=BB2_2 Depth=1
+	setp.ge.s32 	%p62, %r674, %r32;
+	@%p62 bra 	$L__BB2_48;
+// %bb.47:                              //   in Loop: Header=BB2_2 Depth=1
+	cvt.rn.f32.u32 	%r372, %r329;
+	sub.f32 	%r373, %r330, %r372;
+	setp.lt.f32 	%p63, %r373, 0f00000000;
+	neg.f32 	%r374, %r373;
+	selp.f32 	%r375, %r374, %r373, %p63;
+	mov.b32 	%r376, 0f3F800000;
+	sub.f32 	%r377, %r376, %r375;
+	mul.f32 	%r378, %r377, %r39;
+	setp.eq.b32 	%p64, %r674, %r33;
+	selp.b32 	%r379, 2, 1, %p64;
+	cvt.rn.f32.u32 	%r380, %r379;
+	ld.b64 	%rd132, [%rd14+152];
+	cvt.u64.u32 	%rd133, %r329;
+	add.s64 	%rd134, %rd18, %rd133;
+	add.s64 	%rd135, %rd134, %rd132;
+	mad.lo.s64 	%rd136, %rd135, 12, %rd16;
+	ld.b32 	%r381, [%rd136];
+	mul.f32 	%r382, %r378, %r381;
+	fma.rn.f32 	%r690, %r382, %r380, %r690;
+	fma.rn.f32 	%r691, %r377, %r39, %r691;
+$L__BB2_48:                             //   in Loop: Header=BB2_2 Depth=1
+	or.b32 	%r383, %r38, %r37;
+	setp.lt.s32 	%p65, %r383, 0;
+	@%p65 bra 	$L__BB2_51;
+// %bb.49:                              //   in Loop: Header=BB2_2 Depth=1
+	add.s32 	%r35, %r38, %r37;
+	setp.ge.s32 	%p66, %r35, %r32;
+	@%p66 bra 	$L__BB2_51;
+// %bb.50:                              //   in Loop: Header=BB2_2 Depth=1
+	cvt.rn.f32.u32 	%r384, %r37;
+	sub.f32 	%r385, %r330, %r384;
+	setp.lt.f32 	%p67, %r385, 0f00000000;
+	neg.f32 	%r386, %r385;
+	selp.f32 	%r387, %r386, %r385, %p67;
+	mov.b32 	%r388, 0f3F800000;
+	sub.f32 	%r389, %r388, %r387;
+	mul.f32 	%r390, %r389, %r39;
+	setp.eq.b32 	%p68, %r35, %r33;
+	selp.b32 	%r391, 2, 1, %p68;
+	cvt.rn.f32.u32 	%r392, %r391;
+	ld.b64 	%rd137, [%rd14+152];
+	cvt.u64.u32 	%rd138, %r37;
+	add.s64 	%rd139, %rd18, %rd138;
+	add.s64 	%rd140, %rd139, %rd137;
+	mad.lo.s64 	%rd141, %rd140, 12, %rd16;
+	ld.b32 	%r393, [%rd141];
+	mul.f32 	%r394, %r390, %r393;
+	fma.rn.f32 	%r690, %r394, %r392, %r690;
+	fma.rn.f32 	%r691, %r389, %r39, %r691;
 $L__BB2_51:                             //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r468, %r30, 0f3EC7AE14;
-	fma.rn.f32 	%r445, %r29, 0f409A3D71, %r468;
+	setp.gt.f32 	%p69, %r691, 0f00000000;
+	div.rn.f32 	%r395, %r690, %r691;
+	selp.f32 	%r692, %r395, 0f00000000, %p69;
+$L__BB2_52:                             //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd13, [%rd28+120];
+	ld.b64 	%rd94, [%rd28+112];
+	ld.b64 	%rd96, [%rd14+144];
+	mad.lo.s64 	%rd15, %rd96, 176, %rd94;
+	add.s64 	%rd97, %rd15, 8;
+	add.s64 	%rd98, %rd15, 16;
+	selp.b64 	%rd99, %rd97, %rd98, %p116;
+	selp.b64 	%rd100, %rd15, %rd99, %p117;
+	ld.b64 	%rd101, [%rd100];
+	cvt.rn.f32.f64 	%r28, %rd101;
+	add.s64 	%rd108, %rd15, 48;
+	add.s64 	%rd109, %rd15, 56;
+	add.s64 	%rd110, %rd15, 64;
+	selp.b64 	%rd111, %rd109, %rd110, %p116;
+	selp.b64 	%rd112, %rd108, %rd111, %p117;
+	ld.b64 	%rd113, [%rd112];
+	cvt.rn.f32.f64 	%r30, %rd113;
+	add.s64 	%rd114, %rd13, 144;
+	add.s64 	%rd115, %rd13, 152;
+	add.s64 	%rd116, %rd13, 160;
+	selp.b64 	%rd117, %rd115, %rd116, %p116;
+	selp.b64 	%rd118, %rd114, %rd117, %p117;
+	ld.b64 	%rd119, [%rd118];
+	cvt.rn.f32.f64 	%r31, %rd119;
+	add.f32 	%r396, %r692, %r31;
+	fma.rn.f32 	%r707, %r396, %r28, %r30;
+	ld.b64 	%rd142, [%rd13+216];
+	setp.eq.b64 	%p70, %rd142, 0;
+	@%p70 bra 	$L__BB2_92;
+// %bb.53:                              //   in Loop: Header=BB2_2 Depth=1
+	add.s64 	%rd102, %rd15, 24;
+	add.s64 	%rd103, %rd15, 32;
+	add.s64 	%rd104, %rd15, 40;
+	selp.b64 	%rd105, %rd103, %rd104, %p116;
+	selp.b64 	%rd106, %rd102, %rd105, %p117;
+	ld.b64 	%rd107, [%rd106];
+	cvt.rn.f32.f64 	%r29, %rd107;
+	fma.rn.f32 	%r40, %r24, 0f37D1B717, %r712;
+	fma.rn.f32 	%r41, %r25, 0f37D1B717, %r711;
+	fma.rn.f32 	%r42, %r26, 0f37D1B717, %r710;
+	mov.b64 	%rd198, 0;
+                                        // implicit-def: %r706
+                                        // implicit-def: %r705
+                                        // implicit-def: %r704
+	bra.uni 	$L__BB2_54;
+$L__BB2_90:                             //   in Loop: Header=BB2_54 Depth=2
+	mul.f32 	%r650, %r703, %r29;
+	fma.rn.f32 	%r651, %r49, %r28, %r650;
+	fma.rn.f32 	%r707, %r693, %r651, %r707;
+$L__BB2_91:                             //   in Loop: Header=BB2_54 Depth=2
+	add.s64 	%rd198, %rd198, 1;
+	ld.b64 	%rd169, [%rd13+216];
+	setp.gt.u64 	%p115, %rd169, %rd198;
+	@%p115 bra 	$L__BB2_54;
+	bra.uni 	$L__BB2_92;
+$L__BB2_54:                             //   Parent Loop BB2_2 Depth=1
+                                        // =>  This Loop Header: Depth=2
+                                        //       Child Loop BB2_72 Depth 3
+                                        //         Child Loop BB2_76 Depth 4
+	ld.b64 	%rd143, [%rd28+128];
+	mad.lo.s64 	%rd19, %rd198, 72, %rd143;
+	ld.b64 	%rd20, [%rd19+64];
+	setp.eq.b64 	%p71, %rd20, 2;
+	@%p71 bra 	$L__BB2_91;
+// %bb.55:                              //   in Loop: Header=BB2_54 Depth=2
+	selp.b64 	%rd144, 32, 40, %p116;
+	selp.b64 	%rd145, 24, %rd144, %p117;
+	add.s64 	%rd146, %rd19, %rd145;
+	ld.b64 	%rd147, [%rd146];
+	cvt.rn.f32.f64 	%r693, %rd147;
+	setp.ne.b64 	%p72, %rd20, 0;
+	ld.b64 	%rd148, [%rd19];
+	ld.b64 	%rd149, [%rd19+8];
+	ld.b64 	%rd150, [%rd19+16];
+	cvt.rn.f32.f64 	%r43, %rd148;
+	cvt.rn.f32.f64 	%r44, %rd149;
+	cvt.rn.f32.f64 	%r45, %rd150;
+	@%p72 bra 	$L__BB2_57;
+	bra.uni 	$L__BB2_56;
+$L__BB2_57:                             //   in Loop: Header=BB2_54 Depth=2
+	sub.f32 	%r408, %r43, %r712;
+	sub.f32 	%r409, %r44, %r711;
+	sub.f32 	%r410, %r45, %r710;
+	mul.f32 	%r411, %r409, %r409;
+	fma.rn.f32 	%r412, %r408, %r408, %r411;
+	fma.rn.f32 	%r413, %r410, %r410, %r412;
+	add.f32 	%r398, %r413, 0f0DA24260;
 	// begin inline asm
-	sin.approx.f32 %r444,%r445;
+	sqrt.rn.f32 %r397,%r398;
 	// end inline asm
-	add.f32 	%r469, %r29, 0fBEF0A3D7;
-	mul.f32 	%r470, %r469, 0f3F6E147B;
-	neg.f32 	%r471, %r470;
-	add.f32 	%r472, %r30, 0fBF23D70A;
-	mul.f32 	%r473, %r472, 0f3F6147AE;
-	mul.f32 	%r474, %r473, %r473;
-	neg.f32 	%r475, %r474;
-	fma.rn.f32 	%r476, %r470, %r471, %r475;
-	mul.f32 	%r447, %r476, 0f3FB8AA3B;
+	rcp.rn.f32 	%r414, %r397;
+	mul.f32 	%r415, %r408, %r414;
+	mul.f32 	%r416, %r409, %r414;
+	mul.f32 	%r417, %r410, %r414;
+	ld.b64 	%rd151, [%rd19+48];
+	cvt.rn.f32.f64 	%r418, %rd151;
+	abs.f32 	%r419, %r417;
+	setp.lt.f32 	%p73, %r419, 0f3F733333;
+	selp.f32 	%r420, 0f3F800000, 0f00000000, %p73;
+	selp.f32 	%r421, 0f00000000, 0f3F800000, %p73;
+	mul.f32 	%r422, %r417, %r421;
+	neg.f32 	%r423, %r422;
+	fma.rn.f32 	%r424, %r416, %r420, %r423;
+	mul.f32 	%r425, %r415, %r420;
+	neg.f32 	%r426, %r425;
+	fma.rn.f32 	%r427, %r417, 0f00000000, %r426;
+	mul.f32 	%r428, %r416, 0f00000000;
+	neg.f32 	%r429, %r428;
+	fma.rn.f32 	%r430, %r415, %r421, %r429;
+	mul.f32 	%r431, %r427, %r427;
+	fma.rn.f32 	%r432, %r424, %r424, %r431;
+	fma.rn.f32 	%r433, %r430, %r430, %r432;
+	add.f32 	%r400, %r433, 0f0DA24260;
 	// begin inline asm
-	ex2.approx.f32 %r446,%r447;
+	sqrt.rn.f32 %r399,%r400;
 	// end inline asm
-	add.f32 	%r477, %r29, 0f3FB0A3D7;
-	mul.f32 	%r478, %r477, 0f3F9EB852;
-	neg.f32 	%r479, %r478;
-	add.f32 	%r480, %r30, 0fBEC7AE14;
-	mul.f32 	%r481, %r480, 0f3F1EB852;
-	mul.f32 	%r482, %r481, %r481;
-	neg.f32 	%r483, %r482;
-	fma.rn.f32 	%r484, %r478, %r479, %r483;
-	mul.f32 	%r449, %r484, 0f3FB8AA3B;
+	rcp.rn.f32 	%r434, %r399;
+	mul.f32 	%r435, %r434, %r424;
+	mul.f32 	%r436, %r434, %r427;
+	mul.f32 	%r437, %r434, %r430;
+	ld.b32 	%r438, [%rd29];
+	add.s32 	%r439, %r438, -1640531527;
+	shr.u32 	%r440, %r439, 16;
+	xor.b32 	%r441, %r440, %r439;
+	mul.lo.s32 	%r442, %r441, 2146121005;
+	shr.u32 	%r443, %r442, 15;
+	xor.b32 	%r444, %r443, %r442;
+	mul.lo.s32 	%r445, %r444, -2073254261;
+	shr.u32 	%r446, %r445, 16;
+	xor.b32 	%r447, %r446, %r445;
+	shr.u32 	%r448, %r447, 8;
+	cvt.rn.f32.u32 	%r449, %r448;
+	mul.f32 	%r450, %r449, 0f33800000;
+	mul.f32 	%r404, %r450, 0f40C90FDB;
+	add.s32 	%r451, %r447, -1640531527;
+	shr.u32 	%r452, %r451, 16;
+	xor.b32 	%r453, %r452, %r451;
+	mul.lo.s32 	%r454, %r453, 2146121005;
+	shr.u32 	%r455, %r454, 15;
+	xor.b32 	%r456, %r455, %r454;
+	mul.lo.s32 	%r457, %r456, -2073254261;
+	shr.u32 	%r458, %r457, 16;
+	xor.b32 	%r459, %r458, %r457;
+	st.b32 	[%rd29], %r459;
+	shr.u32 	%r460, %r459, 8;
+	cvt.rn.f32.u32 	%r461, %r460;
+	mul.f32 	%r402, %r461, 0f33800000;
 	// begin inline asm
-	ex2.approx.f32 %r448,%r449;
+	sqrt.rn.f32 %r401,%r402;
 	// end inline asm
+	mul.f32 	%r462, %r401, %r418;
 	// begin inline asm
-	sqrt.rn.f32 %r450,%r451;
+	sin.approx.f32 %r403,%r404;
 	// end inline asm
-	add.f32 	%r485, %r450, 0fBEE45A1D;
-	div.rn.f32 	%r486, %r485, 0f3D1374BC;
-	neg.f32 	%r487, %r486;
-	mul.f32 	%r488, %r486, %r487;
-	mul.f32 	%r453, %r488, 0f3FB8AA3B;
+	mul.f32 	%r463, %r417, %r436;
+	neg.f32 	%r464, %r463;
+	fma.rn.f32 	%r465, %r416, %r437, %r464;
+	mul.f32 	%r466, %r415, %r437;
+	neg.f32 	%r467, %r466;
+	fma.rn.f32 	%r468, %r417, %r435, %r467;
+	mul.f32 	%r469, %r416, %r435;
+	neg.f32 	%r470, %r469;
+	fma.rn.f32 	%r471, %r415, %r436, %r470;
+	fma.rn.f32 	%r406, %r450, 0f40C90FDB, 0f3FC90FDA;
 	// begin inline asm
-	ex2.approx.f32 %r452,%r453;
+	sin.approx.f32 %r405,%r406;
 	// end inline asm
-	div.rn.f32 	%r489, %r29, 0f3ED70A3D;
-	neg.f32 	%r490, %r489;
-	div.rn.f32 	%r491, %r30, 0f3EFAE148;
-	mul.f32 	%r492, %r491, %r491;
-	neg.f32 	%r493, %r492;
-	fma.rn.f32 	%r494, %r489, %r490, %r493;
-	mul.f32 	%r455, %r494, 0f3FB8AA3B;
+	mul.f32 	%r472, %r405, %r465;
+	mul.f32 	%r473, %r405, %r468;
+	mul.f32 	%r474, %r405, %r471;
+	fma.rn.f32 	%r475, %r403, %r435, %r472;
+	fma.rn.f32 	%r476, %r403, %r436, %r473;
+	fma.rn.f32 	%r477, %r403, %r437, %r474;
+	fma.rn.f32 	%r46, %r462, %r475, %r408;
+	fma.rn.f32 	%r47, %r462, %r476, %r409;
+	fma.rn.f32 	%r48, %r462, %r477, %r410;
+	mul.f32 	%r478, %r47, %r47;
+	fma.rn.f32 	%r479, %r46, %r46, %r478;
+	fma.rn.f32 	%r407, %r48, %r48, %r479;
 	// begin inline asm
-	ex2.approx.f32 %r454,%r455;
+	sqrt.rn.f32 %r700,%r407;
 	// end inline asm
-	add.f32 	%r495, %r29, 0fBEE66666;
-	mul.f32 	%r496, %r495, 0f3FC00000;
+	setp.le.f32 	%p74, %r700, 0f37D1B717;
+	@%p74 bra 	$L__BB2_59;
+// %bb.58:                              //   in Loop: Header=BB2_54 Depth=2
+	rcp.rn.f32 	%r480, %r700;
+	mul.f32 	%r704, %r480, %r46;
+	mul.f32 	%r705, %r480, %r47;
+	mul.f32 	%r706, %r480, %r48;
+	mul.f32 	%r481, %r700, %r700;
+	div.rn.f32 	%r693, %r693, %r481;
+$L__BB2_59:                             //   in Loop: Header=BB2_54 Depth=2
+	@%p74 bra 	$L__BB2_91;
+	bra.uni 	$L__BB2_60;
+$L__BB2_56:                             //   in Loop: Header=BB2_54 Depth=2
+	ld.b64 	%rd152, [%rd19+48];
+	cvt.rn.f32.f64 	%r492, %rd152;
+	abs.f32 	%r493, %r45;
+	setp.lt.f32 	%p75, %r493, 0f3F733333;
+	selp.f32 	%r494, 0f3F800000, 0f00000000, %p75;
+	selp.f32 	%r495, 0f00000000, 0f3F800000, %p75;
+	mul.f32 	%r496, %r495, %r45;
 	neg.f32 	%r497, %r496;
-	add.f32 	%r498, %r30, 0fBF99999A;
-	mul.f32 	%r499, %r498, 0f3FC00000;
-	mul.f32 	%r500, %r499, %r499;
-	neg.f32 	%r501, %r500;
-	fma.rn.f32 	%r502, %r496, %r497, %r501;
-	mul.f32 	%r457, %r502, 0f3FB8AA3B;
+	fma.rn.f32 	%r498, %r494, %r44, %r497;
+	mul.f32 	%r499, %r494, %r43;
+	neg.f32 	%r500, %r499;
+	fma.rn.f32 	%r501, %r45, 0f00000000, %r500;
+	mul.f32 	%r502, %r44, 0f00000000;
+	neg.f32 	%r503, %r502;
+	fma.rn.f32 	%r504, %r495, %r43, %r503;
+	mul.f32 	%r505, %r501, %r501;
+	fma.rn.f32 	%r506, %r498, %r498, %r505;
+	fma.rn.f32 	%r507, %r504, %r504, %r506;
+	add.f32 	%r483, %r507, 0f0DA24260;
 	// begin inline asm
-	ex2.approx.f32 %r456,%r457;
+	sqrt.rn.f32 %r482,%r483;
 	// end inline asm
-	mul.f32 	%r534, %r29, 0f42C00000;
+	rcp.rn.f32 	%r508, %r482;
+	mul.f32 	%r509, %r498, %r508;
+	mul.f32 	%r510, %r501, %r508;
+	mul.f32 	%r511, %r504, %r508;
+	ld.b32 	%r512, [%rd29];
+	add.s32 	%r513, %r512, -1640531527;
+	shr.u32 	%r514, %r513, 16;
+	xor.b32 	%r515, %r514, %r513;
+	mul.lo.s32 	%r516, %r515, 2146121005;
+	shr.u32 	%r517, %r516, 15;
+	xor.b32 	%r518, %r517, %r516;
+	mul.lo.s32 	%r519, %r518, -2073254261;
+	shr.u32 	%r520, %r519, 16;
+	xor.b32 	%r521, %r520, %r519;
+	shr.u32 	%r522, %r521, 8;
+	cvt.rn.f32.u32 	%r523, %r522;
+	mul.f32 	%r524, %r523, 0f33800000;
+	mul.f32 	%r487, %r524, 0f40C90FDB;
+	add.s32 	%r525, %r521, -1640531527;
+	shr.u32 	%r526, %r525, 16;
+	xor.b32 	%r527, %r526, %r525;
+	mul.lo.s32 	%r528, %r527, 2146121005;
+	shr.u32 	%r529, %r528, 15;
+	xor.b32 	%r530, %r529, %r528;
+	mul.lo.s32 	%r531, %r530, -2073254261;
+	shr.u32 	%r532, %r531, 16;
+	xor.b32 	%r533, %r532, %r531;
+	st.b32 	[%rd29], %r533;
+	shr.u32 	%r534, %r533, 8;
+	cvt.rn.f32.u32 	%r535, %r534;
+	mul.f32 	%r485, %r535, 0f33800000;
 	// begin inline asm
-	cvt.rmi.s32.f32 %r458,%r534;
+	sqrt.rn.f32 %r484,%r485;
 	// end inline asm
-	mul.f32 	%r536, %r30, 0f42C00000;
+	mul.f32 	%r536, %r484, %r492;
 	// begin inline asm
-	cvt.rmi.s32.f32 %r459,%r536;
+	sin.approx.f32 %r486,%r487;
 	// end inline asm
-	shr.u32 	%r503, %r459, 16;
-	xor.b32 	%r504, %r503, %r459;
-	mul.lo.s32 	%r505, %r504, 2146121005;
-	shr.u32 	%r506, %r505, 15;
-	xor.b32 	%r507, %r506, %r505;
-	mul.lo.s32 	%r508, %r507, -2073254261;
-	shr.u32 	%r509, %r508, 16;
-	xor.b32 	%r510, %r458, %r509;
-	xor.b32 	%r511, %r510, %r508;
-	shr.u32 	%r512, %r511, 16;
-	xor.b32 	%r513, %r512, %r511;
-	mul.lo.s32 	%r514, %r513, 2146121005;
-	shr.u32 	%r515, %r514, 15;
-	xor.b32 	%r516, %r515, %r514;
-	mul.lo.s32 	%r517, %r516, -2073254261;
-	shr.u32 	%r518, %r517, 16;
-	xor.b32 	%r519, %r518, %r517;
-	mul.f32 	%r461, %r30, 0f41700000;
+	mul.f32 	%r537, %r510, %r45;
+	neg.f32 	%r538, %r537;
+	fma.rn.f32 	%r539, %r511, %r44, %r538;
+	mul.f32 	%r540, %r511, %r43;
+	neg.f32 	%r541, %r540;
+	fma.rn.f32 	%r542, %r509, %r45, %r541;
+	mul.f32 	%r543, %r509, %r44;
+	neg.f32 	%r544, %r543;
+	fma.rn.f32 	%r545, %r510, %r43, %r544;
+	fma.rn.f32 	%r489, %r524, 0f40C90FDB, 0f3FC90FDA;
 	// begin inline asm
-	sin.approx.f32 %r460,%r461;
+	sin.approx.f32 %r488,%r489;
 	// end inline asm
-	fma.rn.f32 	%r463, %r29, 0f429C0000, %r460;
+	mul.f32 	%r546, %r539, %r488;
+	mul.f32 	%r547, %r542, %r488;
+	mul.f32 	%r548, %r545, %r488;
+	fma.rn.f32 	%r549, %r509, %r486, %r546;
+	fma.rn.f32 	%r550, %r510, %r486, %r547;
+	fma.rn.f32 	%r551, %r511, %r486, %r548;
+	fma.rn.f32 	%r552, %r536, %r549, %r43;
+	fma.rn.f32 	%r553, %r536, %r550, %r44;
+	fma.rn.f32 	%r554, %r536, %r551, %r45;
+	mul.f32 	%r555, %r553, %r553;
+	fma.rn.f32 	%r556, %r552, %r552, %r555;
+	fma.rn.f32 	%r557, %r554, %r554, %r556;
+	add.f32 	%r491, %r557, 0f0DA24260;
 	// begin inline asm
-	sin.approx.f32 %r462,%r463;
+	sqrt.rn.f32 %r490,%r491;
 	// end inline asm
-	mul.f32 	%r465, %r29, 0f41000000;
-	// begin inline asm
-	sin.approx.f32 %r464,%r465;
-	// end inline asm
-	fma.rn.f32 	%r467, %r30, 0f42AA0000, %r464;
-	// begin inline asm
-	sin.approx.f32 %r466,%r467;
-	// end inline asm
-	mul.f32 	%r520, %r462, %r466;
-	mul.f32 	%r828, %r520, 0f3B23D70A;
-	add.s32 	%r521, %r519, -1640531527;
-	shr.u32 	%r522, %r521, 16;
-	xor.b32 	%r523, %r522, %r521;
-	mul.lo.s32 	%r524, %r523, 2146121005;
-	shr.u32 	%r525, %r524, 15;
-	xor.b32 	%r526, %r525, %r524;
-	mul.lo.s32 	%r527, %r526, -2073254261;
-	shr.u32 	%r528, %r527, 24;
-	shr.u32 	%r529, %r527, 8;
-	xor.b32 	%r530, %r528, %r529;
-	cvt.rn.f32.u32 	%r531, %r530;
-	mul.f32 	%r532, %r531, 0f33800000;
-	setp.geu.f32 	%p125, %r532, 0f3AEBEDFA;
-	@%p125 bra 	$L__BB2_53;
-// %bb.52:                              //   in Loop: Header=BB2_2 Depth=1
-	// begin inline asm
-	cvt.rmi.s32.f32 %r533,%r534;
-	// end inline asm
-	cvt.rn.f32.s32 	%r539, %r533;
-	sub.f32 	%r540, %r534, %r539;
-	fma.rn.f32 	%r541, %r540, 0f40000000, 0fBF800000;
-	// begin inline asm
-	cvt.rmi.s32.f32 %r535,%r536;
-	// end inline asm
-	cvt.rn.f32.s32 	%r542, %r535;
-	sub.f32 	%r543, %r536, %r542;
-	fma.rn.f32 	%r544, %r543, 0f40000000, 0fBF800000;
-	mul.f32 	%r545, %r544, %r544;
-	fma.rn.f32 	%r546, %r541, %r541, %r545;
-	mul.f32 	%r547, %r546, 0fC0800000;
-	mul.f32 	%r538, %r547, 0f3FB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r537,%r538;
-	// end inline asm
-	fma.rn.f32 	%r828, %r537, 0fBDF1A9FC, %r828;
-$L__BB2_53:                             //   in Loop: Header=BB2_2 Depth=1
-	add.f32 	%r554, %r29, 0fBD8F5C29;
-	div.rn.f32 	%r555, %r554, 0f3C9374BC;
-	mul.f32 	%r556, %r555, %r555;
-	mul.f32 	%r549, %r556, 0fBFB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r548,%r549;
-	// end inline asm
-	ld.b64 	%rd2, [%rd3+56];
-	cvt.u32.u64 	%r48, %rd2;
-	add.f32 	%r557, %r29, 0f400CCCCD;
-	cvt.rn.f32.s32 	%r49, %r48;
-	mul.f32 	%r558, %r557, %r49;
-	div.rn.f32 	%r559, %r558, 0f40A66666;
-	add.f32 	%r551, %r559, 0fBF000000;
-	add.f32 	%r560, %r30, 0f3FCCCCCD;
-	mul.f32 	%r561, %r560, %r49;
-	div.rn.f32 	%r562, %r561, 0f40A66666;
-	add.f32 	%r553, %r562, 0fBF000000;
-	// begin inline asm
-	cvt.rmi.s32.f32 %r550,%r551;
-	// end inline asm
-	// begin inline asm
-	cvt.rmi.s32.f32 %r552,%r553;
-	// end inline asm
-	add.s32 	%r563, %r48, -1;
-	mov.b32 	%r829, 0f00000000;
-	max.u32 	%r564, %r550, %r552;
-	setp.ge.u32 	%p126, %r564, %r563;
-	@%p126 bra 	$L__BB2_55;
-// %bb.54:                              //   in Loop: Header=BB2_2 Depth=1
-	ld.b64 	%rd31, [%rd3];
-	mad.lo.s32 	%r565, %r552, %r48, %r550;
-	mul.lo.s32 	%r566, %r565, 3;
-	mul.wide.s32 	%rd32, %r566, 4;
-	add.s64 	%rd33, %rd31, %rd32;
-	shl.b64 	%rd34, %rd1, 2;
-	add.s64 	%rd35, %rd33, %rd34;
-	cvt.rn.f32.s32 	%r567, %r550;
-	sub.f32 	%r568, %r551, %r567;
-	cvt.rn.f32.s32 	%r569, %r552;
-	sub.f32 	%r570, %r553, %r569;
-	ld.b32 	%r571, [%rd35];
-	mov.b32 	%r572, 0f3F800000;
-	sub.f32 	%r573, %r572, %r568;
-	ld.b32 	%r574, [%rd35+12];
-	mul.f32 	%r575, %r568, %r574;
-	fma.rn.f32 	%r576, %r573, %r571, %r575;
-	sub.f32 	%r577, %r572, %r570;
-	mul.lo.s64 	%rd36, %rd2, 12884901888;
-	shr.s64 	%rd37, %rd36, 30;
-	add.s64 	%rd38, %rd35, %rd37;
-	ld.b32 	%r578, [%rd38];
-	ld.b32 	%r579, [%rd38+12];
-	mul.f32 	%r580, %r568, %r579;
-	fma.rn.f32 	%r581, %r573, %r578, %r580;
-	mul.f32 	%r582, %r570, %r581;
-	fma.rn.f32 	%r583, %r577, %r576, %r582;
-	div.rn.f32 	%r584, %r49, 0f40A66666;
-	mul.f32 	%r585, %r584, %r584;
-	mul.f32 	%r586, %r585, 0f424F5C29;
-	ld.b64 	%rd39, [%rd3+96];
-	cvt.rn.f32.u64 	%r587, %rd39;
-	div.rn.f32 	%r588, %r586, %r587;
-	mul.f32 	%r589, %r588, %r583;
-	mul.f32 	%r829, %r589, 0f3E6B851F;
-$L__BB2_55:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.gt.f32 	%p127, %r451, 0f3F800000;
-	selp.f32 	%r592, 0f3F800000, %r451, %p127;
-	fma.rn.f32 	%r593, %r592, 0f3ECCCCCD, 0f3F19999A;
-	mul.f32 	%r594, %r7, %r446;
-	fma.rn.f32 	%r595, %r6, %r593, %r594;
-	fma.rn.f32 	%r596, %r452, 0f3F418937, %r595;
-	fma.rn.f32 	%r597, %r454, 0f3E23D70A, %r596;
-	fma.rn.f32 	%r598, %r456, 0f3D916873, %r597;
-	mov.b32 	%r599, 0fBF99999A;
-	sub.f32 	%r600, %r599, %r30;
-	mul.f32 	%r601, %r600, 0f40400000;
-	setp.lt.f32 	%p128, %r601, 0f00000000;
-	setp.gt.f32 	%p129, %r601, 0f3F800000;
-	selp.f32 	%r602, 0f3F800000, %r601, %p129;
-	selp.f32 	%r603, 0f00000000, %r602, %p128;
-	mul.f32 	%r604, %r603, %r603;
-	fma.rn.f32 	%r605, %r603, 0fC0000000, 0f40400000;
-	mul.f32 	%r606, %r604, %r605;
-	mul.f32 	%r607, %r606, %r548;
-	fma.rn.f32 	%r608, %r607, 0fBE25E354, %r598;
-	fma.rn.f32 	%r609, %r448, 0f3E7AE148, %r8;
-	setp.lt.f32 	%p130, %r444, 0f00000000;
-	neg.f32 	%r610, %r444;
-	selp.f32 	%r611, %r610, %r444, %p130;
-	add.f32 	%r612, %r611, 0fBEAE147B;
-	mul.f32 	%r613, %r612, 0f40E00000;
-	setp.lt.f32 	%p131, %r613, 0f00000000;
-	setp.gt.f32 	%p132, %r613, 0f3F800000;
-	selp.f32 	%r614, 0f3F800000, %r613, %p132;
-	selp.f32 	%r615, 0f00000000, %r614, %p131;
-	mul.f32 	%r616, %r615, %r615;
-	fma.rn.f32 	%r617, %r615, 0fC0000000, 0f40400000;
-	mul.f32 	%r618, %r616, %r617;
-	mul.f32 	%r619, %r618, 0f3DBA5E35;
-	mov.b32 	%r620, 0fBFE3D70A;
-	sub.f32 	%r621, %r620, %r30;
-	fma.rn.f32 	%r622, %r29, 0f3E8A3D71, %r621;
-	mul.f32 	%r623, %r622, 0f40400000;
-	setp.lt.f32 	%p133, %r623, 0f00000000;
-	setp.gt.f32 	%p134, %r623, 0f3F800000;
-	selp.f32 	%r624, 0f3F800000, %r623, %p134;
-	selp.f32 	%r625, 0f00000000, %r624, %p133;
-	mul.f32 	%r626, %r625, %r625;
-	fma.rn.f32 	%r627, %r625, 0fC0000000, 0f40400000;
-	mul.f32 	%r628, %r626, %r627;
-	mul.f32 	%r629, %r628, %r619;
-	add.f32 	%r630, %r30, 0f408F0A3D;
-	fma.rn.f32 	%r631, %r29, 0fBEDC28F6, %r630;
-	mul.f32 	%r632, %r631, 0f40400000;
-	setp.lt.f32 	%p135, %r632, 0f00000000;
-	setp.gt.f32 	%p136, %r632, 0f3F800000;
-	selp.f32 	%r633, 0f3F800000, %r632, %p136;
-	selp.f32 	%r634, 0f00000000, %r633, %p135;
-	mul.f32 	%r635, %r634, %r634;
-	fma.rn.f32 	%r636, %r634, 0fC0000000, 0f40400000;
-	mul.f32 	%r637, %r635, %r636;
-	fma.rn.f32 	%r638, %r637, %r629, %r609;
-	add.f32 	%r639, %r30, 0f4059999A;
-	mul.f32 	%r640, %r639, 0f3F1EB852;
-	setp.lt.f32 	%p137, %r640, 0f00000000;
-	setp.gt.f32 	%p138, %r640, 0f3F800000;
-	selp.f32 	%r641, 0f3F800000, %r640, %p138;
-	selp.f32 	%r642, 0f00000000, %r641, %p137;
-	mul.f32 	%r643, %r642, %r642;
-	fma.rn.f32 	%r644, %r642, 0fC0000000, 0f40400000;
-	mul.f32 	%r645, %r643, %r644;
-	fma.rn.f32 	%r646, %r645, 0f3E958106, 0f3F353F7D;
-	add.f32 	%r647, %r29, 0f3E4CCCCD;
-	mul.f32 	%r648, %r647, 0f3EC28F5C;
-	setp.lt.f32 	%p139, %r648, 0f00000000;
-	setp.gt.f32 	%p140, %r648, 0f3F800000;
-	selp.f32 	%r649, 0f3F800000, %r648, %p140;
-	selp.f32 	%r650, 0f00000000, %r649, %p139;
-	mul.f32 	%r651, %r650, %r650;
-	fma.rn.f32 	%r652, %r650, 0fC0000000, 0f40400000;
-	mul.f32 	%r653, %r651, %r652;
-	fma.rn.f32 	%r654, %r653, 0fBE3851EC, 0f3F800000;
-	mul.f32 	%r655, %r654, %r646;
-	mov.b32 	%r656, 0fBF19999A;
-	sub.f32 	%r657, %r656, %r30;
-	mul.f32 	%r658, %r657, 0f3F266666;
-	setp.lt.f32 	%p141, %r658, 0f00000000;
-	setp.gt.f32 	%p142, %r658, 0f3F800000;
-	selp.f32 	%r659, 0f3F800000, %r658, %p142;
-	selp.f32 	%r660, 0f00000000, %r659, %p141;
-	mul.f32 	%r661, %r660, %r660;
-	fma.rn.f32 	%r662, %r660, 0fC0000000, 0f40400000;
-	mul.f32 	%r663, %r661, %r662;
-	mov.b32 	%r664, 0f3FBD70A4;
-	sub.f32 	%r665, %r664, %r29;
-	mul.f32 	%r666, %r665, 0f3ED70A3D;
-	setp.lt.f32 	%p143, %r666, 0f00000000;
-	setp.gt.f32 	%p144, %r666, 0f3F800000;
-	selp.f32 	%r667, 0f3F800000, %r666, %p144;
-	selp.f32 	%r668, 0f00000000, %r667, %p143;
-	mul.f32 	%r669, %r668, %r668;
-	fma.rn.f32 	%r670, %r668, 0fC0000000, 0f40400000;
-	mul.f32 	%r671, %r669, %r670;
-	mul.f32 	%r672, %r671, %r663;
-	add.f32 	%r673, %r30, 0f40BE147B;
-	fma.rn.f32 	%r674, %r29, 0fBF3D70A4, %r673;
-	mul.f32 	%r675, %r674, 0f40933333;
-	setp.lt.f32 	%p145, %r675, 0f00000000;
-	setp.gt.f32 	%p146, %r675, 0f3F800000;
-	selp.f32 	%r676, 0f3F800000, %r675, %p146;
-	selp.f32 	%r677, 0f00000000, %r676, %p145;
-	mul.f32 	%r678, %r677, %r677;
-	fma.rn.f32 	%r679, %r677, 0fC0000000, 0f40400000;
-	mul.f32 	%r680, %r678, %r679;
-	fma.rn.f32 	%r681, %r829, 0f3F30A3D7, 0f3F800000;
-	div.rn.f32 	%r682, %r829, %r681;
-	mul.f32 	%r683, %r827, %r638;
-	fma.rn.f32 	%r684, %r655, %r683, %r608;
-	add.f32 	%r685, %r684, %r682;
-	mul.f32 	%r686, %r680, %r685;
-	fma.rn.f32 	%r687, %r827, 0f3F333333, %r608;
-	mul.f32 	%r688, %r828, %r687;
-	fma.rn.f32 	%r689, %r680, %r688, %r686;
-	mul.f32 	%r690, %r672, %r680;
-	fma.rn.f32 	%r691, %r9, %r690, %r689;
-	add.f32 	%r692, %r30, 0f3FCE147B;
-	fma.rn.f32 	%r693, %r29, 0f3ECAC083, %r692;
-	div.rn.f32 	%r694, %r693, 0f3DFDF3B6;
-	mul.f32 	%r695, %r694, %r694;
-	mul.f32 	%r591, %r695, 0fBFB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r590,%r591;
-	// end inline asm
-	mul.f32 	%r696, %r590, 0fBF4F5C29;
-	mov.b32 	%r697, 0f3F733333;
-	sub.f32 	%r698, %r697, %r29;
-	mul.f32 	%r699, %r698, 0f3FA00000;
-	setp.lt.f32 	%p147, %r699, 0f00000000;
-	setp.gt.f32 	%p148, %r699, 0f3F800000;
-	selp.f32 	%r700, 0f3F800000, %r699, %p148;
-	selp.f32 	%r701, 0f00000000, %r700, %p147;
-	mul.f32 	%r702, %r701, %r701;
-	fma.rn.f32 	%r703, %r701, 0fC0000000, 0f40400000;
-	mul.f32 	%r704, %r702, %r703;
-	fma.rn.f32 	%r705, %r704, %r696, 0f3F800000;
-	mul.f32 	%r706, %r705, %r691;
-	mul.f32 	%r707, %r10, %r590;
-	mov.b32 	%r708, 0f3F800000;
-	sub.f32 	%r709, %r708, %r29;
-	mul.f32 	%r710, %r709, 0f3F666666;
-	setp.lt.f32 	%p149, %r710, 0f00000000;
-	setp.gt.f32 	%p150, %r710, 0f3F800000;
-	selp.f32 	%r711, 0f3F800000, %r710, %p150;
-	selp.f32 	%r712, 0f00000000, %r711, %p149;
-	mul.f32 	%r713, %r712, %r712;
-	fma.rn.f32 	%r714, %r712, 0fC0000000, 0f40400000;
-	mul.f32 	%r715, %r713, %r714;
-	fma.rn.f32 	%r716, %r715, %r707, %r706;
-	mul.f32 	%r717, %r448, 0f3F0CCCCD;
-	mul.f32 	%r718, %r827, %r717;
-	mul.f32 	%r719, %r834, 0fC0000000;
-	setp.gt.f32 	%p151, %r719, 0f3F800000;
-	selp.f32 	%r720, 0f3F800000, %r719, %p151;
-	fma.rn.f32 	%r721, %r720, %r718, %r716;
-	neg.f32 	%r722, %r678;
-	fma.rn.f32 	%r723, %r722, %r679, 0f3F800000;
-	fma.rn.f32 	%r830, %r11, %r723, %r721;
-	setp.eq.b32 	%p152, %r811, 0;
-	@%p152 bra 	$L__BB2_57;
-// %bb.56:                              //   in Loop: Header=BB2_2 Depth=1
-	add.f32 	%r724, %r830, 0f3DB43958;
-	add.f32 	%r725, %r30, 0f40D00000;
-	mul.f32 	%r726, %r725, 0f3F051EB8;
-	setp.lt.f32 	%p153, %r726, 0f00000000;
-	setp.gt.f32 	%p154, %r726, 0f3F800000;
-	selp.f32 	%r727, 0f3F800000, %r726, %p154;
-	selp.f32 	%r728, 0f00000000, %r727, %p153;
-	mul.f32 	%r729, %r728, %r728;
-	fma.rn.f32 	%r730, %r728, 0fC0000000, 0f40400000;
-	mul.f32 	%r731, %r729, %r730;
-	mul.f32 	%r732, %r731, %r724;
-	neg.f32 	%r733, %r729;
-	fma.rn.f32 	%r734, %r733, %r730, 0f3F800000;
-	fma.rn.f32 	%r830, %r12, %r734, %r732;
-$L__BB2_57:                             //   in Loop: Header=BB2_2 Depth=1
-	mul.f32 	%r842, %r841, %r830;
-$L__BB2_58:                             //   in Loop: Header=BB2_2 Depth=1
-	setp.lt.f32 	%p155, %r451, 0f43100000;
-	mov.b32 	%r840, 0;
-	@%p155 bra 	$L__BB2_85;
-$L__BB2_59:                             //   in Loop: Header=BB2_2 Depth=1
-	add.f32 	%r739, %r834, %r834;
-	setp.lt.f32 	%p156, %r739, 0f00000000;
-	setp.gt.f32 	%p157, %r739, 0f3F800000;
-	selp.f32 	%r740, 0f3F800000, %r739, %p157;
-	add.f32 	%r741, %r834, 0f3DF5C28F;
-	mul.f32 	%r742, %r741, 0f41A00000;
-	setp.lt.f32 	%p158, %r742, 0f00000000;
-	setp.gt.f32 	%p159, %r742, 0f3F800000;
-	selp.f32 	%r743, 0f3F800000, %r742, %p159;
-	selp.f32 	%r744, 0f00000000, %r743, %p158;
-	mul.f32 	%r745, %r744, %r744;
-	fma.rn.f32 	%r746, %r744, 0fC0000000, 0f40400000;
-	mul.f32 	%r747, %r745, %r746;
-	mov.b32 	%r748, 0f3F547AE1;
-	sub.f32 	%r749, %r748, %r834;
-	mul.f32 	%r750, %r749, 0f41800000;
-	setp.lt.f32 	%p160, %r750, 0f00000000;
-	setp.gt.f32 	%p161, %r750, 0f3F800000;
-	selp.f32 	%r751, 0f3F800000, %r750, %p161;
-	selp.f32 	%r752, 0f00000000, %r751, %p160;
-	mul.f32 	%r753, %r752, %r752;
-	fma.rn.f32 	%r754, %r752, 0fC0000000, 0f40400000;
-	mul.f32 	%r755, %r753, %r754;
-	mul.f32 	%r756, %r747, %r755;
-	mov.b32 	%r757, 0f3DF5C28F;
-	sub.f32 	%r758, %r757, %r835;
-	mul.f32 	%r759, %r758, 0f41500000;
-	setp.lt.f32 	%p162, %r759, 0f00000000;
-	setp.gt.f32 	%p163, %r759, 0f3F800000;
-	selp.f32 	%r760, 0f3F800000, %r759, %p163;
-	selp.f32 	%r761, 0f00000000, %r760, %p162;
-	mul.f32 	%r762, %r761, %r761;
-	fma.rn.f32 	%r763, %r761, 0fC0000000, 0f40400000;
-	mul.f32 	%r764, %r762, %r763;
-	mul.f32 	%r765, %r764, %r756;
-	mul.f32 	%r766, %r835, 0f40400000;
-	fma.rn.f32 	%r736, %r838, 0f41200000, %r766;
-	// begin inline asm
-	sin.approx.f32 %r735,%r736;
-	// end inline asm
-	setp.lt.f32 	%p164, %r735, 0f00000000;
-	neg.f32 	%r767, %r735;
-	selp.f32 	%r768, %r767, %r735, %p164;
-	add.f32 	%r769, %r768, 0fBDCCCCCD;
-	mul.f32 	%r770, %r769, 0f41400000;
-	setp.lt.f32 	%p165, %r770, 0f00000000;
-	setp.gt.f32 	%p166, %r770, 0f3F800000;
-	selp.f32 	%r771, 0f3F800000, %r770, %p166;
-	selp.f32 	%r772, 0f00000000, %r771, %p165;
-	mul.f32 	%r773, %r772, %r772;
-	fma.rn.f32 	%r774, %r772, 0fC0000000, 0f40400000;
-	mul.f32 	%r775, %r773, %r774;
-	fma.rn.f32 	%r776, %r775, 0f3F000000, 0f3F000000;
-	mul.f32 	%r777, %r765, %r776;
-	add.f32 	%r778, %r838, 0fBE333333;
-	setp.lt.f32 	%p167, %r778, 0f00000000;
-	neg.f32 	%r779, %r778;
-	selp.f32 	%r780, %r779, %r778, %p167;
-	mov.b32 	%r781, 0f3E010625;
-	sub.f32 	%r782, %r781, %r780;
-	mul.f32 	%r783, %r782, 0f42200000;
-	setp.lt.f32 	%p168, %r783, 0f00000000;
-	setp.gt.f32 	%p169, %r783, 0f3F800000;
-	selp.f32 	%r784, 0f3F800000, %r783, %p169;
-	selp.f32 	%r785, 0f00000000, %r784, %p168;
-	mul.f32 	%r786, %r785, %r785;
-	fma.rn.f32 	%r787, %r785, 0fC0000000, 0f40400000;
-	mul.f32 	%r788, %r786, %r787;
-	add.f32 	%r789, %r835, 0fBECCCCCD;
-	mul.f32 	%r790, %r789, 0f41200000;
-	setp.lt.f32 	%p170, %r790, 0f00000000;
-	setp.gt.f32 	%p171, %r790, 0f3F800000;
-	selp.f32 	%r791, 0f3F800000, %r790, %p171;
-	selp.f32 	%r792, 0f00000000, %r791, %p170;
-	mul.f32 	%r793, %r792, %r792;
-	fma.rn.f32 	%r794, %r792, 0fC0000000, 0f40400000;
-	mul.f32 	%r795, %r793, %r794;
-	mul.f32 	%r796, %r795, %r788;
-	fma.rn.f32 	%r797, %r740, 0f3E5D2F1B, 0f3E48B439;
-	selp.f32 	%r798, 0f3E48B439, %r797, %p156;
-	fma.rn.f32 	%r799, %r777, 0f3F0CCCCD, %r798;
-	fma.rn.f32 	%r800, %r796, 0f4057AE14, %r799;
-	mul.f32 	%r801, %r13, %r800;
-	fma.rn.f32 	%r802, %r838, 0f3F2147AE, 0f3F800000;
-	fma.rn.f32 	%r803, %r835, 0f3EF5C28F, %r802;
-	fma.rn.f32 	%r804, %r834, 0fBF1C28F6, %r803;
-	mul.f32 	%r805, %r804, %r804;
-	mul.f32 	%r806, %r805, 0fC2DC0000;
-	mul.f32 	%r738, %r806, 0f3FB8AA3B;
-	// begin inline asm
-	ex2.approx.f32 %r737,%r738;
-	// end inline asm
-	fma.rn.f32 	%r807, %r737, 0f40A00000, %r801;
-	mul.f32 	%r842, %r841, %r807;
-	mov.b32 	%r840, 0;
-$L__BB2_85:                             //   in Loop: Header=BB2_2 Depth=1
-	@%p176 bra 	$L__BB2_1;
+	rcp.rn.f32 	%r558, %r490;
+	neg.f32 	%r559, %r552;
+	mul.f32 	%r704, %r558, %r559;
+	neg.f32 	%r560, %r553;
+	mul.f32 	%r705, %r558, %r560;
+	neg.f32 	%r561, %r554;
+	mul.f32 	%r706, %r558, %r561;
+	mov.b32 	%r700, 0f60AD78EC;
+$L__BB2_60:                             //   in Loop: Header=BB2_54 Depth=2
+	mul.f32 	%r562, %r25, %r705;
+	fma.rn.f32 	%r563, %r24, %r704, %r562;
+	fma.rn.f32 	%r49, %r26, %r706, %r563;
+	setp.le.f32 	%p76, %r49, 0f00000000;
+	@%p76 bra 	$L__BB2_91;
+// %bb.61:                              //   in Loop: Header=BB2_54 Depth=2
+	abs.f32 	%r564, %r704;
+	setp.leu.f32 	%p77, %r564, 0f1FEC1E4A;
+	@%p77 bra 	$L__BB2_63;
+// %bb.62:                              //   in Loop: Header=BB2_54 Depth=2
+	rcp.rn.f32 	%r694, %r704;
+	bra.uni 	$L__BB2_64;
+$L__BB2_63:                             //   in Loop: Header=BB2_54 Depth=2
+	setp.lt.f32 	%p78, %r704, 0f00000000;
+	selp.f32 	%r694, 0fDF0AC723, 0f5F0AC723, %p78;
+$L__BB2_64:                             //   in Loop: Header=BB2_54 Depth=2
+	abs.f32 	%r565, %r705;
+	setp.leu.f32 	%p79, %r565, 0f1FEC1E4A;
+	@%p79 bra 	$L__BB2_66;
+// %bb.65:                              //   in Loop: Header=BB2_54 Depth=2
+	rcp.rn.f32 	%r695, %r705;
+	bra.uni 	$L__BB2_67;
+$L__BB2_66:                             //   in Loop: Header=BB2_54 Depth=2
+	setp.lt.f32 	%p80, %r705, 0f00000000;
+	selp.f32 	%r695, 0fDF0AC723, 0f5F0AC723, %p80;
+$L__BB2_67:                             //   in Loop: Header=BB2_54 Depth=2
+	abs.f32 	%r566, %r706;
+	setp.leu.f32 	%p81, %r566, 0f1FEC1E4A;
+	@%p81 bra 	$L__BB2_69;
+// %bb.68:                              //   in Loop: Header=BB2_54 Depth=2
+	rcp.rn.f32 	%r696, %r706;
+	bra.uni 	$L__BB2_70;
+$L__BB2_69:                             //   in Loop: Header=BB2_54 Depth=2
+	setp.lt.f32 	%p82, %r706, 0f00000000;
+	selp.f32 	%r696, 0fDF0AC723, 0f5F0AC723, %p82;
+$L__BB2_70:                             //   in Loop: Header=BB2_54 Depth=2
+	ld.b64 	%rd21, [%rd28+48];
+	setp.eq.b64 	%p83, %rd21, 0;
+	@%p83 bra 	$L__BB2_88;
+// %bb.71:                              //   in Loop: Header=BB2_54 Depth=2
+	ld.b64 	%rd22, [%rd28+104];
+	ld.b64 	%rd23, [%rd28+24];
+	mov.b32 	%r697, 0;
+	mov.b32 	%r701, -1;
+	mov.b64 	%rd199, 0;
+	bra.uni 	$L__BB2_72;
+$L__BB2_86:                             //   in Loop: Header=BB2_72 Depth=3
+	cvt.u64.u32 	%rd199, %r697;
+	setp.gt.u64 	%p110, %rd21, %rd199;
+	@%p110 bra 	$L__BB2_72;
+	bra.uni 	$L__BB2_87;
+$L__BB2_72:                             //   Parent Loop BB2_2 Depth=1
+                                        //     Parent Loop BB2_54 Depth=2
+                                        // =>    This Loop Header: Depth=3
+                                        //         Child Loop BB2_76 Depth 4
+	mad.lo.s64 	%rd24, %rd199, 72, %rd22;
+	ld.b64 	%rd153, [%rd24];
+	cvt.rn.f32.f64 	%r567, %rd153;
+	ld.b64 	%rd154, [%rd24+24];
+	cvt.rn.f32.f64 	%r568, %rd154;
+	sub.f32 	%r569, %r567, %r40;
+	mul.f32 	%r570, %r694, %r569;
+	sub.f32 	%r571, %r568, %r40;
+	mul.f32 	%r572, %r694, %r571;
+	setp.gt.f32 	%p84, %r570, %r572;
+	selp.f32 	%r573, %r570, %r572, %p84;
+	selp.f32 	%r574, %r572, %r570, %p84;
+	setp.lt.f32 	%p85, %r574, 0f37D1B717;
+	selp.f32 	%r575, 0f37D1B717, %r574, %p85;
+	setp.lt.f32 	%p86, %r700, %r573;
+	selp.f32 	%r576, %r700, %r573, %p86;
+	ld.b64 	%rd155, [%rd24+8];
+	cvt.rn.f32.f64 	%r577, %rd155;
+	ld.b64 	%rd156, [%rd24+32];
+	cvt.rn.f32.f64 	%r578, %rd156;
+	sub.f32 	%r579, %r577, %r41;
+	mul.f32 	%r580, %r695, %r579;
+	sub.f32 	%r581, %r578, %r41;
+	mul.f32 	%r582, %r695, %r581;
+	setp.gt.f32 	%p87, %r580, %r582;
+	selp.f32 	%r583, %r580, %r582, %p87;
+	selp.f32 	%r584, %r582, %r580, %p87;
+	setp.gt.f32 	%p88, %r575, %r584;
+	selp.f32 	%r585, %r575, %r584, %p88;
+	setp.lt.f32 	%p89, %r576, %r583;
+	selp.f32 	%r586, %r576, %r583, %p89;
+	ld.b64 	%rd157, [%rd24+16];
+	cvt.rn.f32.f64 	%r587, %rd157;
+	ld.b64 	%rd158, [%rd24+40];
+	cvt.rn.f32.f64 	%r588, %rd158;
+	sub.f32 	%r589, %r587, %r42;
+	mul.f32 	%r590, %r696, %r589;
+	sub.f32 	%r591, %r588, %r42;
+	mul.f32 	%r592, %r696, %r591;
+	setp.gt.f32 	%p90, %r590, %r592;
+	selp.f32 	%r593, %r590, %r592, %p90;
+	selp.f32 	%r594, %r592, %r590, %p90;
+	setp.gt.f32 	%p91, %r585, %r594;
+	selp.f32 	%r595, %r585, %r594, %p91;
+	setp.lt.f32 	%p92, %r586, %r593;
+	selp.f32 	%r596, %r586, %r593, %p92;
+	add.f32 	%r597, %r596, 0f37D1B717;
+	setp.leu.f32 	%p93, %r595, %r597;
+	@%p93 bra 	$L__BB2_74;
+// %bb.73:                              //   in Loop: Header=BB2_72 Depth=3
+	ld.b32 	%r697, [%rd24+48];
+	mov.b32 	%r702, 3;
+	bra.uni 	$L__BB2_84;
+$L__BB2_74:                             //   in Loop: Header=BB2_72 Depth=3
+	ld.b32 	%rd200, [%rd24+56];
+	ld.b64 	%rd25, [%rd24+64];
+	setp.le.u64 	%p94, %rd25, %rd200;
+	mov.b32 	%r598, 4;
+	mov.b32 	%r699, %r598;
+	@%p94 bra 	$L__BB2_83;
+// %bb.75:                              //   in Loop: Header=BB2_72 Depth=3
+	cvt.u32.u64 	%r698, %rd200;
+$L__BB2_76:                             //   Parent Loop BB2_2 Depth=1
+                                        //     Parent Loop BB2_54 Depth=2
+                                        //       Parent Loop BB2_72 Depth=3
+                                        // =>      This Inner Loop Header: Depth=4
+	mad.lo.s64 	%rd26, %rd200, 176, %rd23;
+	ld.b64 	%rd159, [%rd26+24];
+	ld.b64 	%rd160, [%rd26+32];
+	ld.b64 	%rd161, [%rd26+40];
+	cvt.rn.f32.f64 	%r50, %rd159;
+	cvt.rn.f32.f64 	%r51, %rd160;
+	cvt.rn.f32.f64 	%r52, %rd161;
+	ld.b64 	%rd162, [%rd26+48];
+	ld.b64 	%rd163, [%rd26+56];
+	ld.b64 	%rd164, [%rd26+64];
+	cvt.rn.f32.f64 	%r53, %rd162;
+	cvt.rn.f32.f64 	%r54, %rd163;
+	cvt.rn.f32.f64 	%r55, %rd164;
+	mul.f32 	%r599, %r706, %r54;
+	neg.f32 	%r600, %r599;
+	fma.rn.f32 	%r56, %r705, %r55, %r600;
+	mul.f32 	%r601, %r704, %r55;
+	neg.f32 	%r602, %r601;
+	fma.rn.f32 	%r57, %r706, %r53, %r602;
+	mul.f32 	%r603, %r705, %r53;
+	neg.f32 	%r604, %r603;
+	fma.rn.f32 	%r58, %r704, %r54, %r604;
+	mul.f32 	%r605, %r57, %r51;
+	fma.rn.f32 	%r606, %r56, %r50, %r605;
+	fma.rn.f32 	%r59, %r58, %r52, %r606;
+	abs.f32 	%r607, %r59;
+	setp.lt.f32 	%p95, %r607, 0f2B8CBCCC;
+	mov.b32 	%r699, 6;
+	mov.pred 	%p124, -1;
+	@%p95 bra 	$L__BB2_81;
+// %bb.77:                              //   in Loop: Header=BB2_76 Depth=4
+	ld.b64 	%rd165, [%rd26];
+	ld.b64 	%rd166, [%rd26+8];
+	ld.b64 	%rd167, [%rd26+16];
+	cvt.rn.f32.f64 	%r608, %rd165;
+	cvt.rn.f32.f64 	%r609, %rd166;
+	cvt.rn.f32.f64 	%r610, %rd167;
+	sub.f32 	%r60, %r40, %r608;
+	sub.f32 	%r61, %r41, %r609;
+	sub.f32 	%r62, %r42, %r610;
+	mul.f32 	%r611, %r57, %r61;
+	fma.rn.f32 	%r612, %r56, %r60, %r611;
+	fma.rn.f32 	%r613, %r58, %r62, %r612;
+	div.rn.f32 	%r63, %r613, %r59;
+	setp.lt.f32 	%p96, %r63, 0f00000000;
+	setp.gt.f32 	%p97, %r63, 0f3F800000;
+	or.pred 	%p98, %p96, %p97;
+	@%p98 bra 	$L__BB2_81;
+// %bb.78:                              //   in Loop: Header=BB2_76 Depth=4
+	mul.f32 	%r614, %r62, %r51;
+	neg.f32 	%r615, %r614;
+	fma.rn.f32 	%r64, %r61, %r52, %r615;
+	mul.f32 	%r616, %r60, %r52;
+	neg.f32 	%r617, %r616;
+	fma.rn.f32 	%r65, %r62, %r50, %r617;
+	mul.f32 	%r618, %r61, %r50;
+	neg.f32 	%r619, %r618;
+	fma.rn.f32 	%r66, %r60, %r51, %r619;
+	mul.f32 	%r620, %r705, %r65;
+	fma.rn.f32 	%r621, %r704, %r64, %r620;
+	fma.rn.f32 	%r622, %r706, %r66, %r621;
+	div.rn.f32 	%r623, %r622, %r59;
+	setp.lt.f32 	%p99, %r623, 0f00000000;
+	add.f32 	%r624, %r63, %r623;
+	setp.gt.f32 	%p100, %r624, 0f3F800000;
+	or.pred 	%p101, %p99, %p100;
+	@%p101 bra 	$L__BB2_81;
+// %bb.79:                              //   in Loop: Header=BB2_76 Depth=4
+	mul.f32 	%r625, %r65, %r54;
+	fma.rn.f32 	%r626, %r64, %r53, %r625;
+	fma.rn.f32 	%r627, %r66, %r55, %r626;
+	div.rn.f32 	%r67, %r627, %r59;
+	setp.le.f32 	%p102, %r67, 0f37D1B717;
+	setp.ge.f32 	%p103, %r67, %r700;
+	or.pred 	%p104, %p102, %p103;
+	@%p104 bra 	$L__BB2_81;
+// %bb.80:                              //   in Loop: Header=BB2_76 Depth=4
+	mov.b32 	%r699, 1;
+	mov.pred 	%p124, 0;
+	mov.b32 	%r700, %r67;
+	mov.b32 	%r701, %r698;
+$L__BB2_81:                             //   in Loop: Header=BB2_76 Depth=4
+	not.pred 	%p105, %p124;
+	@%p105 bra 	$L__BB2_83;
+// %bb.82:                              //   in Loop: Header=BB2_76 Depth=4
+	add.s32 	%r698, %r698, 1;
+	cvt.u64.u32 	%rd200, %r698;
+	setp.gt.u64 	%p106, %rd25, %rd200;
+	mov.b32 	%r699, %r598;
+	@%p106 bra 	$L__BB2_76;
+$L__BB2_83:                             //   in Loop: Header=BB2_72 Depth=3
+	add.s32 	%r697, %r697, 1;
+	setp.eq.b32 	%p107, %r699, 4;
+	selp.b32 	%r702, 0, %r699, %p107;
+$L__BB2_84:                             //   in Loop: Header=BB2_72 Depth=3
+	setp.eq.b32 	%p108, %r702, 3;
+	@%p108 bra 	$L__BB2_86;
+// %bb.85:                              //   in Loop: Header=BB2_72 Depth=3
+	setp.ne.b32 	%p109, %r702, 0;
+	@%p109 bra 	$L__BB2_87;
 	bra.uni 	$L__BB2_86;
+$L__BB2_87:                             //   in Loop: Header=BB2_54 Depth=2
+	setp.gt.s32 	%p111, %r701, -1;
+	@%p111 bra 	$L__BB2_91;
+$L__BB2_88:                             //   in Loop: Header=BB2_54 Depth=2
+	sub.f32 	%r630, %r704, %r4;
+	sub.f32 	%r631, %r705, %r2;
+	sub.f32 	%r632, %r706, %r1;
+	mul.f32 	%r633, %r631, %r631;
+	fma.rn.f32 	%r634, %r630, %r630, %r633;
+	fma.rn.f32 	%r635, %r632, %r632, %r634;
+	add.f32 	%r629, %r635, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r628,%r629;
+	// end inline asm
+	rcp.rn.f32 	%r636, %r628;
+	mul.f32 	%r637, %r630, %r636;
+	mul.f32 	%r638, %r631, %r636;
+	mul.f32 	%r639, %r632, %r636;
+	mul.f32 	%r640, %r25, %r638;
+	fma.rn.f32 	%r641, %r24, %r637, %r640;
+	fma.rn.f32 	%r642, %r26, %r639, %r641;
+	setp.lt.f32 	%p112, %r642, 0f00000000;
+	setp.gt.f32 	%p113, %r642, 0f3F800000;
+	selp.f32 	%r643, 0f3F800000, %r642, %p113;
+	selp.f32 	%r645, 0f00000000, %r643, %p112;
+	setp.le.f32 	%p114, %r645, 0f00000000;
+	mov.b32 	%r703, 0f00000000;
+	@%p114 bra 	$L__BB2_90;
+// %bb.89:                              //   in Loop: Header=BB2_54 Depth=2
+	ld.b64 	%rd168, [%rd15+120];
+	cvt.rn.f32.f64 	%r647, %rd168;
+	// begin inline asm
+	lg2.approx.f32 %r644,%r645;
+	// end inline asm
+	mul.f32 	%r648, %r644, %r647;
+	mul.f32 	%r649, %r648, 0f3F317218;
+	mul.f32 	%r646, %r649, 0f3FB8AA3B;
+	// begin inline asm
+	ex2.approx.f32 %r703,%r646;
+	// end inline asm
+	bra.uni 	$L__BB2_90;
+$L__BB2_92:                             //   in Loop: Header=BB2_2 Depth=1
+	mul.f32 	%r714, %r713, %r707;
+	mov.pred 	%p125, 0;
+	bra.uni 	$L__BB2_101;
+$L__BB2_25:                             //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd170, [%rd28+120];
+	fma.rn.f32 	%r652, %r1, 0f3F000000, 0f3F000000;
+	setp.lt.f32 	%p118, %r652, 0f00000000;
+	setp.gt.f32 	%p119, %r652, 0f3F800000;
+	selp.f32 	%r653, 0f3F800000, %r652, %p119;
+	selp.f32 	%r654, 0f00000000, %r653, %p118;
+	add.s64 	%rd171, %rd170, 96;
+	add.s64 	%rd172, %rd170, 104;
+	add.s64 	%rd173, %rd170, 112;
+	selp.b64 	%rd174, %rd172, %rd173, %p116;
+	selp.b64 	%rd175, %rd171, %rd174, %p117;
+	ld.b64 	%rd176, [%rd175];
+	cvt.rn.f32.f64 	%r655, %rd176;
+	add.s64 	%rd177, %rd170, 120;
+	add.s64 	%rd178, %rd170, 128;
+	add.s64 	%rd179, %rd170, 136;
+	selp.b64 	%rd180, %rd178, %rd179, %p116;
+	selp.b64 	%rd181, %rd177, %rd180, %p117;
+	ld.b64 	%rd182, [%rd181];
+	cvt.rn.f32.f64 	%r656, %rd182;
+	mov.b32 	%r657, 0f3F800000;
+	sub.f32 	%r658, %r657, %r654;
+	mul.f32 	%r659, %r658, %r656;
+	fma.rn.f32 	%r685, %r654, %r655, %r659;
+	ld.b64 	%rd197, [%rd170+216];
+	setp.eq.b64 	%p120, %rd197, 0;
+	@%p120 bra 	$L__BB2_30;
+// %bb.26:                              //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd183, [%rd28+128];
+	add.s64 	%rd196, %rd183, 32;
+	bra.uni 	$L__BB2_27;
+$L__BB2_29:                             //   in Loop: Header=BB2_27 Depth=2
+	add.s64 	%rd197, %rd197, -1;
+	add.s64 	%rd196, %rd196, 72;
+	setp.ne.b64 	%p122, %rd197, 0;
+	@%p122 bra 	$L__BB2_27;
+	bra.uni 	$L__BB2_30;
+$L__BB2_27:                             //   Parent Loop BB2_2 Depth=1
+                                        // =>  This Inner Loop Header: Depth=2
+	ld.b64 	%rd184, [%rd196+32];
+	setp.ne.b64 	%p121, %rd184, 2;
+	@%p121 bra 	$L__BB2_29;
+// %bb.28:                              //   in Loop: Header=BB2_27 Depth=2
+	add.s64 	%rd185, %rd196, -8;
+	add.s64 	%rd186, %rd196, 8;
+	selp.b64 	%rd187, %rd196, %rd186, %p116;
+	selp.b64 	%rd188, %rd185, %rd187, %p117;
+	ld.b64 	%rd189, [%rd188];
+	cvt.rn.f32.f64 	%r662, %rd189;
+	ld.b64 	%rd190, [%rd196+-32];
+	ld.b64 	%rd191, [%rd196+-24];
+	ld.b64 	%rd192, [%rd196+-16];
+	cvt.rn.f32.f64 	%r663, %rd190;
+	cvt.rn.f32.f64 	%r664, %rd191;
+	cvt.rn.f32.f64 	%r665, %rd192;
+	mul.f32 	%r666, %r2, %r664;
+	fma.rn.f32 	%r667, %r4, %r663, %r666;
+	fma.rn.f32 	%r668, %r1, %r665, %r667;
+	add.f32 	%r669, %r668, 0fBF800000;
+	ld.b64 	%rd193, [%rd196+16];
+	cvt.rn.f32.f64 	%r670, %rd193;
+	fma.rn.f32 	%r671, %r670, %r670, 0f33D6BF95;
+	div.rn.f32 	%r672, %r669, %r671;
+	mul.f32 	%r661, %r672, 0f3FB8AA3B;
+	// begin inline asm
+	ex2.approx.f32 %r660,%r661;
+	// end inline asm
+	fma.rn.f32 	%r685, %r660, %r662, %r685;
+	bra.uni 	$L__BB2_29;
+$L__BB2_30:                             //   in Loop: Header=BB2_2 Depth=1
+	mul.f32 	%r714, %r713, %r685;
+	mov.pred 	%p125, 0;
+	bra.uni 	$L__BB2_101;
+$L__BB2_93:                             //   in Loop: Header=BB2_2 Depth=1
+	mov.b32 	%r709, 0f3F800000;
+	mov.b32 	%r708, %r709;
+	@%p32 bra 	$L__BB2_95;
+// %bb.94:                              //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd80, [%rd28+112];
+	mad.lo.s64 	%rd81, %rd2, 176, %rd80;
+	ld.b64 	%rd82, [%rd81+128];
+	ld.b64 	%rd83, [%rd81+144];
+	cvt.rn.f32.f64 	%r269, %rd83;
+	neg.f32 	%r270, %r269;
+	ld.b64 	%rd84, [%rd81+152];
+	cvt.rn.f32.f64 	%r271, %rd84;
+	selp.f32 	%r272, 0f00000000, %r271, %p116;
+	selp.f32 	%r273, %r270, %r272, %p117;
+	cvt.f64.f32 	%rd85, %r273;
+	add.f64 	%rd86, %rd82, %rd85;
+	cvt.rn.f32.f64 	%r708, %rd86;
+$L__BB2_95:                             //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd78, [%rd11+160];
+	setp.eq.b64 	%p44, %rd2, %rd78;
+	ld.b64 	%rd79, [%rd11+168];
+	selp.b64 	%rd27, %rd79, %rd78, %p44;
+	mul.f32 	%r264, %r2, %r25;
+	fma.rn.f32 	%r265, %r4, %r24, %r264;
+	fma.rn.f32 	%r266, %r1, %r26, %r265;
+	neg.f32 	%r267, %r266;
+	setp.gt.f32 	%p45, %r266, 0f00000000;
+	setp.lt.f32 	%p46, %r266, 0fBF800000;
+	selp.f32 	%r268, 0f3F800000, %r267, %p46;
+	selp.f32 	%r68, 0f00000000, %r268, %p45;
+	setp.eq.b64 	%p47, %rd27, 0;
+	@%p47 bra 	$L__BB2_97;
+// %bb.96:                              //   in Loop: Header=BB2_2 Depth=1
+	ld.b64 	%rd87, [%rd28+112];
+	mad.lo.s64 	%rd88, %rd27, 176, %rd87;
+	ld.b64 	%rd89, [%rd88+128];
+	ld.b64 	%rd90, [%rd88+144];
+	cvt.rn.f32.f64 	%r274, %rd90;
+	neg.f32 	%r275, %r274;
+	ld.b64 	%rd91, [%rd88+152];
+	cvt.rn.f32.f64 	%r276, %rd91;
+	selp.f32 	%r277, 0f00000000, %r276, %p116;
+	selp.f32 	%r278, %r275, %r277, %p117;
+	cvt.f64.f32 	%rd92, %r278;
+	add.f64 	%rd93, %rd89, %rd92;
+	cvt.rn.f32.f64 	%r709, %rd93;
+$L__BB2_97:                             //   in Loop: Header=BB2_2 Depth=1
+	div.rn.f32 	%r69, %r708, %r709;
+	mul.f32 	%r279, %r69, %r69;
+	neg.f32 	%r280, %r68;
+	fma.rn.f32 	%r281, %r280, %r68, 0f3F800000;
+	neg.f32 	%r282, %r281;
+	fma.rn.f32 	%r284, %r282, %r279, 0f3F800000;
+	setp.leu.f32 	%p48, %r284, 0f00000000;
+	@%p48 bra 	$L__BB2_100;
+// %bb.98:                              //   in Loop: Header=BB2_2 Depth=1
+	// begin inline asm
+	sqrt.rn.f32 %r283,%r284;
+	// end inline asm
+	neg.f32 	%r285, %r283;
+	fma.rn.f32 	%r70, %r68, %r69, %r285;
+	fma.rn.f32 	%r286, %r68, %r69, %r283;
+	div.rn.f32 	%r287, %r70, %r286;
+	neg.f32 	%r288, %r69;
+	fma.rn.f32 	%r289, %r288, %r283, %r68;
+	fma.rn.f32 	%r290, %r69, %r283, %r68;
+	div.rn.f32 	%r291, %r289, %r290;
+	mul.f32 	%r292, %r291, %r291;
+	fma.rn.f32 	%r293, %r287, %r287, %r292;
+	mul.f32 	%r294, %r293, 0f3F000000;
+	add.s32 	%r295, %r27, -1640531527;
+	shr.u32 	%r296, %r295, 16;
+	xor.b32 	%r297, %r296, %r295;
+	mul.lo.s32 	%r298, %r297, 2146121005;
+	shr.u32 	%r299, %r298, 15;
+	xor.b32 	%r300, %r299, %r298;
+	mul.lo.s32 	%r301, %r300, -2073254261;
+	shr.u32 	%r302, %r301, 16;
+	xor.b32 	%r303, %r302, %r301;
+	st.b32 	[%rd29], %r303;
+	shr.u32 	%r304, %r303, 8;
+	cvt.rn.f32.u32 	%r305, %r304;
+	mul.f32 	%r306, %r305, 0f33800000;
+	setp.leu.f32 	%p49, %r306, %r294;
+	@%p49 bra 	$L__BB2_100;
+	bra.uni 	$L__BB2_99;
+$L__BB2_100:                            //   in Loop: Header=BB2_2 Depth=1
+	add.f32 	%r321, %r68, %r68;
+	fma.rn.f32 	%r322, %r24, %r321, %r4;
+	fma.rn.f32 	%r323, %r25, %r321, %r2;
+	fma.rn.f32 	%r324, %r26, %r321, %r1;
+	mul.f32 	%r325, %r323, %r323;
+	fma.rn.f32 	%r326, %r322, %r322, %r325;
+	fma.rn.f32 	%r327, %r324, %r324, %r326;
+	add.f32 	%r320, %r327, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r319,%r320;
+	// end inline asm
+	rcp.rn.f32 	%r328, %r319;
+	mul.f32 	%r4, %r322, %r328;
+	mul.f32 	%r2, %r323, %r328;
+	mul.f32 	%r1, %r324, %r328;
+	mov.pred 	%p125, -1;
+	mov.b32 	%r714, %r3;
+	bra.uni 	$L__BB2_101;
+$L__BB2_99:                             //   in Loop: Header=BB2_2 Depth=1
+	mul.f32 	%r309, %r24, %r70;
+	mul.f32 	%r310, %r25, %r70;
+	mul.f32 	%r311, %r26, %r70;
+	fma.rn.f32 	%r312, %r4, %r69, %r309;
+	fma.rn.f32 	%r313, %r2, %r69, %r310;
+	fma.rn.f32 	%r314, %r1, %r69, %r311;
+	mul.f32 	%r315, %r313, %r313;
+	fma.rn.f32 	%r316, %r312, %r312, %r315;
+	fma.rn.f32 	%r317, %r314, %r314, %r316;
+	add.f32 	%r308, %r317, 0f0DA24260;
+	// begin inline asm
+	sqrt.rn.f32 %r307,%r308;
+	// end inline asm
+	rcp.rn.f32 	%r318, %r307;
+	mul.f32 	%r4, %r312, %r318;
+	mul.f32 	%r2, %r313, %r318;
+	mul.f32 	%r1, %r314, %r318;
+	mov.pred 	%p125, -1;
+	mov.b64 	%rd2, %rd27;
+	mov.b32 	%r714, %r3;
+$L__BB2_101:                            //   in Loop: Header=BB2_2 Depth=1
+	@%p125 bra 	$L__BB2_1;
+	bra.uni 	$L__BB2_102;
 $L__BB2_1:                              //   in Loop: Header=BB2_2 Depth=1
-	add.s32 	%r811, %r811, 1;
-	setp.eq.b32 	%p172, %r811, 20;
-	mov.b32 	%r808, 0f00000000;
-	mov.b32 	%r810, %r842;
-	mov.b32 	%r842, %r808;
-	@%p172 bra 	$L__BB2_86;
+	add.s32 	%r675, %r675, 1;
+	setp.eq.b32 	%p123, %r675, 20;
+	mov.b32 	%r673, 0f00000000;
+	mov.b32 	%r3, %r714;
+	mov.b32 	%r714, %r673;
+	@%p123 bra 	$L__BB2_102;
 	bra.uni 	$L__BB2_2;
-$L__BB2_86:
-	st.param.b32 	[func_retval0], %r842;
+$L__BB2_102:
+	st.param.b32 	[func_retval0], %r714;
 	ret;
                                         // -- End function
 }

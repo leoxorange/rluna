@@ -1,0 +1,94 @@
+| model/mesh > m
+
+# 构建阶段只移动包围盒和面索引。权重是漫反射表面的两倍面积。
+trail Item follow Copy:
+    id :: Int
+    low :: m.Vec
+    high :: m.Vec
+    area :: Float
+    transparent :: Boolean
+
+# 三个坐标分别取较小值，拓展包围盒下界。
+lower @a @b = m.vec (min a.x b.x) (min a.y b.y) (min a.z b.z)
+
+# 三个坐标分别取较大值，拓展包围盒上界。
+upper @a @b = m.vec (max a.x b.x) (max a.y b.y) (max a.z b.z)
+
+# 建立初始三角面包围盒，同时区分折射体和可接收焦散的表面。
+item @mesh @f id =
+    a = at mesh.vertices f.a
+    b = at mesh.vertices f.b
+    c = at mesh.vertices f.c
+    n = m.cross (m.sub b a) (m.sub c a)
+    transparent = false
+    if f.material > 0:
+        surface = at mesh.materials (f.material - 1)
+        transparent = surface.opacity < 1.0
+    area = sqrt (m.dot n n)
+    if transparent:
+        area = 0.0
+    Item {id = id, low = lower a (lower b c), high = upper a (upper b c), area = area, transparent = transparent}
+
+# 以连续的三个双精度分量写入主机暂存区。
+put p @v =
+    dyn_write_float p v.x
+    dyn_write_float (p + 8) v.y
+    dyn_write_float (p + 16) v.z
+
+# 没有顶点法线时采用面法线，零长度法线同样回退。
+normal @mesh index @fallback =
+    if index >= 0:
+        v = at mesh.normals index
+        if m.dot v v > 0.0:
+            ret v
+    copy fallback
+
+# 三角面保存起点、两条边和三个独立法线。每面用自己的重心坐标索引焦散图。
+triangle @mesh @box p texels scale =
+    f = at mesh.faces box.id
+    a = at mesh.vertices f.a
+    u = m.sub (at mesh.vertices f.b) a
+    v = m.sub (at mesh.vertices f.c) a
+    n = m.unit (m.cross u v)
+    put p a
+    put (p + 24) u
+    put (p + 48) v
+    put (p + 72) (normal mesh f.na n)
+    put (p + 96) (normal mesh f.nb n)
+    put (p + 120) (normal mesh f.nc n)
+    dyn_write (p + 144) f.material
+    if box.area > 0.0 && scale > 0.0:
+        side = max 1 (floor (sqrt (box.area * scale)))
+        dyn_write (p + 152) (dyn_read texels)
+        dyn_write (p + 160) side
+        dyn_write_float (p + 168) (box.area / (side * side))
+        dyn_write texels (dyn_read texels + side * side)
+
+# 按最长轴的包围盒中心二分。父节点后面紧跟两棵子树，skip 直接指向子树末尾。
+build @mesh items nodes faces texels scale index start :: m.Mesh, [Item], Int, Int, Int, Float, Int, Int -> Int =
+    first = at items 0
+    lo = copy first.low
+    hi = copy first.high
+    loop box in @items:
+        lo = lower lo box.low
+        hi = upper hi box.high
+    ptr = nodes + index * 72
+    put ptr lo
+    put (ptr + 24) hi
+    end = index + 1
+    if len items <= 4:
+        dyn_write (ptr + 56) start
+        dyn_write (ptr + 64) (start + len items)
+        loop i, box in @items:
+            triangle mesh box (faces + (start + i) * 176) texels scale
+    else:
+        extent = m.sub hi lo
+        sorted = check true:
+            extent.x >= (max extent.y extent.z) -> sort_by (\@b -> b.low.x + b.high.x) items;
+            extent.y >= extent.z -> sort_by (\@b -> b.low.y + b.high.y) items;
+            else -> sort_by (\@b -> b.low.z + b.high.z) items
+        mid = floor (len sorted / 2)
+        right = build mesh (slice sorted 0 mid) nodes faces texels scale end start
+        end = build mesh (slice sorted mid (len sorted)) nodes faces texels scale right (start + mid)
+    dyn_write (ptr + 48) end
+    end

@@ -19,16 +19,12 @@ tangent @profile i =
     h = max 0.000001 (sqrt (er * er + ez * ez))
     p (dr / l + er / h) (dz / l + ez / h)
 
-# 每段记录首尾位置、切线、两侧介质和表面种类。0 为空气，1 为玻璃，2 为水。
-lathe @profile inside outside kind =
-    data = []
-    loop i in [1..len profile]:
-        a = at profile (i - 1)
-        b = at profile i
-        t = tangent profile (i - 1)
-        u = tangent profile i
-        data = data ++ [a.r, a.z, b.r, b.z, t.r, t.z, u.r, u.z, inside, outside, kind, 0.0]
-    data
+# 导出工具沿每组控制点生成一个独立的 OBJ 对象。
+trail Surface:
+    name :: String
+    material :: String
+    points :: [Point]
+    reverse :: Boolean = false
 
 # 从杯底中心沿外壁走到圆唇，再沿内壁返回杯底。水面边缘略微上翘。
 profile =
@@ -42,4 +38,6 @@ profile =
              p 0.826 0.42, p 0.758 0.335, p 0.668 0.275, p 0.521 0.237, p 0.34 0.221,
              p 0.0 0.221]
     surface = [p 0.0 1.45, p 0.91 1.45, p 0.95 1.453, p 0.967 1.46, p 0.973 1.475]
-    lathe outer 1.0 0.0 1.0 ++ lathe inner 1.0 2.0 2.0 ++ lathe surface 2.0 0.0 3.0
+    [Surface {name = "Vessel", material = "Glass", points = outer},
+     Surface {name = "InnerWall", material = "WetGlass", points = inner},
+     Surface {name = "WaterSurface", material = "Water", points = surface, reverse = true}]
