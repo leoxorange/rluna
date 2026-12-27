@@ -1,0 +1,88 @@
+; Inputs from memory keep these tests independent of constant propagation.
+func @twice(%a: v4f32) -> v4f32 {
+entry:
+  %sum = fadd v4f32 %a, %a
+  ret %sum
+}
+
+func @third(%x: f32) -> f32 {
+entry:
+  %divisor = fconst f32 3.0
+  %result = fdiv f32 %x, %divisor
+  ret %result
+}
+
+func @report(%x: i64) {
+entry:
+  call void @rt.print_int(%x)
+  call void @rt.print_newline()
+  ret
+}
+
+func @luna.main() {
+entry:
+  %slot = alloca ptr 40
+  %offset = iconst 8
+  %p = iadd ptr %slot, %offset
+  %n = iconst i16 -2
+  store i16 %p, 1, %n
+  %a = load i16 %p, 1
+  %small = trunc %a to i8
+  %inc = iconst i8 5
+  %sum = iadd i8 %small, %inc
+  %pos = zext %sum to i64
+  call void @report(%pos)
+  %signed = sext %a to i64
+  call void @report(%signed)
+  %x = iconst i32 2147483647
+  store i32 %p, 0, %x
+  %max = load i32 %p, 0
+  %one = iconst i32 1
+  %pair = pack v2i32 (%max, %one)
+  %inc2 = pack v2i32 (%one, %one)
+  %pair2 = iadd v2i32 %pair, %inc2
+  %negative = extract i32 %pair2, 0
+  %neg = sext %negative to i64
+  call void @report(%neg)
+  %test = icmp v2i1 slt %pair2, %pair
+  %b = extract i1 %test, 0
+  store i1 %p, 0, %b
+  %b2 = load i1 %p, 0
+  br %b2, ok(%pair2), fail
+fail:
+  %err = iconst 99
+  call void @report(%err)
+  ret
+ok(%v: v2i32):
+  %second = extract i32 %v, 1
+  %val = zext %second to i64
+  call void @report(%val)
+  %f = fconst f32 1.5
+  %g = fconst f32 2.25
+  %vec = pack v4f32 (%f, %g, %g, %f)
+  store v4f32 %p, 0, %vec
+  %read = load v4f32 %p, 0
+  %doubled = call v4f32 @twice(%read)
+  %lane = extract f32 %doubled, 2
+  %wide = fpext %lane to f64
+  call void @rt.print_float(%wide)
+  call void @rt.print_newline()
+  %smaller = call f32 @third(%lane)
+  %reported = fpext %smaller to f64
+  call void @rt.print_float(%reported)
+  call void @rt.print_newline()
+  %square = fmul v4f32 %read, %read
+  %roots = fsqrt v4f32 %square
+  %floors = floori v4i16 %roots
+  %value = extract i16 %floors, 2
+  %answer = sext %value to i64
+  call void @report(%answer)
+  %big = fconst 16777217.0
+  store f64 %p, 0, %big
+  %input = load f64 %p, 0
+  %rounded = fptrunc %input to f32
+  %back = fpext %rounded to f64
+  %integer = fptosi %back
+  call void @report(%integer)
+  ret
+}

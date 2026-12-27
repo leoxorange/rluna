@@ -75,7 +75,7 @@ entry:
   %r = srem %a, %b
   %inexact = icmp ne %r, %zero
   %negative = icmp slt %a, %zero
-  %down = and %inexact, %negative
+  %down = and i1 %inexact, %negative
   br %down, less, keep
 less:
   %one = iconst 1
@@ -335,9 +335,9 @@ entry:
   %resize = iconst 9
   %from = icmp sge %kind, %mouse_first
   %to = icmp sle %kind, %mouse_last
-  %is_mouse = and %from, %to
+  %is_mouse = and i1 %from, %to
   %is_resize = icmp eq %kind, %resize
-  %has_position = or %is_mouse, %is_resize
+  %has_position = or i1 %is_mouse, %is_resize
   br %has_position, convert, keep
 convert:
   %la = call i64 @rt.gui_down(%a)
@@ -367,8 +367,8 @@ entry:
   %nine = iconst 9
   %is_move = icmp eq %kind, %four
   %is_resize = icmp eq %kind, %nine
-  %replaces = or %is_move, %is_resize
-  %both = and %some, %replaces
+  %replaces = or i1 %is_move, %is_resize
+  %both = and i1 %some, %replaces
   br %both, last_one, append
 last_one:
   %end = iadd %head, %count
@@ -520,7 +520,7 @@ entry:
   %y1 = call i64 @rt.imin(%bottom, %cy1)
   %no_w = icmp sge %x0, %x1
   %no_h = icmp sge %y0, %y1
-  %nothing = or %no_w, %no_h
+  %nothing = or i1 %no_w, %no_h
   br %nothing, done, start
 start:
   %pixels = load i64 %win, 0
@@ -581,7 +581,7 @@ entry:
   %h = load i64 %rows, 0
   %no_x = icmp sle %w, %zero
   %no_y = icmp sle %h, %zero
-  %empty = or %no_x, %no_y
+  %empty = or i1 %no_x, %no_y
   br %empty, done, prepare
 prepare:
   %slot = addr @rt.gui_depth_tasks
@@ -605,7 +605,8 @@ prepare:
 launch:
   %callback = addr @rt.gui_depth_callback
   %ok = call i64 @rt.parallel(%callback, %ctx, %n)
-  br %ok, release, serial
+  %ok_flag = icmp ne %ok, %zero
+  br %ok_flag, release, serial
 serial:
   store i64 %ctx, 48, %one
   call void @rt.gui_depth_worker(%ctx, %zero)
@@ -775,9 +776,9 @@ entry:
   %y_low = icmp slt %y, %zero
   %x_high = icmp sge %x, %w
   %y_high = icmp sge %y, %h
-  %out_x = or %x_low, %x_high
-  %out_y = or %y_low, %y_high
-  %out = or %out_x, %out_y
+  %out_x = or i1 %x_low, %x_high
+  %out_y = or i1 %y_low, %y_high
+  %out = or i1 %out_x, %out_y
   br %out, outside, inside
 outside:
   %none = iconst -1
@@ -826,13 +827,13 @@ plot(%x: i64, %y: i64, %err: i64):
   call void @rt.gui_fill_phys(%win, %px, %py, %t, %t, %color)
   %at_x = icmp eq %x, %x1
   %at_y = icmp eq %y, %y1
-  %at_end = and %at_x, %at_y
+  %at_end = and i1 %at_x, %at_y
   br %at_end, done, step
 step:
   %e2 = shl %err, %one
   %want_x = icmp sge %e2, %dy
   %not_at_x = icmp ne %x, %x1
-  %move_x = and %want_x, %not_at_x
+  %move_x = and i1 %want_x, %not_at_x
   br %move_x, step_x, after_x(%x, %err)
 step_x:
   %err_x = iadd %err, %dy
@@ -841,7 +842,7 @@ step_x:
 after_x(%xa: i64, %erra: i64):
   %want_y = icmp sle %e2, %dx
   %not_at_y = icmp ne %y, %y1
-  %move_y = and %want_y, %not_at_y
+  %move_y = and i1 %want_y, %not_at_y
   br %move_y, step_y, plot(%xa, %y, %erra)
 step_y:
   %err_y = iadd %erra, %dx
@@ -898,9 +899,9 @@ entry:
   %t = icmp slt %y, %top
   %r = icmp sge %x, %right
   %b = icmp sge %y, %bottom
-  %lt = or %l, %t
-  %rb = or %r, %b
-  %out = or %lt, %rb
+  %lt = or i1 %l, %t
+  %rb = or i1 %r, %b
+  %out = or i1 %lt, %rb
   br %out, done, blend
 blend:
   %pixels = load i64 %win, 0
@@ -959,7 +960,7 @@ entry:
   %two = iconst 2
   %no_w = icmp sle %w, %zero
   %no_h = icmp sle %h, %zero
-  %nothing = or %no_w, %no_h
+  %nothing = or i1 %no_w, %no_h
   br %nothing, done, start
 start:
   %short = call i64 @rt.imin(%w, %h)
@@ -1081,7 +1082,7 @@ entry:
   %max = iconst 1114111
   %bad_high = icmp sgt %cp_in, %max
   %bad_low = icmp slt %cp_in, %zero
-  %bad = or %bad_high, %bad_low
+  %bad = or i1 %bad_high, %bad_low
   br %bad, replaced, given
 replaced:
   %fffd = iconst 65533

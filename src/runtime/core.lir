@@ -13,8 +13,8 @@
 ;                                       how many, 0 at the end, -1 on failure
 ;   @rt.sys_open(%path, %write) -> i64  open the file at path (a string) for reading,
 ;                                       or create/empty it for writing: a handle, -1 on failure
-;   @rt.sys_write_file(%h, %p, %n) -> i64  write n bytes to handle h: 1 if all were written
-;   @rt.sys_close(%h) -> i64            close a handle from @rt.sys_open: 1 if it went well
+;   @rt.sys_write_file(%h, %p, %n) -> i1  write n bytes to handle h: 1 if all were written
+;   @rt.sys_close(%h) -> i1            close a handle from @rt.sys_open: 1 if it went well
 ;   @rt.sys_args() -> i64               the program's arguments, without its own name,
 ;                                       as a new array of strings
 ;
@@ -154,7 +154,7 @@ entry:
   %limit = iconst 1152921504606846976
   %valid = icmp ult %bytes, %limit
   %positive = icmp sgt %bytes, %zero
-  %ok = and %valid, %positive
+  %ok = and i1 %valid, %positive
   br %ok, alloc, fail
 fail:
   %msg = addr @rt.dyn_invalid
@@ -243,7 +243,7 @@ multi:
   %f4 = iconst 244
   %low = icmp ult %b, %c2
   %high = icmp ugt %b, %f4
-  %invalid = or %low, %high
+  %invalid = or i1 %low, %high
   br %invalid, bad, width
 width:
   %e0 = iconst 224
@@ -280,7 +280,7 @@ read:
   %byte = load u8 %at, 0
   %before = icmp ult %byte, %lo
   %after = icmp ugt %byte, %hi
-  %outside = or %before, %after
+  %outside = or i1 %before, %after
   br %outside, bad, advance
 advance:
   %next = iadd %pos, %one
@@ -404,7 +404,9 @@ data @rt.profile_tab = { i64 1, bytes "\t" }
 func @rt.profile_row(%slot: i64) {
 entry:
   %calls = load i64 %slot, 0
-  br %calls, show, done
+  %flag_zero = iconst 0
+  %calls_flag = icmp ne %calls, %flag_zero
+  br %calls_flag, show, done
 show:
   %time = load i64 %slot, 8
   %offset = iconst 16
@@ -592,7 +594,7 @@ large:
   %slot = addr @rt.spare_block
   %spare = load i64 %slot, 0
   %empty = icmp eq %spare, %zero
-  %keep = and %fits, %empty
+  %keep = and i1 %fits, %empty
   br %keep, cache, release
 cache:
   store i64 %slot, 0, %block
@@ -918,7 +920,7 @@ entry:
   ret
 }
 
-func @rt.print_bool(%b: i64) {
+func @rt.print_bool(%b: i1) {
 entry:
   br %b, yes, no
 yes:
@@ -1065,7 +1067,7 @@ normalized:
   %lim_lo = iconst -22
   %in_hi = icmp sle %e2, %lim_hi
   %in_lo = icmp sge %e2, %lim_lo
-  %exact = and %in_hi, %in_lo
+  %exact = and i1 %in_hi, %in_lo
   br %exact, refine, round(%m2, %e2)
 refine:
   %p10 = call f64 @rt.pow10(%e2)
@@ -1100,7 +1102,7 @@ trim(%d: i64, %ex: i64, %nd: i64):
   %rem = srem %d, %ten_t
   %rem_zero = icmp eq %rem, %zero
   %several = icmp sgt %nd, %one
-  %strip = and %rem_zero, %several
+  %strip = and i1 %rem_zero, %several
   br %strip, strip_one, format
 strip_one:
   %d_next = sdiv %d, %ten_t
@@ -1115,7 +1117,7 @@ format:
   %sixteen = iconst 16
   %ge_lo = icmp sge %ex, %minus4
   %lt_hi = icmp slt %ex, %sixteen
-  %positional = and %ge_lo, %lt_hi
+  %positional = and i1 %ge_lo, %lt_hi
   br %positional, fixed, scientific
 fixed:
   %ex_neg = icmp slt %ex, %zero
@@ -1213,7 +1215,7 @@ entry:
 
 ; Strings with different lengths are never equal, so lengths are compared
 ; first; only equal-length strings are compared byte by byte.
-func @rt.str_eq(%a: i64, %b: i64) -> i64 {
+func @rt.str_eq(%a: i64, %b: i64) -> i1 {
 entry:
   %zero = iconst 0
   %one = iconst 1
@@ -1233,9 +1235,11 @@ body:
   %next = iadd %i, %one
   br %same, loop(%next), differ
 equal:
-  ret %one
+  %yes = iconst i1 1
+  ret %yes
 differ:
-  ret %zero
+  %no = iconst i1 0
+  ret %no
 }
 
 ; Lexicographic byte comparison: -1, 0 or 1.
@@ -1363,8 +1367,8 @@ body:
   %at = iadd %s, %i
   %b = load u8 %at, 8
   %top = and %b, %mask
-  %is_cont = icmp eq %top, %continuation
-  %starts = xor %is_cont, %one
+  %is_start = icmp ne %top, %continuation
+  %starts = zext %is_start to i64
   %count_next = iadd %count, %starts
   %i_next = iadd %i, %one
   jmp loop(%i_next, %count_next)
@@ -1438,7 +1442,7 @@ entry:
   %zero = iconst 0
   %negative = icmp slt %from, %zero
   %at_end = icmp eq %from, %len
-  %missing = or %negative, %at_end
+  %missing = or i1 %negative, %at_end
   br %missing, none, some
 none:
   ret %zero
@@ -1995,7 +1999,7 @@ divide:
   %signs = xor %r, %b
   %differ = icmp slt %signs, %zero
   %nonzero_r = icmp ne %r, %zero
-  %fix = and %differ, %nonzero_r
+  %fix = and i1 %differ, %nonzero_r
   br %fix, fixed, plain
 fixed:
   %sum = iadd %r, %b
@@ -2170,7 +2174,8 @@ func @rt.read_file(%path: i64) -> i64 {
 entry:
   %zero = iconst 0
   %bad = iconst -1
-  %h = call i64 @rt.sys_open(%path, %zero)
+  %read_only = iconst i1 0
+  %h = call i64 @rt.sys_open(%path, %read_only)
   %failed = icmp eq %h, %bad
   br %failed, fail, start
 start:
@@ -2190,12 +2195,12 @@ keep:
   call void @rt.sb_append(%cell, %chunk, %n)
   jmp read
 broken:
-  %closed_broken = call i64 @rt.sys_close(%h)
+  %closed_broken = call i1 @rt.sys_close(%h)
   %unused = load i64 %cell, 0
   call void @rt.free(%unused)
   jmp fail
 done:
-  %closed = call i64 @rt.sys_close(%h)
+  %closed = call i1 @rt.sys_close(%h)
   %text = load i64 %cell, 0
   %tag = iconst 3
   %boxed = call i64 @rt.box(%tag, %text)
@@ -2209,24 +2214,24 @@ fail:
 
 ; write_file: make the file at %path hold the string %text (creating it, or
 ; replacing what it held): 1 if that worked, 0 if not.
-func @rt.write_file(%path: i64, %text: i64) -> i64 {
+func @rt.write_file(%path: i64, %text: i64) -> i1 {
 entry:
-  %one = iconst 1
+  %write = iconst i1 1
   %bad = iconst -1
-  %h = call i64 @rt.sys_open(%path, %one)
+  %h = call i64 @rt.sys_open(%path, %write)
   %failed = icmp eq %h, %bad
   br %failed, fail, write
 write:
   %len = load i64 %text, 0
   %eight = iconst 8
   %bytes = iadd %text, %eight
-  %written = call i64 @rt.sys_write_file(%h, %bytes, %len)
-  %closed = call i64 @rt.sys_close(%h)
-  %ok = and %written, %closed
+  %written = call i1 @rt.sys_write_file(%h, %bytes, %len)
+  %closed = call i1 @rt.sys_close(%h)
+  %ok = and i1 %written, %closed
   ret %ok
 fail:
-  %zero = iconst 0
-  ret %zero
+  %no = iconst i1 0
+  ret %no
 }
 
 ; A new string with the bytes of the C string at %p, which end with a 0.

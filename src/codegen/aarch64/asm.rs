@@ -626,6 +626,14 @@ impl Asm {
             format!("fcvtms {}, d{}", dst.name(), src.0),
         );
     }
+    pub fn convert_single(&mut self, narrow: bool) {
+        if narrow {
+            self.emit(0x1e624000, "fcvt s0, d0".into())
+        } else {
+            self.emit(0x1e22c000, "fcvt d0, s0".into())
+        }
+    }
+
     pub fn fsqrt(&mut self, dst: D, src: D) {
         self.emit(
             0x1e61_c000 | (src.0 as u32) << 5 | dst.0 as u32,

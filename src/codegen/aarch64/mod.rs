@@ -69,7 +69,7 @@ pub fn compile_for(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
     let externs: HashMap<&str, ()> = m.externs.iter().map(|e| (e.name.as_str(), ())).collect();
     m.funcs
         .iter()
-        .map(|f| compile_function(f, &externs, cpu))
+        .map(|f| compile_function(&crate::lir::legalize(f), &externs, cpu))
         .collect()
 }
 
@@ -265,8 +265,8 @@ impl<'a> Emitter<'a> {
     /// type), or `None` for its stack slot.
     fn home(&self, v: Value) -> Option<Home> {
         self.alloc.reg(v).map(|r| match self.ty(v) {
-            Type::I64 => Home::X(X(19 + r as u8)),
             Type::F64 => Home::D(D(8 + r as u8)),
+            _ => Home::X(X(19 + r as u8)),
         })
     }
 
@@ -663,6 +663,19 @@ impl<'a> Emitter<'a> {
             }
             // In memory, an i64 and an f64 are both just 8 bytes, so
             // reinterpreting one as the other is a plain copy between slots.
+            Op::Cast(crate::lir::Cast::Fptrunc, x) => {
+                self.ldd(D(0), *x);
+                self.a.convert_single(true);
+                self.a.fmov_xd(X9, D(0));
+                self.st(d.unwrap(), X9);
+            }
+            Op::Cast(crate::lir::Cast::Fpext, x) => {
+                self.ld(X9, *x);
+                self.a.fmov_dx(D(0), X9);
+                self.a.convert_single(false);
+                self.std(d.unwrap(), D(0));
+            }
+            Op::Pack(..) | Op::Extract(..) | Op::Cast(..) => unreachable!("unlegalized operation"),
             Op::Bitcast(x) => {
                 self.ld(X9, *x);
                 self.st(d.unwrap(), X9);
@@ -671,10 +684,11 @@ impl<'a> Emitter<'a> {
                 let ps = self.src(*p, X9);
                 // (An f64 is loaded as its bits, into a float's home below.)
                 let r = match self.ty(d.unwrap()) {
-                    Type::I64 => self.out(d.unwrap(), X9),
                     Type::F64 => X9,
+                    _ => self.out(d.unwrap(), X9),
                 };
                 let m = match t {
+                    MemTy::Typed(_) => unreachable!("unlegalized memory type"),
                     MemTy::U8 => Mem::LdrB,
                     MemTy::I64 | MemTy::F64 => Mem::LdrX,
                 };
@@ -689,8 +703,10 @@ impl<'a> Emitter<'a> {
                         self.ld(X10, *v);
                         X10
                     }
+                    _ => unreachable!("unlegalized argument"),
                 };
                 let m = match t {
+                    MemTy::Typed(_) => unreachable!("unlegalized memory type"),
                     MemTy::U8 => Mem::StrB,
                     MemTy::I64 | MemTy::F64 => Mem::StrX,
                 };
@@ -744,8 +760,8 @@ impl<'a> Emitter<'a> {
                 }
                 if let Some(r) = d {
                     match self.ty(r) {
-                        Type::I64 => self.st(r, X0),
                         Type::F64 => self.std(r, D(0)),
+                        _ => self.st(r, X0),
                     }
                 }
             }
@@ -821,8 +837,8 @@ impl<'a> Emitter<'a> {
             Terminator::Ret(v) => {
                 if let Some(v) = v {
                     match self.ty(*v) {
-                        Type::I64 => self.ld(X0, *v),
                         Type::F64 => self.ldd(D(0), *v),
+                        _ => self.ld(X0, *v),
                     }
                 }
                 self.epilogue();

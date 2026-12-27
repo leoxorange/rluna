@@ -690,7 +690,21 @@ pub fn backend(
         })
     };
     verify(&module)?;
-    lir::opt::simplify_branches(&mut module);
+    // The task adapters can acquire additional callers during specialization.
+    // Treat their incoming parameters as externally supplied.
+    lir::opt::optimize_linked(
+        &mut module,
+        &[
+            RUNTIME_ENTRY,
+            "rt.task_alloc",
+            "rt.task_free",
+            "rt.task_stack_limit",
+            "rt.task_outbuf",
+            "rt.task_capture",
+            "rt.task_filebuf",
+        ],
+    )
+    .map_err(|message| CompileError { message })?;
     // Determine runtime features from live code only. Keep the full runtime
     // available here because specializing the allocator adds new references.
     let live = lir::opt::reachable_symbols(&module, &[RUNTIME_ENTRY]);
@@ -819,6 +833,9 @@ pub fn compile_library(
             "shared libraries must be self-contained and use no process runtime: {err}"
         ),
     })?;
+    lir::opt::optimize_linked(&mut module, &roots).map_err(|message| CompileError { message })?;
+    lir::opt::retain_roots(&mut module, &roots);
+    lir::verify::verify_module(&module).map_err(|message| CompileError { message })?;
     artifacts.ir = Some(lir::print::print_module(&module));
     let (code, image) = match target {
         LibraryTarget::Native(Target::WindowsX64) | LibraryTarget::LinuxX64 => {

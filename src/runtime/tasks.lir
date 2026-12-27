@@ -124,7 +124,8 @@ entry:
   store i64 %job, 24, %closure
   store i64 %job, 32, %zero
   store i64 %job, 40, %zero
-  store i64 %job, 48, %zero
+  %attached = iconst i1 0
+  store i1 %job, 48, %attached
   %list = addr @rt.task_list
   %lock = addr @rt.task_gate
   call void @rt.sys_lock(%lock)
@@ -160,7 +161,7 @@ entry:
   store i64 %job, 64, %zero
   store i64 %job, 72, %zero
   store i64 %job, 80, %zero
-  %queued = call i64 @rt.sys_submit(%job)
+  %queued = call i1 @rt.sys_submit(%job)
   br %queued, done, inline
 inline:
   call void @rt.task_worker(%job)
@@ -200,7 +201,7 @@ entry:
   call void @rt.sys_lock(%lock)
   store i64 %job, 32, %zero
   store i64 %job, 40, %value
-  %detached = load i64 %job, 48
+  %detached = load i1 %job, 48
   br %detached, release, done
 release:
   %id = load i64 %job, 8
@@ -216,7 +217,7 @@ done:
   ret
 }
 
-func @rt.task_cancelled() -> i64 {
+func @rt.task_cancelled() -> i1 {
 entry:
   %lock = addr @rt.task_gate
   %thread = call i64 @rt.sys_thread_id()
@@ -226,11 +227,12 @@ entry:
   %job = load i64 %link, 0
   %zero = iconst 0
   %none = icmp eq %job, %zero
-  br %none, done(%zero), read
+  %no = iconst i1 0
+  br %none, done(%no), read
 read:
-  %value = load i64 %job, 48
+  %value = load i1 %job, 48
   jmp done(%value)
-done(%v: i64):
+done(%v: i1):
   call void @rt.sys_unlock(%lock)
   ret %v
 }
@@ -250,17 +252,18 @@ entry:
   %none = icmp eq %job, %zero
   br %none, done(%missing), check
 check:
-  %detached = load i64 %job, 48
+  %detached = load i1 %job, 48
   br %detached, done(%missing), read
 read:
   %cancel = icmp eq %mode, %two
   %entry = load i64 %job, 16
-  br %entry, result, timer
+  %entry_flag = icmp ne %entry, %zero
+  br %entry_flag, result, timer
 timer:
   %deadline = load i64 %job, 24
   %now = call i64 @rt.clock_us()
   %expired = icmp sge %now, %deadline
-  %release = or %expired, %cancel
+  %release = or i1 %expired, %cancel
   br %release, empty, done(%zero)
 empty:
   %raw = addr @rt.timer_text
@@ -272,11 +275,12 @@ result:
 inspect(%value: i64):
   %ready = icmp ne %value, %zero
   %test = icmp eq %mode, %zero
-  br %test, done(%ready), consume
+  %ready_word = zext %ready to i64
+  br %test, done(%ready_word), consume
 consume:
   br %ready, take, pending
 pending:
-  store i64 %job, 48, %cancel
+  store i1 %job, 48, %cancel
   jmp done(%zero)
 take:
   %next = load i64 %job, 0

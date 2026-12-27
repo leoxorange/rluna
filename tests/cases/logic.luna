@@ -39,3 +39,4 @@ main =
         echo "odd"
     echo (!(!true))
     echo flag
+    echo [x == y | x in [0, 1], y in [0, 1]]

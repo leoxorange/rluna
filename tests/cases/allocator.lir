@@ -7,7 +7,8 @@ data @literal = { i64 -1, i64 2, bytes "ok" }
 func @same(%a: i64, %b: i64) {
 entry:
   %eq = icmp eq %a, %b
-  call void @rt.print_int(%eq)
+  %eq_word = zext %eq to i64
+  call void @rt.print_int(%eq_word)
   call void @rt.print_newline()
   ret
 }
@@ -83,7 +84,8 @@ body:
   store i64 %p, 992, %i
   call void @rt.free(%p)
   %differs = icmp ne %p, %first
-  %moved_next = iadd %moved, %differs
+  %differs_word = zext %differs to i64
+  %moved_next = iadd %moved, %differs_word
   %i_next = iadd %i, %one
   jmp loop(%i_next, %moved_next)
 done:

@@ -333,10 +333,17 @@ impl Parser {
     }
 
     fn ty(&mut self) -> Result<Type, ParseError> {
-        match self.word()?.as_str() {
-            "i64" => Ok(Type::I64),
-            "f64" => Ok(Type::F64),
-            w => Err(self.error(&format!("expected a type, found `{w}`"))),
+        let w = self.word()?;
+        Type::parse(&w).ok_or_else(|| self.error(&format!("expected a machine type, found {w}")))
+    }
+    fn optional_ty(&mut self, default: Type) -> Type {
+        if let Tok::Word(w) = self.peek()
+            && let Some(t) = Type::parse(w)
+        {
+            self.next();
+            t
+        } else {
+            default
         }
     }
 
@@ -385,7 +392,10 @@ impl Parser {
             let kind = self.word()?;
             items.push(match kind.as_str() {
                 "i64" => DataItem::I64(self.int()?),
-                "zero" => DataItem::Zero(self.int()? as usize),
+                "zero" => DataItem::Zero(
+                    usize::try_from(self.int()?)
+                        .map_err(|_| self.error("negative zero-fill size"))?,
+                ),
                 "bytes" => match self.next() {
                     Tok::Str(s) => DataItem::Bytes(s),
                     _ => return Err(self.error("expected a string after `bytes`")),
@@ -546,7 +556,9 @@ impl Parser {
             "i64" => Ok(MemTy::I64),
             "f64" => Ok(MemTy::F64),
             "u8" => Ok(MemTy::U8),
-            w => Err(self.error(&format!("expected i64, f64 or u8, found `{w}`"))),
+            w => Type::parse(w)
+                .map(MemTy::Typed)
+                .ok_or_else(|| self.error(&format!("invalid memory type {w}"))),
         }
     }
 
@@ -593,13 +605,17 @@ impl Parser {
             }
 
             let (op, ty): (Op, Option<Type>) = match opcode.as_str() {
-                "iconst" => (Op::Iconst(self.int()?), Some(Type::I64)),
+                "iconst" => {
+                    let t = self.optional_ty(Type::I64);
+                    (Op::Iconst(self.int()?), Some(t))
+                }
                 "fconst" => {
+                    let t = self.optional_ty(Type::F64);
                     let w = self.word()?;
                     let v: f64 = w
                         .parse()
                         .map_err(|_| self.error(&format!("bad float `{w}`")))?;
-                    (Op::Fconst(v), Some(Type::F64))
+                    (Op::Fconst(v), Some(t))
                 }
                 "iadd" | "isub" | "imul" | "sdiv" | "srem" | "udiv" | "urem" | "and" | "or"
                 | "xor" | "shl" | "shr" | "sar" | "smin" | "smax" => {
@@ -620,8 +636,9 @@ impl Parser {
                         "shr" => IBinOp::Shr,
                         _ => IBinOp::Sar,
                     };
+                    let t = self.optional_ty(Type::I64);
                     let (a, c) = self.operands2(st)?;
-                    (Op::IBin(op, a, c), Some(Type::I64))
+                    (Op::IBin(op, a, c), Some(t))
                 }
                 "fadd" | "fsub" | "fmul" | "fdiv" => {
                     let op = match opcode.as_str() {
@@ -630,10 +647,12 @@ impl Parser {
                         "fmul" => FBinOp::Mul,
                         _ => FBinOp::Div,
                     };
+                    let t = self.optional_ty(Type::F64);
                     let (a, c) = self.operands2(st)?;
-                    (Op::FBin(op, a, c), Some(Type::F64))
+                    (Op::FBin(op, a, c), Some(t))
                 }
                 "icmp" => {
+                    let t = self.optional_ty(Type::I1);
                     let c = match self.word()?.as_str() {
                         "eq" => ICond::Eq,
                         "ne" => ICond::Ne,
@@ -648,9 +667,10 @@ impl Parser {
                         w => return Err(self.error(&format!("unknown icmp condition `{w}`"))),
                     };
                     let (a, x) = self.operands2(st)?;
-                    (Op::Icmp(c, a, x), Some(Type::I64))
+                    (Op::Icmp(c, a, x), Some(t))
                 }
                 "fcmp" => {
+                    let t = self.optional_ty(Type::I1);
                     let c = match self.word()?.as_str() {
                         "eq" => FCond::Eq,
                         "ne" => FCond::Ne,
@@ -661,12 +681,13 @@ impl Parser {
                         w => return Err(self.error(&format!("unknown fcmp condition `{w}`"))),
                     };
                     let (a, x) = self.operands2(st)?;
-                    (Op::Fcmp(c, a, x), Some(Type::I64))
+                    (Op::Fcmp(c, a, x), Some(t))
                 }
                 "fmadd" => {
+                    let t = self.optional_ty(Type::F64);
                     let (a, b) = self.operands2(st)?;
                     self.punct(',')?;
-                    (Op::FMadd(a, b, self.operand(st)?), Some(Type::F64))
+                    (Op::FMadd(a, b, self.operand(st)?), Some(t))
                 }
                 "kernel" => {
                     let (dst, src) = self.operands2(st)?;
@@ -718,10 +739,53 @@ impl Parser {
                         None,
                     )
                 }
-                "floori" => (Op::FloorInt(self.operand(st)?), Some(Type::I64)),
-                "fsqrt" => (Op::FSqrt(self.operand(st)?), Some(Type::F64)),
-                "sitofp" => (Op::Sitofp(self.operand(st)?), Some(Type::F64)),
-                "fptosi" => (Op::Fptosi(self.operand(st)?), Some(Type::I64)),
+                "floori" => {
+                    let t = self.optional_ty(Type::I64);
+                    (Op::FloorInt(self.operand(st)?), Some(t))
+                }
+                "fsqrt" => {
+                    let t = self.optional_ty(Type::F64);
+                    (Op::FSqrt(self.operand(st)?), Some(t))
+                }
+                "sitofp" => {
+                    let t = self.optional_ty(Type::F64);
+                    (Op::Sitofp(self.operand(st)?), Some(t))
+                }
+                "fptosi" => {
+                    let t = self.optional_ty(Type::I64);
+                    (Op::Fptosi(self.operand(st)?), Some(t))
+                }
+                "pack" => {
+                    let t = self.ty()?;
+                    self.punct('(')?;
+                    let mut args = vec![self.operand(st)?];
+                    while self.eat_punct(',') {
+                        args.push(self.operand(st)?);
+                    }
+                    self.punct(')')?;
+                    (Op::Pack(args), Some(t))
+                }
+                "extract" => {
+                    let t = self.ty()?;
+                    let v = self.operand(st)?;
+                    self.punct(',')?;
+                    let lane = u8::try_from(self.int()?).map_err(|_| self.error("bad lane"))?;
+                    (Op::Extract(v, lane), Some(t))
+                }
+                "trunc" | "zext" | "sext" | "fptrunc" | "fpext" => {
+                    let kind = match opcode.as_str() {
+                        "trunc" => Cast::Trunc,
+                        "zext" => Cast::Zext,
+                        "sext" => Cast::Sext,
+                        "fptrunc" => Cast::Fptrunc,
+                        _ => Cast::Fpext,
+                    };
+                    let a = self.operand(st)?;
+                    if self.word()? != "to" {
+                        return Err(self.error("expected to in conversion"));
+                    }
+                    (Op::Cast(kind, a), Some(self.ty()?))
+                }
                 "bitcast" => {
                     let a = self.operand(st)?;
                     if self.word()? != "to" {
@@ -733,29 +797,36 @@ impl Parser {
                     let t = self.memty()?;
                     let p = self.operand(st)?;
                     self.punct(',')?;
-                    let off = self.int()? as i32;
+                    let off = i32::try_from(self.int()?)
+                        .map_err(|_| self.error("invalid memory offset"))?;
                     (Op::Load(t, p, off), Some(t.value_type()))
                 }
                 "store" => {
                     let t = self.memty()?;
                     let p = self.operand(st)?;
                     self.punct(',')?;
-                    let off = self.int()? as i32;
+                    let off = i32::try_from(self.int()?)
+                        .map_err(|_| self.error("invalid memory offset"))?;
                     self.punct(',')?;
                     let v = self.operand(st)?;
                     (Op::Store(t, p, off, v), None)
                 }
-                "alloca" => (Op::Alloca(self.int()? as u32), Some(Type::I64)),
-                "addr" => (Op::Addr(self.global()?), Some(Type::I64)),
+                "alloca" => {
+                    let t = self.optional_ty(Type::I64);
+                    let bytes = u32::try_from(self.int()?)
+                        .map_err(|_| self.error("invalid stack allocation"))?;
+                    (Op::Alloca(bytes), Some(t))
+                }
+                "addr" => {
+                    let t = self.optional_ty(Type::I64);
+                    (Op::Addr(self.global()?), Some(t))
+                }
                 "call" | "callptr" => {
-                    let ty = match self.word()?.as_str() {
-                        "i64" => Some(Type::I64),
-                        "f64" => Some(Type::F64),
-                        "void" => None,
-                        w => {
-                            return Err(self
-                                .error(&format!("expected the call's result type, found `{w}`")));
-                        }
+                    let ty = if matches!(self.peek(), Tok::Word(w) if w == "void") {
+                        self.next();
+                        None
+                    } else {
+                        Some(self.ty()?)
                     };
                     let mut op = if opcode == "callptr" {
                         Op::CallPtr(self.operand(st)?, Vec::new())

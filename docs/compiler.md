@@ -1075,7 +1075,8 @@ defaults.
 
 | Type                          | Machine representation                                  |
 |-------------------------------|---------------------------------------------------------|
-| `int`, `boolean`, `void`      | `i64` (`boolean` is 0/1, `void` is 0)                   |
+| `int`, `void`                 | `i64` (`void` is 0)                                     |
+| `Boolean`                     | `i1` (0 or 1), one byte in an eight-byte field slot      |
 | `float`                       | `f64`                                                   |
 | `string`                      | pointer to `{ len: i64, bytes... }`                     |
 | arrays (`[int]`, …)           | pointer to `{ len: i64, elements... }`, 8 bytes each    |
@@ -1111,8 +1112,8 @@ programs free values as described under Ownership.
 
 ## LIR — the intermediate representation (`.lir`)
 
-LIR is a typed SSA IR in the style of LLVM IR and Cranelift CLIF. Machine
-types are `i64` and `f64`. Control flow uses basic blocks with **block
+LIR is a typed SSA IR in the style of LLVM IR and Cranelift CLIF. The [LIR specification](lir.md) covers `i1`, `i8`, `i16`, `i32`, `i64`,
+`ptr`, `f32`, `f64` and fixed-width vectors. Control flow uses basic blocks with **block
 parameters** instead of phi nodes. The text form can be printed
 (`--emit=ir`) and parsed back (`lunac file.lir`), and the runtime library is
 written in it.
@@ -1160,13 +1161,14 @@ Instructions:
 
 | Group        | Instructions                                                         |
 |--------------|----------------------------------------------------------------------|
-| constants    | `iconst N`, `fconst X`                                               |
+| constants    | `iconst [T] N`, `fconst [T] X`                                               |
 | integer      | `iadd isub imul sdiv srem udiv urem and or xor shl shr sar`          |
 | float        | `fadd fsub fmul fdiv fsqrt fmadd fmap`                                                |
-| compare      | `icmp eq/ne/slt/sle/sgt/sge/ult/ule/ugt/uge`, `fcmp eq/ne/lt/le/gt/ge` (→ i64 0/1) |
-| conversion   | `sitofp`, `fptosi`, `floori`, `bitcast %v to T`                                |
-| memory       | `load i64/f64/u8 %p, off`, `store i64/f64/u8 %p, off, %v`, `alloca N`, `addr @sym` |
-| calls        | `call T @f(args)` (T is `i64`, `f64` or `void`)                      |
+| compare      | `icmp eq/ne/slt/sle/sgt/sge/ult/ule/ugt/uge`, `fcmp eq/ne/lt/le/gt/ge` (→ `i1` or a vector of `i1`) |
+| conversion   | `sitofp`, `fptosi`, `floori`, `bitcast`, `trunc`, `sext`, `zext`, `fptrunc`, `fpext`                                |
+| memory       | `load T %p, off`, `store T %p, off, %v`, `alloca [T] N`, `addr [T] @sym` |
+| vectors      | `pack T (args)`, `extract T %v, lane` |
+| calls        | `call T @f(args)`, `callptr T %p(args)` (use `void` for no result)                      |
 | terminators  | `jmp b(args)`, `br %c, b1(args), b2(args)`, `ret [%v]`, `unreachable` |
 
 `extern @library.Name` declares an imported function: `@libSystem.write`
@@ -1186,7 +1188,8 @@ extern @libobjc.objc_msgSend as @objc.send_f(i64, i64, f64) -> i64
 macOS), so an imported variable is two loads away. Every module is checked by
 `lir::verify` before code generation.
 
-`fsqrt` takes and returns an f64. `floori` rounds an f64 down to an i64.
+`fsqrt` preserves the floating type. `floori` rounds each lane down to an
+integer. The scalar defaults are `f64` and `i64`, respectively.
 `fmadd %x, %a, %b` permits a fused operation when contraction is enabled.
 `fmap fmul %dst, %src, %len, %rhs` writes a fresh array of doubles.
 The first two pointers address array length fields. Elements follow
@@ -1210,9 +1213,12 @@ object and 512 bytes per function). Escaping references and objects with
 unresolved ownership keep heap storage. Small heap allocations look up
 the size class directly for payloads up to 2,040 bytes.
 
-After combining the program with the runtime, the compiler folds calls
-that simply return an integer literal, simplifies constant branches and
-removes unreachable blocks and unused values. It traces direct calls and
+After combining the program with the runtime, the compiler propagates
+constants through executable edges, direct calls and return values. It
+simplifies branches and removes unreachable blocks. Dominator-based global
+value numbering eliminates redundant expressions. Loop-invariant code
+motion hoists safe operations into existing preheaders. The verifier checks
+SSA dominance and use order before and after optimization. It traces direct calls and
 live symbol addresses from `rt.start`, including callbacks passed to the OS.
 Only reachable worker code enables thread-safe allocation and per-worker
 buffers. Windows console programs omit the GUI console-attachment hook.

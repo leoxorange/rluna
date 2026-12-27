@@ -91,6 +91,7 @@ fn mem_ty(t: Ty) -> MemTy {
     match repr(t) {
         Type::F64 => MemTy::F64,
         Type::I64 => MemTy::I64,
+        t => MemTy::Typed(t),
     }
 }
 
@@ -468,17 +469,17 @@ impl TypeFns {
         match ty {
             Ty::INT | Ty::BOOL => return b.icmp(ICond::Eq, x, y),
             Ty::FLOAT => return b.fcmp(crate::lir::FCond::Eq, x, y),
-            Ty::VOID => return b.iconst(1),
+            Ty::VOID => return b.boolean(true),
             Ty::STR => {
-                return b.call("rt.str_eq", vec![x, y], Some(Type::I64)).unwrap();
+                return b.call("rt.str_eq", vec![x, y], Some(Type::I1)).unwrap();
             }
-            _ if ty.is_never() => return b.iconst(1),
+            _ if ty.is_never() => return b.boolean(true),
             _ => {}
         }
         let params = [repr(ty), repr(ty)];
-        let name = self.helper(Helper::Eq, ty, &params, Some(Type::I64), |fns, f| {
+        let name = self.helper(Helper::Eq, ty, &params, Some(Type::I1), |fns, f| {
             let (x, y) = (f.param(0), f.param(1));
-            let zero = f.iconst(0);
+            let zero = f.boolean(false);
             let differ = f.new_block("differ");
             if ty.is_union() {
                 let tx = f.load(MemTy::I64, x, 0);
@@ -525,12 +526,12 @@ impl TypeFns {
                     f.br(same, next, vec![], differ, vec![]);
                     f.switch_to(next);
                 });
-                let one = f.iconst(1);
+                let one = f.boolean(true);
                 f.ret(Some(one));
             }
             f.switch_to(differ);
             f.ret(Some(zero));
         });
-        b.call(&name, vec![x, y], Some(Type::I64)).unwrap()
+        b.call(&name, vec![x, y], Some(Type::I1)).unwrap()
     }
 }

@@ -1,7 +1,7 @@
 //! Lowering: TIR -> LIR.
 //!
 //! Value representation:
-//! - `int`, `boolean` (0/1), `void` (always 0): `i64`
+//! - `int`, `void` (always 0): `i64`. Boolean values use `i1`.
 //! - `float`: `f64`
 //! - `string`: `i64` pointer to `{ len: i64, bytes... }`
 //! - union types (`numeric`, `any`, ...): `i64` pointer to a box
@@ -18,7 +18,7 @@
 //!   each producing a named value: `a + b * c` becomes
 //!   `%1 = imul %b, %c; %2 = iadd %a, %1`;
 //! - `check` becomes basic blocks with conditional branches;
-//! - Luna types become machine types (`i64`/`f64`) using the representation
+//! - Luna types become machine types (`i1`, `i64`, `f64`) using the representation
 //!   above, with boxing, unboxing and tag tests spelled out.
 //!
 //! Memory is freed here too, following the ownership rules checked by
@@ -52,12 +52,12 @@ pub const ENTRY: &str = "luna.main";
 /// Allocator header of objects that must never be freed.
 const IMMORTAL: i64 = -1;
 
-/// The machine type a Luna type is stored in. Everything except a plain
-/// `float` fits in a 64-bit integer register: small values directly,
-/// strings and boxes as pointers. Floats get `f64` because CPUs keep them
-/// in separate floating-point registers and use different instructions.
+/// Unboxed Booleans use i1 and floats use f64. Other values, including
+/// pointers to strings and boxes, retain the runtime's i64 representation.
 pub fn repr(ty: Ty) -> Type {
-    if ty == Ty::FLOAT {
+    if ty == Ty::BOOL {
+        Type::I1
+    } else if ty == Ty::FLOAT {
         Type::F64
     } else {
         Type::I64
@@ -1339,7 +1339,8 @@ impl<'a> FnLower<'a> {
             let v = this.expr(body, Use::Move);
             let bits = match repr(elem) {
                 Type::F64 => this.b.bitcast(v, Type::I64),
-                Type::I64 => v,
+                Type::I1 => this.b.cast(lir::Cast::Zext, v, Type::I64),
+                _ => v,
             };
             this.b.call("rt.vec_push", vec![cell, bits], None);
         });
@@ -1487,8 +1488,8 @@ impl<'a> FnLower<'a> {
     /// 1 if `v` of type `ty` holds an array (rather than void).
     fn is_array(&mut self, v: Value, ty: Ty) -> Value {
         match ty.as_kind() {
-            Some(Kind::Array) => self.b.iconst(1),
-            Some(_) => self.b.iconst(0),
+            Some(Kind::Array) => self.b.boolean(true),
+            Some(_) => self.b.boolean(false),
             None => {
                 let tag = self.b.load(MemTy::I64, v, 0);
                 let array_tag = self.b.iconst(Kind::Array.tag());
@@ -1664,9 +1665,9 @@ impl<'a> FnLower<'a> {
         let (va, vi) = (v[0], v[1]);
         // The position, and whether there is one (it may be void).
         let (has_pos, pos) = if i.ty == Ty::INT {
-            (self.b.iconst(1), vi)
+            (self.b.boolean(true), vi)
         } else if i.ty == Ty::VOID {
-            (self.b.iconst(0), self.b.iconst(0))
+            (self.b.boolean(false), self.b.iconst(0))
         } else {
             let tag = self.b.load(MemTy::I64, vi, 0);
             let int_tag = self.b.iconst(Kind::Int.tag());
@@ -2043,7 +2044,8 @@ impl<'a> FnLower<'a> {
     fn dummy(&mut self, ty: Ty) -> Value {
         match repr(ty) {
             Type::F64 => self.b.fconst(0.0),
-            Type::I64 => self.b.iconst(0),
+            Type::I1 => self.b.boolean(false),
+            _ => self.b.iconst(0),
         }
     }
 
@@ -2064,7 +2066,7 @@ impl<'a> FnLower<'a> {
             TExprKind::Int(v) => self.b.iconst(*v),
             TExprKind::Float(v) => self.b.fconst(*v),
             TExprKind::Str(s) => self.string_const(s),
-            TExprKind::Bool(v) => self.b.iconst(*v as i64),
+            TExprKind::Bool(v) => self.b.boolean(*v),
             TExprKind::Local(l) => {
                 let v = self.locals[*l].expect("local used before definition");
                 // A boxed number is copied, not moved (its type is `Copy`).
@@ -2460,9 +2462,9 @@ impl<'a> FnLower<'a> {
                 // Only a union's kind is left to test: the value is a box,
                 // whose tag says which kind it holds.
                 let hit = if passes.mask() == inner.ty.mask() {
-                    self.b.iconst(1)
+                    self.b.boolean(true)
                 } else if passes.is_never() {
-                    self.b.iconst(0)
+                    self.b.boolean(false)
                 } else {
                     let tag = self.b.load(MemTy::I64, v, 0);
                     self.tag_in(tag, *passes)
@@ -2566,7 +2568,7 @@ impl<'a> FnLower<'a> {
                     self.local_tys.clone_from(&start_tys);
                     let p = self.expr(pat, Use::Borrow);
                     let cond = if scrutinee.ty.is_never() || pat.ty.is_never() {
-                        self.b.iconst(0)
+                        self.b.boolean(false)
                     } else if let Some(inst) = compares[k] {
                         // a value of a trail: equal when `compare` gives 0
                         let symbol = self.tir.funcs[inst].symbol.clone();
@@ -2711,10 +2713,10 @@ impl<'a> FnLower<'a> {
         // The payload slot is an i64. A float's 64 bits are stored
         // unchanged ("bitcast"), not converted to an integer: 2.5 stays
         // 2.5 when read back as f64.
-        let payload = if kind == Kind::Float {
-            self.b.bitcast(v, Type::I64)
-        } else {
-            v
+        let payload = match kind {
+            Kind::Float => self.b.bitcast(v, Type::I64),
+            Kind::Bool => self.b.cast(lir::Cast::Zext, v, Type::I64),
+            _ => v,
         };
         self.b
             .call("rt.box", vec![tag, payload], Some(Type::I64))
@@ -2728,7 +2730,9 @@ impl<'a> FnLower<'a> {
     }
 
     fn unbox_payload(&mut self, kind: Kind, boxed: Value) -> Value {
-        let mt = if kind == Kind::Float {
+        let mt = if kind == Kind::Bool {
+            MemTy::Typed(Type::I1)
+        } else if kind == Kind::Float {
             MemTy::F64
         } else {
             MemTy::I64
@@ -2974,8 +2978,8 @@ impl<'a> FnLower<'a> {
         self.dispatch(s, sty, Ty::BOOL, |this, ka, sv| {
             let r = this.dispatch(p, pty, Ty::BOOL, |this, kb, pv| {
                 let r = match (ka, kb) {
-                    (Kind::Void, Kind::Void) => this.b.iconst(1),
-                    (Kind::Void, _) | (_, Kind::Void) => this.b.iconst(0),
+                    (Kind::Void, Kind::Void) => this.b.boolean(true),
+                    (Kind::Void, _) | (_, Kind::Void) => this.b.boolean(false),
                     _ => this.concrete_binary(BinOp::Eq, sty.only(ka), sv, pty.only(kb), pv),
                 };
                 Some((Ty::BOOL, r))
@@ -3050,16 +3054,16 @@ impl<'a> FnLower<'a> {
                     self.b.fcmp(FCond::Eq, fa, fb)
                 } else if ka == Str && kb == Str {
                     self.b
-                        .call("rt.str_eq", vec![a, b], Some(Type::I64))
+                        .call("rt.str_eq", vec![a, b], Some(Type::I1))
                         .unwrap()
                 } else {
                     // Values of different kinds are never equal.
-                    self.b.iconst(0)
+                    self.b.boolean(false)
                 };
                 // `a != b` is `(a == b) xor 1`: comparisons produce 0 or 1,
                 // so xor with 1 flips the boolean without a branch.
                 if op == BinOp::Ne {
-                    let one = self.b.iconst(1);
+                    let one = self.b.boolean(true);
                     self.b.ibin(IBinOp::Xor, eq, one)
                 } else {
                     eq

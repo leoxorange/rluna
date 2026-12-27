@@ -162,6 +162,26 @@ impl Asm {
             .push((self.code.len(), format!("; {}", text.into())));
     }
 
+    /// Floating conversions use the volatile register xmm0.
+    pub fn convert_single(&mut self, narrow: bool) {
+        let pos = self.code.len();
+        self.code
+            .extend_from_slice(&[if narrow { 0xf2 } else { 0xf3 }, 0x0f, 0x5a, 0xc0]);
+        self.note(
+            pos,
+            format!(
+                "{} xmm0, xmm0",
+                if narrow { "cvtsd2ss" } else { "cvtss2sd" }
+            ),
+        );
+    }
+
+    pub fn clear_high_eax(&mut self) {
+        let pos = self.code.len();
+        self.code.extend_from_slice(&[0x89, 0xc0]);
+        self.note(pos, "mov eax, eax".into());
+    }
+
     fn byte(&mut self, b: u8) {
         self.code.push(b);
     }

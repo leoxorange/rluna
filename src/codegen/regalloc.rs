@@ -176,8 +176,8 @@ pub fn allocate(f: &Function, int_regs: usize, float_regs: usize) -> Allocation 
     let mut order: Vec<usize> = (0..n).filter(|&v| start[v] != usize::MAX).collect();
     order.sort_by_key(|&v| (start[v], end[v]));
     let class = |v: usize| match f.values[v].ty {
-        Type::I64 => 0,
         Type::F64 => 1,
+        _ => 0,
     };
     let limits = [int_regs, float_regs];
     // The intervals holding a register, per class.

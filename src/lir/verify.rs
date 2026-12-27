@@ -12,7 +12,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::print::print_function;
 use super::*;
 
 pub fn verify_module(m: &Module) -> Result<(), String> {
@@ -25,6 +24,9 @@ pub fn verify_module(m: &Module) -> Result<(), String> {
         sigs.insert(&f.name, (&f.params, f.ret));
     }
     for e in &m.externs {
+        if e.params.iter().chain(e.ret.iter()).any(|t| t.lanes() > 1) {
+            return Err(format!("extern @{} requires a scalar ABI", e.name));
+        }
         if !symbols.insert(&e.name) {
             return Err(format!("symbol @{} is defined more than once", e.name));
         }
@@ -36,8 +38,7 @@ pub fn verify_module(m: &Module) -> Result<(), String> {
         }
     }
     for f in &m.funcs {
-        verify_function(f, &sigs, &symbols)
-            .map_err(|e| format!("in function @{}: {e}\n{}", f.name, print_function(f)))?;
+        verify_function(f, &sigs, &symbols).map_err(|e| format!("in function @{}: {e}", f.name))?;
     }
     Ok(())
 }
@@ -61,30 +62,10 @@ fn verify_function(
             Ok(())
         }
     };
-    if f.blocks.is_empty() {
-        return Err("function has no blocks".into());
-    }
+    dom::verify_ssa(f)?;
     let entry_tys: Vec<Type> = f.blocks[0].params.iter().map(|&p| f.value_ty(p)).collect();
     if entry_tys != f.params {
         return Err("entry block parameters do not match the signature".into());
-    }
-
-    // The "single assignment" in SSA: each value may be defined only once,
-    // by a block parameter or an instruction result.
-    let mut defined = vec![false; f.values.len()];
-    for b in &f.blocks {
-        for &p in &b.params {
-            if std::mem::replace(&mut defined[p.0 as usize], true) {
-                return Err(format!("value %{} defined twice", p.0));
-            }
-        }
-        for i in &b.insts {
-            if let Some(r) = i.result
-                && std::mem::replace(&mut defined[r.0 as usize], true)
-            {
-                return Err(format!("value %{} defined twice", r.0));
-            }
-        }
     }
 
     let check_args = |target: BlockId, args: &[Value]| -> Result<(), String> {
@@ -123,28 +104,77 @@ fn verify_function(
                 }
             };
             match &inst.op {
-                Op::Iconst(_) | Op::Alloca(_) => want(Type::I64)?,
-                Op::Fconst(_) => want(Type::F64)?,
-                Op::IBin(_, a, c) | Op::Icmp(_, a, c) => {
-                    expect(*a, Type::I64, "integer operand")?;
-                    expect(*c, Type::I64, "integer operand")?;
-                    want(Type::I64)?;
+                Op::Iconst(x) => {
+                    let t = res_ty.ok_or("missing integer result")?;
+                    if !t.integer() || t.lanes() != 1 || (t == Type::I1 && !matches!(x, 0 | 1)) {
+                        return Err("invalid integer literal or type".into());
+                    }
                 }
-                Op::FBin(_, a, c) => {
-                    expect(*a, Type::F64, "float operand")?;
-                    expect(*c, Type::F64, "float operand")?;
-                    want(Type::F64)?;
+                Op::Alloca(_) => {
+                    if !matches!(res_ty, Some(Type::I64 | Type::PTR)) {
+                        return Err("alloca requires ptr or i64".into());
+                    }
                 }
-                Op::Fcmp(_, a, c) => {
-                    expect(*a, Type::F64, "float operand")?;
-                    expect(*c, Type::F64, "float operand")?;
-                    want(Type::I64)?;
+                Op::IBin(IBinOp::Add | IBinOp::Sub, a, c) if ty(*a)? == Type::PTR => {
+                    expect(*c, Type::I64, "byte offset")?;
+                    want(Type::PTR)?;
+                }
+                Op::Fconst(_) => {
+                    if !matches!(res_ty, Some(Type::F32 | Type::F64)) {
+                        return Err("expected scalar floating result".into());
+                    }
+                }
+                Op::IBin(_, a, c) | Op::FBin(_, a, c) | Op::Icmp(_, a, c) | Op::Fcmp(_, a, c) => {
+                    let t = ty(*a)?;
+                    expect(*c, t, "binary operand")?;
+                    let cmp = matches!(inst.op, Op::Icmp(..) | Op::Fcmp(..));
+                    if matches!(inst.op, Op::FBin(..) | Op::Fcmp(..)) != t.float()
+                        || (t == Type::PTR && !cmp)
+                    {
+                        return Err(format!("invalid binary operand type {t}"));
+                    }
+                    want(if cmp { t.mask() } else { t })?;
+                }
+                Op::Pack(vs) => {
+                    let t = res_ty.ok_or("missing vector type")?;
+                    if t.lanes() == 1 || vs.len() != t.lanes() {
+                        return Err(format!("wrong number of lanes for {t}"));
+                    }
+                    for v in vs {
+                        expect(*v, t.scalar(), "vector element")?;
+                    }
+                }
+                Op::Extract(v, lane) => {
+                    let t = ty(*v)?;
+                    if t.lanes() == 1 || *lane as usize >= t.lanes() {
+                        return Err("invalid vector lane".into());
+                    }
+                    want(t.scalar())?;
+                }
+                Op::Cast(kind, v) => {
+                    let a = ty(*v)?;
+                    let b = res_ty.ok_or("missing cast result")?;
+                    if a.lanes() != b.lanes()
+                        || !match kind {
+                            Cast::Trunc => a.integer() && b.integer() && a.bits() > b.bits(),
+                            Cast::Zext | Cast::Sext => {
+                                a.integer() && b.integer() && a.bits() < b.bits()
+                            }
+                            Cast::Fptrunc => a.scalar() == Type::F64 && b.scalar() == Type::F32,
+                            Cast::Fpext => a.scalar() == Type::F32 && b.scalar() == Type::F64,
+                        }
+                    {
+                        return Err(format!("invalid {} from {a} to {b}", kind.name()));
+                    }
                 }
                 Op::FMadd(a, b, c) => {
-                    for v in [a, b, c] {
-                        expect(*v, Type::F64, "fmadd operand")?;
+                    let t = ty(*a)?;
+                    if !t.float() {
+                        return Err("fmadd requires floating operands".into());
                     }
-                    want(Type::F64)?;
+                    expect(*b, t, "fmadd operand")?;
+                    expect(*c, t, "fmadd operand")?;
+                    want(t)?;
                 }
                 Op::Kernel(k) => {
                     if !k.fits() || res_ty.is_some() {
@@ -163,7 +193,9 @@ fn verify_function(
                     for a in [m.dst, m.src, m.len] {
                         expect(a, Type::I64, "fmap pointer or count")?;
                     }
-                    ty(m.rhs)?;
+                    if !matches!(ty(m.rhs)?, Type::I64 | Type::F64) {
+                        return Err("invalid fmap operand".into());
+                    }
                     if let Some(b) = m.bias {
                         if m.op != FBinOp::Mul {
                             return Err("fmap bias requires multiplication".into());
@@ -175,39 +207,69 @@ fn verify_function(
                     }
                 }
                 Op::FSqrt(a) => {
-                    expect(*a, Type::F64, "fsqrt operand")?;
-                    want(Type::F64)?;
+                    let t = ty(*a)?;
+                    if !t.float() {
+                        return Err("fsqrt requires floating operands".into());
+                    }
+                    want(t)?;
                 }
-                Op::Sitofp(a) => {
-                    expect(*a, Type::I64, "sitofp operand")?;
-                    want(Type::F64)?;
-                }
-                Op::FloorInt(a) | Op::Fptosi(a) => {
-                    expect(*a, Type::F64, "fptosi operand")?;
-                    want(Type::I64)?;
+                Op::Sitofp(a) | Op::FloorInt(a) | Op::Fptosi(a) => {
+                    let t = ty(*a)?;
+                    let result = res_ty.ok_or("missing conversion result")?;
+                    let ok = if matches!(inst.op, Op::Sitofp(_)) {
+                        t.integer() && result.float()
+                    } else {
+                        t.float() && result.integer()
+                    };
+                    if !ok || t.lanes() != result.lanes() {
+                        return Err(format!("invalid numeric conversion from {t} to {result}"));
+                    }
                 }
                 Op::Bitcast(a) => {
                     let from = ty(*a)?;
-                    if res_ty.is_none() || res_ty == Some(from) {
-                        return Err("bitcast must change the type".into());
+                    if res_ty.is_none_or(|t| {
+                        t == from || t.bits() != from.bits() || t.lanes() != from.lanes()
+                    }) {
+                        return Err(
+                            "bitcast requires different types of equal width and lane count".into(),
+                        );
                     }
                 }
                 Op::Load(t, p, _) => {
-                    expect(*p, Type::I64, "pointer")?;
+                    if !matches!(ty(*p)?, Type::I64 | Type::PTR) {
+                        return Err("invalid pointer".into());
+                    }
                     want(t.value_type())?;
                 }
                 Op::Store(t, p, _, v) => {
-                    expect(*p, Type::I64, "pointer")?;
+                    if res_ty.is_some() {
+                        return Err("store has no result".into());
+                    }
+                    if !matches!(ty(*p)?, Type::I64 | Type::PTR) {
+                        return Err("invalid pointer".into());
+                    }
                     expect(*v, t.value_type(), "stored value")?;
                 }
                 Op::Addr(s) => {
                     if !symbols.contains(s.as_str()) {
                         return Err(format!("unknown symbol @{s}"));
                     }
-                    want(Type::I64)?;
+                    if !matches!(res_ty, Some(Type::I64 | Type::PTR)) {
+                        return Err("address requires ptr or i64".into());
+                    }
                 }
                 Op::CallPtr(p, args) => {
-                    expect(*p, Type::I64, "native function address")?;
+                    if !matches!(ty(*p)?, Type::I64 | Type::PTR) {
+                        return Err("invalid function pointer".into());
+                    }
+                    if args
+                        .iter()
+                        .map(|v| f.value_ty(*v))
+                        .chain(res_ty)
+                        .any(|t| t.lanes() > 1)
+                    {
+                        return Err("callptr requires a scalar ABI".into());
+                    }
                     for arg in args {
                         ty(*arg)?;
                     }
@@ -238,7 +300,7 @@ fn verify_function(
             None => return Err(format!("block {} has no terminator", b.name)),
             Some(Terminator::Jmp(t, args)) => check_args(*t, args)?,
             Some(Terminator::Br(c, t, ta, e, ea)) => {
-                expect(*c, Type::I64, "branch condition")?;
+                expect(*c, Type::I1, "branch condition")?;
                 check_args(*t, ta)?;
                 check_args(*e, ea)?;
             }

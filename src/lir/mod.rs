@@ -1,15 +1,13 @@
 //! LIR — Luna's low-level intermediate representation.
 //!
-//! LIR is a typed SSA IR in the style of Cranelift/LLVM. Machine types are
-//! just `i64` and `f64` (pointers and booleans are `i64`). Control flow uses
-//! basic blocks with *block parameters* instead of phi nodes. It has a
-//! textual form (`.lir` files) that can be printed and parsed back, so the
+//! LIR is a typed SSA IR with scalar and fixed-width vector values. Its
+//! text form (`.lir` files) can be printed and parsed back, so the
 //! runtime library is itself written in LIR (`runtime/*.lir`).
 //!
 //! Why an IR between the language and the machine? Without one, every
 //! language feature would need code for every CPU. With one, the frontend
 //! (lexer → lower) only has to produce LIR, and each backend (x86-64,
-//! AArch64) only has to understand LIR's ~30 instructions. Adding a CPU
+//! AArch64) only has to understand legalized LIR. Adding a CPU
 //! doesn't touch the frontend, and changing the language doesn't touch the
 //! backends. Optimizations written on LIR help every target at once.
 //!
@@ -30,35 +28,22 @@
 //! function. This is how SSA handles "variables that change"; LLVM does the
 //! same with *phi nodes*, which are equivalent but harder to read.
 
+pub mod dom;
 mod local;
 mod loops;
+mod motion;
 pub mod opt;
 pub mod parallel;
 pub mod parse;
 pub mod print;
 pub mod profile;
+mod propagate;
 pub mod verify;
 
-use std::fmt;
-
-/// The only two machine types. CPUs have two register files, integer and
-/// floating point, with different instructions and calling-convention
-/// rules, so the backends must know which file a value lives in.
-/// Everything else (booleans, pointers, tags) is an integer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Type {
-    I64,
-    F64,
-}
-
-impl fmt::Display for Type {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Type::I64 => "i64",
-            Type::F64 => "f64",
-        })
-    }
-}
+mod types;
+pub use types::{Cast, Scalar, Type};
+mod legal;
+pub use legal::legalize;
 
 /// An SSA value, `%n` in the text form. Values are numbered per function
 /// and index into `Function::values`, where their type is stored.
@@ -74,7 +59,7 @@ pub struct BlockId(pub u32);
 /// instructions for each, so the IR must say which one is meant. `shr` is
 /// a logical shift (fills with 0) and `sar` an arithmetic one (copies the
 /// sign bit).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IBinOp {
     Add,
     Sub,
@@ -93,7 +78,7 @@ pub enum IBinOp {
     SMax,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FBinOp {
     Add,
     Sub,
@@ -101,7 +86,7 @@ pub enum FBinOp {
     Div,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ICond {
     Eq,
     Ne,
@@ -115,7 +100,7 @@ pub enum ICond {
     Uge,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FCond {
     Eq,
     Ne,
@@ -126,18 +111,20 @@ pub enum FCond {
 }
 
 /// Width/type of a memory access.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MemTy {
     I64,
     F64,
     /// Load zero-extends a byte to i64; store writes the low byte.
     U8,
+    Typed(Type),
 }
 
 impl MemTy {
     pub fn value_type(self) -> Type {
         match self {
             MemTy::F64 => Type::F64,
+            MemTy::Typed(t) => t,
             _ => Type::I64,
         }
     }
@@ -223,8 +210,11 @@ pub enum Op {
     FMadd(Value, Value, Value),
     /// Float -> signed int, truncating.
     Fptosi(Value),
-    /// Reinterpret bits between i64 and f64.
+    /// Reinterpret equal-width lanes without changing their bit patterns.
     Bitcast(Value),
+    Cast(Cast, Value),
+    Pack(Vec<Value>),
+    Extract(Value, u8),
     Load(MemTy, Value, i32),
     Store(MemTy, Value, i32, Value),
     /// Address of a fixed-size, 8-byte aligned region in the stack frame.
@@ -501,27 +491,51 @@ impl FunctionBuilder {
     }
 
     pub fn iconst(&mut self, v: i64) -> Value {
-        self.push_val(Op::Iconst(v), Type::I64)
+        self.iconst_typed(Type::I64, v)
+    }
+
+    pub fn iconst_typed(&mut self, ty: Type, v: i64) -> Value {
+        self.push_val(Op::Iconst(v), ty)
+    }
+
+    pub fn boolean(&mut self, v: bool) -> Value {
+        self.iconst_typed(Type::I1, v as i64)
+    }
+
+    pub fn cast(&mut self, c: Cast, v: Value, t: Type) -> Value {
+        self.push_val(Op::Cast(c, v), t)
     }
 
     pub fn fconst(&mut self, v: f64) -> Value {
-        self.push_val(Op::Fconst(v), Type::F64)
+        self.fconst_typed(Type::F64, v)
+    }
+
+    pub fn fconst_typed(&mut self, ty: Type, v: f64) -> Value {
+        self.push_val(Op::Fconst(v), ty)
+    }
+
+    pub fn pack(&mut self, ty: Type, lanes: Vec<Value>) -> Value {
+        self.push_val(Op::Pack(lanes), ty)
+    }
+
+    pub fn extract(&mut self, v: Value, lane: u8) -> Value {
+        self.push_val(Op::Extract(v, lane), self.func.value_ty(v).scalar())
     }
 
     pub fn ibin(&mut self, op: IBinOp, a: Value, b: Value) -> Value {
-        self.push_val(Op::IBin(op, a, b), Type::I64)
+        self.push_val(Op::IBin(op, a, b), self.func.value_ty(a))
     }
 
     pub fn fbin(&mut self, op: FBinOp, a: Value, b: Value) -> Value {
-        self.push_val(Op::FBin(op, a, b), Type::F64)
+        self.push_val(Op::FBin(op, a, b), self.func.value_ty(a))
     }
 
     pub fn icmp(&mut self, c: ICond, a: Value, b: Value) -> Value {
-        self.push_val(Op::Icmp(c, a, b), Type::I64)
+        self.push_val(Op::Icmp(c, a, b), self.func.value_ty(a).mask())
     }
 
     pub fn fcmp(&mut self, c: FCond, a: Value, b: Value) -> Value {
-        self.push_val(Op::Fcmp(c, a, b), Type::I64)
+        self.push_val(Op::Fcmp(c, a, b), self.func.value_ty(a).mask())
     }
 
     pub fn fmap(&mut self, map: FloatMap) {
@@ -533,7 +547,7 @@ impl FunctionBuilder {
     }
 
     pub fn fsqrt(&mut self, v: Value) -> Value {
-        self.push_val(Op::FSqrt(v), Type::F64)
+        self.push_val(Op::FSqrt(v), self.func.value_ty(v))
     }
 
     pub fn sitofp(&mut self, a: Value) -> Value {

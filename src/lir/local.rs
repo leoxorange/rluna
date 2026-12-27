@@ -15,7 +15,10 @@ pub fn map_op(op: &mut Op, mut remap: impl FnMut(Value) -> Value) {
             change(a);
             change(b);
         }
-        Op::FSqrt(a)
+        Op::Pack(args) => args.iter_mut().for_each(change),
+        Op::Cast(_, a)
+        | Op::Extract(a, _)
+        | Op::FSqrt(a)
         | Op::FloorInt(a)
         | Op::Sitofp(a)
         | Op::Fptosi(a)

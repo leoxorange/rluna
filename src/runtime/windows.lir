@@ -17,9 +17,9 @@ extern @kernel32.LoadLibraryExW(i64,i64,i64) -> i64
 extern @kernel32.GetProcAddress(i64,i64) -> i64
 extern @kernel32.FreeLibrary(i64) -> i64
 
-func @rt.system_windows() -> i64 {
+func @rt.system_windows() -> i1 {
 entry:
-  %yes = iconst 1
+  %yes = iconst i1 1
   ret %yes
 }
 
@@ -110,7 +110,8 @@ take:
   %offset = imul %index, %stride
   %p = iadd %jobs, %offset
   %handle = load i64 %p, 16
-  br %submitted, wait, close
+  %submitted_flag = icmp ne %submitted, %zero
+  br %submitted_flag, wait, close
 wait:
   call void @kernel32.WaitForThreadpoolWorkCallbacks(%handle, %zero)
   jmp close
@@ -182,7 +183,7 @@ write(%h: i64):
   ret
 }
 
-func @rt.sys_write_file(%h: i64, %p: i64, %n: i64) -> i64 {
+func @rt.sys_write_file(%h: i64, %p: i64, %n: i64) -> i1 {
 entry:
   %count = alloca 8
   %zero = iconst 0
@@ -222,7 +223,7 @@ read:
 }
 
 ; CreateFileW returns INVALID_HANDLE_VALUE (-1) when it fails.
-func @rt.sys_open(%path: i64, %write: i64) -> i64 {
+func @rt.sys_open(%path: i64, %write: i1) -> i64 {
 entry:
   %zero = iconst 0
   %one = iconst 1
@@ -260,7 +261,7 @@ done(%h: i64):
   ret %h
 }
 
-func @rt.sys_close(%h: i64) -> i64 {
+func @rt.sys_close(%h: i64) -> i1 {
 entry:
   %r = call i64 @kernel32.CloseHandle(%h)
   %mask = iconst 4294967295
@@ -878,11 +879,12 @@ paint:
   br %has_pixels, try_gpu, end_paint
 try_gpu:
   ; DXGI retains the displayed frame. A CPU repaint would overwrite it.
-  %external = load i64 %win, 216
+  %external = load i1 %win, 216
   br %external, end_paint, cpu_frame
 cpu_frame:
   %gpu = call i64 @rt.win_gpu_present(%win, %zero)
-  br %gpu, end_paint, blit
+  %gpu_flag = icmp ne %gpu, %zero
+  br %gpu_flag, end_paint, blit
 blit:
   %pw = load i64 %win, 8
   %ph = load i64 %win, 16
@@ -912,10 +914,10 @@ size:
   %no_h = icmp eq %new_h, %zero
   %same_w = icmp eq %new_w, %cur_w
   %same_h = icmp eq %new_h, %cur_h
-  %same = and %same_w, %same_h
-  %skip_a = or %no_dc, %no_w
-  %skip_b = or %no_h, %same
-  %skip = or %skip_a, %skip_b
+  %same = and i1 %same_w, %same_h
+  %skip_a = or i1 %no_dc, %no_w
+  %skip_b = or i1 %no_h, %same
+  %skip = or i1 %skip_a, %skip_b
   br %skip, done, resize
 resize:
   %resized = call i64 @rt.win_pixels(%win, %new_w, %new_h)
@@ -965,12 +967,14 @@ key_down(%sys_down: i64):
   %repeat = and %previous_state, %one
   call void @rt.gui_push(%win, %six, %vk, %repeat, %zero)
   ; Alt and F10 combinations also go to the system (Alt+F4 closes)
-  br %sys_down, default, done
+  %sys_down_flag = icmp ne %sys_down, %zero
+  br %sys_down_flag, default, done
 key_up(%sys_up: i64):
   %up_mask = iconst 255
   %vk_up = and %wp, %up_mask
   call void @rt.gui_push(%win, %seven, %vk_up, %zero, %zero)
-  br %sys_up, default, done
+  %sys_up_flag = icmp ne %sys_up, %zero
+  br %sys_up_flag, default, done
 char:
   %unit_mask = iconst 65535
   %unit = and %wp, %unit_mask
@@ -1008,7 +1012,7 @@ emit(%cp: i64):
   %del = iconst 127
   %control = icmp slt %cp, %space
   %is_del = icmp eq %cp, %del
-  %skip_char = or %control, %is_del
+  %skip_char = or i1 %control, %is_del
   br %skip_char, done, text
 text:
   call void @rt.gui_push(%win, %eight, %cp, %zero, %zero)
@@ -1044,14 +1048,15 @@ arm:
   store i64 %buf, 0, %due
   %raw = call i64 @kernel32.SetWaitableTimer(%handle, %buf, %zero, %zero, %zero, %zero)
   %ok = and %raw, %mask
-  br %ok, wait, close
+  %ok_flag = icmp ne %ok, %zero
+  br %ok_flag, wait, close
 wait:
   store i64 %buf, 0, %handle
   %woke = call i64 @user32.MsgWaitForMultipleObjectsEx(%one, %buf, %mask, %input, %flags)
   jmp close
 close:
   %closed = call i64 @kernel32.CloseHandle(%handle)
-  br %ok, done, fallback
+  br %ok_flag, done, fallback
 fallback:
   %scale = iconst 1000
   %extra = iconst 999
@@ -1217,7 +1222,8 @@ detach:
   jmp finish
 finish:
   ; External textures must remain releasable after device loss.
-  br %final, unload, done
+  %final_flag = icmp ne %final, %zero
+  br %final_flag, unload, done
 unload:
   store i64 %win, 168, %zero
   %ok = call i64 @kernel32.FreeLibrary(%lib)
@@ -1227,7 +1233,7 @@ done:
 }
 
 ; Expose the active presentation path, including fallback after device loss.
-func @rt.gui_gpu_active(%win: i64) -> i64 {
+func @rt.gui_gpu_active(%win: i64) -> i1 {
 entry:
   %zero = iconst 0
   %swap = load i64 %win, 176
@@ -1243,16 +1249,18 @@ entry:
 }
 
 ; The caller owns the matching single-sample BGRA8 source texture.
-func @rt.gui_present_texture(%win: i64, %source: i64) -> i64 {
+func @rt.gui_present_texture(%win: i64, %source: i64) -> i1 {
 entry:
   %zero = iconst 0
   %missing = icmp eq %source, %zero
   br %missing, invalid, submit
 invalid:
-  ret %zero
+  %no = iconst i1 0
+  ret %no
 submit:
   %result = call i64 @rt.win_gpu_present(%win, %source)
-  ret %result
+  %success = icmp ne %result, %zero
+  ret %success
 }
 
 ; No back-buffer reference survives Present, so a later resize can
@@ -1266,7 +1274,8 @@ entry:
   br %off, fallback, check
 check:
   %busy = load i64 %win, 208
-  br %busy, done, begin
+  %busy_flag = icmp ne %busy, %zero
+  br %busy_flag, done, begin
 begin:
   store i64 %win, 208, %one
   %table = load i64 %swap, 0
@@ -1298,7 +1307,7 @@ upload:
   %ctx = load i64 %win, 192
   %vt = load i64 %ctx, 0
   %external = icmp ne %source, %zero
-  store i64 %win, 216, %external
+  store i1 %win, 216, %external
   br %external, copy_gpu, copy_cpu
 copy_gpu:
   ; ID3D11DeviceContext::CopyResource, slot 47.
@@ -1326,7 +1335,8 @@ done:
   ret %one
 fail:
   call void @rt.win_gpu_close(%win, %zero)
-  store i64 %win, 216, %zero
+  %internal = iconst i1 0
+  store i1 %win, 216, %internal
   store i64 %win, 208, %zero
   jmp fallback
 fallback:
@@ -1337,7 +1347,8 @@ func @rt.sys_window_present(%win: i64) {
 entry:
   %zero = iconst 0
   %gpu = call i64 @rt.win_gpu_present(%win, %zero)
-  br %gpu, done, blit
+  %gpu_flag = icmp ne %gpu, %zero
+  br %gpu_flag, done, blit
 blit:
   %hwnd = load i64 %win, 128
   %dc = call i64 @user32.GetDC(%hwnd)
@@ -1577,7 +1588,7 @@ entry:
   call void @rt.task_worker(%job)
   ret
 }
-func @rt.sys_submit(%job: i64) -> i64 {
+func @rt.sys_submit(%job: i64) -> i1 {
 entry:
   %cb = addr @rt.task_callback
   %zero = iconst 0

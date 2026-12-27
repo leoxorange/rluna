@@ -57,7 +57,7 @@ pub fn compile_for(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
     let externs: HashMap<&str, ()> = m.externs.iter().map(|e| (e.name.as_str(), ())).collect();
     m.funcs
         .iter()
-        .map(|f| compile_function(f, &externs, cpu))
+        .map(|f| compile_function(&crate::lir::legalize(f), &externs, cpu))
         .collect()
 }
 
@@ -73,7 +73,7 @@ pub fn sysv_entry(f: &Function) -> CodeFunc {
     let (mut int, mut float, mut stack) = (0usize, 0u8, 16);
     for (i, ty) in f.params.iter().enumerate() {
         let off = 8 * i as i32;
-        match ty {
+        match *ty {
             Type::I64 if int < regs.len() => {
                 a.store(RSP, off, regs[int]);
                 int += 1;
@@ -90,9 +90,9 @@ pub fn sysv_entry(f: &Function) -> CodeFunc {
         }
     }
     for (i, ty) in f.params.iter().take(4).enumerate() {
-        match ty {
-            Type::I64 => a.load(ARG_REGS[i], RSP, 8 * i as i32),
+        match *ty {
             Type::F64 => a.load_sd(Xmm(i as u8), RSP, 8 * i as i32),
+            _ => a.load(ARG_REGS[i], RSP, 8 * i as i32),
         }
     }
     a.call(&f.name);
@@ -328,8 +328,8 @@ impl<'a> Emitter<'a> {
         for (i, &p) in params.iter().enumerate() {
             if i < 4 {
                 match self.ty(p) {
-                    Type::I64 => self.st(p, ARG_REGS[i]),
                     Type::F64 => self.stx(p, Xmm(i as u8)),
+                    _ => self.st(p, ARG_REGS[i]),
                 }
             } else {
                 self.a.load(RAX, RBP, 16 + 8 * i as i32);
@@ -618,6 +618,20 @@ impl<'a> Emitter<'a> {
                 self.a.cvttsd2si(RAX, Xmm(0));
                 self.st(d.unwrap(), RAX);
             }
+            Op::Cast(crate::lir::Cast::Fptrunc, x) => {
+                self.ldx(Xmm(0), *x);
+                self.a.convert_single(true);
+                self.a.movq(Xmm(0), RAX, false);
+                self.a.clear_high_eax();
+                self.st(d.unwrap(), RAX);
+            }
+            Op::Cast(crate::lir::Cast::Fpext, x) => {
+                self.ld(RAX, *x);
+                self.a.movq(Xmm(0), RAX, true);
+                self.a.convert_single(false);
+                self.stx(d.unwrap(), Xmm(0));
+            }
+            Op::Pack(..) | Op::Extract(..) | Op::Cast(..) => unreachable!("unlegalized operation"),
             Op::Bitcast(x) => {
                 self.ld(RAX, *x);
                 self.st(d.unwrap(), RAX);
@@ -636,6 +650,7 @@ impl<'a> Emitter<'a> {
             Op::Load(t, p, off) => {
                 self.ld(RAX, *p);
                 match t {
+                    MemTy::Typed(_) => unreachable!("unlegalized memory type"),
                     MemTy::U8 => self.a.load_u8(RAX, RAX, *off),
                     MemTy::I64 | MemTy::F64 => self.a.load(RAX, RAX, *off),
                 }
@@ -645,6 +660,7 @@ impl<'a> Emitter<'a> {
                 self.ld(RAX, *p);
                 self.ld(RCX, *v);
                 match t {
+                    MemTy::Typed(_) => unreachable!("unlegalized memory type"),
                     MemTy::U8 => self.a.store_u8(RAX, *off, RCX),
                     MemTy::I64 | MemTy::F64 => self.a.store(RAX, *off, RCX),
                 }
@@ -672,8 +688,8 @@ impl<'a> Emitter<'a> {
                 }
                 for (i, &arg) in args.iter().enumerate().take(4) {
                     match self.ty(arg) {
-                        Type::I64 => self.ld(ARG_REGS[i], arg),
                         Type::F64 => self.ldx(Xmm(i as u8), arg),
+                        _ => self.ld(ARG_REGS[i], arg),
                     }
                 }
                 match op {
@@ -689,8 +705,8 @@ impl<'a> Emitter<'a> {
                 }
                 if let Some(r) = d {
                     match self.ty(r) {
-                        Type::I64 => self.st(r, RAX),
                         Type::F64 => self.stx(r, Xmm(0)),
+                        _ => self.st(r, RAX),
                     }
                 }
             }
@@ -752,8 +768,8 @@ impl<'a> Emitter<'a> {
             Terminator::Ret(v) => {
                 if let Some(v) = v {
                     match self.ty(*v) {
-                        Type::I64 => self.ld(RAX, *v),
                         Type::F64 => self.ldx(Xmm(0), *v),
+                        _ => self.ld(RAX, *v),
                     }
                 }
                 self.epilogue();

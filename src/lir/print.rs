@@ -65,11 +65,12 @@ pub fn fcond_name(c: FCond) -> &'static str {
     }
 }
 
-pub fn memty_name(t: MemTy) -> &'static str {
+pub fn memty_name(t: MemTy) -> String {
     match t {
-        MemTy::I64 => "i64",
-        MemTy::F64 => "f64",
-        MemTy::U8 => "u8",
+        MemTy::I64 => "i64".into(),
+        MemTy::F64 => "f64".into(),
+        MemTy::U8 => "u8".into(),
+        MemTy::Typed(t) => t.to_string(),
     }
 }
 
@@ -132,10 +133,20 @@ pub fn print_module(m: &Module) -> String {
 }
 
 pub fn print_function(f: &Function) -> String {
+    // Transformation passes can add unnamed values to a parsed function
+    // whose user-specified names already include arbitrary decimal IDs.
+    let names: std::collections::HashSet<_> =
+        f.values.iter().filter_map(|v| v.name.as_deref()).collect();
     let v = |x: Value| -> String {
         match &f.values[x.0 as usize].name {
             Some(n) => format!("%{n}"),
-            None => format!("%{}", x.0),
+            None => {
+                let mut n = x.0.to_string();
+                while names.contains(n.as_str()) {
+                    n.insert(0, '_');
+                }
+                format!("%{n}")
+            }
         }
     };
     let vs = |xs: &[Value]| xs.iter().map(|&x| v(x)).collect::<Vec<_>>().join(", ");
@@ -180,22 +191,84 @@ pub fn print_function(f: &Function) -> String {
             if let Some(r) = inst.result {
                 write!(out, "{} = ", v(r)).unwrap();
             }
+            let typed = |default: Type| {
+                let t = f.value_ty(inst.result.unwrap());
+                if t == default {
+                    String::new()
+                } else {
+                    format!(" {t}")
+                }
+            };
             match &inst.op {
-                Op::Iconst(c) => write!(out, "iconst {c}").unwrap(),
-                Op::Fconst(c) => write!(out, "fconst {c:?}").unwrap(),
-                Op::IBin(op, a, b) => {
-                    write!(out, "{} {}, {}", ibin_name(*op), v(*a), v(*b)).unwrap()
-                }
-                Op::FBin(op, a, b) => {
-                    write!(out, "{} {}, {}", fbin_name(*op), v(*a), v(*b)).unwrap()
-                }
-                Op::Icmp(c, a, b) => {
-                    write!(out, "icmp {} {}, {}", icond_name(*c), v(*a), v(*b)).unwrap()
-                }
-                Op::Fcmp(c, a, b) => {
-                    write!(out, "fcmp {} {}, {}", fcond_name(*c), v(*a), v(*b)).unwrap()
-                }
-                Op::FMadd(a, b, c) => write!(out, "fmadd {}, {}, {}", v(*a), v(*b), v(*c)).unwrap(),
+                Op::Pack(args) => write!(
+                    out,
+                    "pack {} ({})",
+                    f.value_ty(inst.result.unwrap()),
+                    vs(args)
+                )
+                .unwrap(),
+                Op::Extract(a, n) => write!(
+                    out,
+                    "extract {} {}, {n}",
+                    f.value_ty(inst.result.unwrap()),
+                    v(*a)
+                )
+                .unwrap(),
+                Op::Cast(kind, a) => write!(
+                    out,
+                    "{} {} to {}",
+                    kind.name(),
+                    v(*a),
+                    f.value_ty(inst.result.unwrap())
+                )
+                .unwrap(),
+                Op::Iconst(c) => write!(out, "iconst{} {c}", typed(Type::I64)).unwrap(),
+                Op::Fconst(c) => write!(out, "fconst{} {c:?}", typed(Type::F64)).unwrap(),
+                Op::IBin(op, a, b) => write!(
+                    out,
+                    "{}{} {}, {}",
+                    ibin_name(*op),
+                    typed(Type::I64),
+                    v(*a),
+                    v(*b)
+                )
+                .unwrap(),
+                Op::FBin(op, a, b) => write!(
+                    out,
+                    "{}{} {}, {}",
+                    fbin_name(*op),
+                    typed(Type::F64),
+                    v(*a),
+                    v(*b)
+                )
+                .unwrap(),
+                Op::Icmp(c, a, b) => write!(
+                    out,
+                    "icmp{} {} {}, {}",
+                    typed(Type::I1),
+                    icond_name(*c),
+                    v(*a),
+                    v(*b)
+                )
+                .unwrap(),
+                Op::Fcmp(c, a, b) => write!(
+                    out,
+                    "fcmp{} {} {}, {}",
+                    typed(Type::I1),
+                    fcond_name(*c),
+                    v(*a),
+                    v(*b)
+                )
+                .unwrap(),
+                Op::FMadd(a, b, c) => write!(
+                    out,
+                    "fmadd{} {}, {}, {}",
+                    typed(Type::F64),
+                    v(*a),
+                    v(*b),
+                    v(*c)
+                )
+                .unwrap(),
                 Op::Kernel(k) => {
                     write!(out, "kernel {}, {}, {} (", v(k.dst), v(k.src), v(k.len)).unwrap();
                     for op in &k.ops {
@@ -227,10 +300,10 @@ pub fn print_function(f: &Function) -> String {
                         write!(out, ", {}", v(b)).unwrap();
                     }
                 }
-                Op::FloorInt(a) => write!(out, "floori {}", v(*a)).unwrap(),
-                Op::FSqrt(a) => write!(out, "fsqrt {}", v(*a)).unwrap(),
-                Op::Sitofp(a) => write!(out, "sitofp {}", v(*a)).unwrap(),
-                Op::Fptosi(a) => write!(out, "fptosi {}", v(*a)).unwrap(),
+                Op::FloorInt(a) => write!(out, "floori{} {}", typed(Type::I64), v(*a)).unwrap(),
+                Op::FSqrt(a) => write!(out, "fsqrt{} {}", typed(Type::F64), v(*a)).unwrap(),
+                Op::Sitofp(a) => write!(out, "sitofp{} {}", typed(Type::F64), v(*a)).unwrap(),
+                Op::Fptosi(a) => write!(out, "fptosi{} {}", typed(Type::I64), v(*a)).unwrap(),
                 Op::Bitcast(a) => {
                     let to = f.value_ty(inst.result.unwrap());
                     write!(out, "bitcast {} to {to}", v(*a)).unwrap()
@@ -241,8 +314,8 @@ pub fn print_function(f: &Function) -> String {
                 Op::Store(t, p, off, x) => {
                     write!(out, "store {} {}, {off}, {}", memty_name(*t), v(*p), v(*x)).unwrap()
                 }
-                Op::Alloca(n) => write!(out, "alloca {n}").unwrap(),
-                Op::Addr(s) => write!(out, "addr @{s}").unwrap(),
+                Op::Alloca(n) => write!(out, "alloca{} {n}", typed(Type::I64)).unwrap(),
+                Op::Addr(s) => write!(out, "addr{} @{s}", typed(Type::I64)).unwrap(),
                 Op::Call(_, args) | Op::CallPtr(_, args) => {
                     let ty = inst
                         .result

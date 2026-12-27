@@ -25,7 +25,9 @@ escape x = V {x = x, y = x + 1.0}
 unsafe_at @xs i = at xs i
 main =
     echo stack 2.0
+    # Two distinct inputs keep this storage test independent of constant propagation.
     echo local 2.0
+    echo local 3.0
     echo escape 2.0
     echo unsafe_at [1.0, 2.0] 0
 "#;

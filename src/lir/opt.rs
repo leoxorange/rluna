@@ -133,7 +133,10 @@ pub(crate) fn operands(op: &Op) -> Vec<Value> {
         Op::IBin(_, a, b) | Op::FBin(_, a, b) | Op::Icmp(_, a, b) | Op::Fcmp(_, a, b) => {
             vec![*a, *b]
         }
-        Op::FloorInt(a)
+        Op::Pack(v) => v.clone(),
+        Op::Cast(_, a)
+        | Op::Extract(a, _)
+        | Op::FloorInt(a)
         | Op::FSqrt(a)
         | Op::Sitofp(a)
         | Op::Fptosi(a)
@@ -159,7 +162,7 @@ pub(crate) fn operands(op: &Op) -> Vec<Value> {
     }
 }
 
-fn constant_comparison(cond: ICond, a: i64, b: i64) -> i64 {
+pub(super) fn constant_comparison(cond: ICond, a: i64, b: i64) -> i64 {
     let (ua, ub) = (a as u64, b as u64);
     i64::from(match cond {
         ICond::Eq => a == b,
@@ -175,53 +178,15 @@ fn constant_comparison(cond: ICond, a: i64, b: i64) -> i64 {
     })
 }
 
-/// Once the runtime is linked, even platform queries can be constant.
-/// Only propagate calls whose entire body returns a literal. Calls with
-/// side effects and indirect calls must survive even if their result is dead.
-pub fn simplify_branches(m: &mut Module) {
-    let mut literals = HashMap::new();
-    for f in &m.funcs {
-        if let [b] = f.blocks.as_slice()
-            && let [
-                Inst {
-                    result,
-                    op: Op::Iconst(n),
-                },
-            ] = b.insts.as_slice()
-            && b.term == Some(Terminator::Ret(*result))
-            && result.is_some()
-        {
-            literals.insert(f.name.clone(), *n);
-        }
-    }
+/// Optimize after linking, when every caller except externally visible
+/// entry points is known. Callers must verify the input first.
+pub fn optimize_linked(m: &mut Module, roots: &[&str]) -> Result<(), String> {
+    super::propagate::run(m, roots);
     for f in &mut m.funcs {
         let mut constants = vec![None; f.values.len()];
-        for inst in f.blocks.iter_mut().flat_map(|b| &mut b.insts) {
-            if let Op::Call(name, _) = &inst.op
-                && let Some(&n) = literals.get(name)
-            {
-                inst.op = Op::Iconst(n);
-            }
-            if let (Some(id), Op::Iconst(n)) = (inst.result, &inst.op) {
-                constants[id.0 as usize] = Some(*n);
-            }
-        }
-        // Luna lowers "if" to a check against true. Blocks need not be
-        // stored in dominance order, so repeat for dependent comparisons.
-        loop {
-            let mut changed = false;
-            for inst in f.blocks.iter_mut().flat_map(|b| &mut b.insts) {
-                if let Op::Icmp(cond, a, b) = inst.op
-                    && let (Some(x), Some(y)) = (constants[a.0 as usize], constants[b.0 as usize])
-                {
-                    let n = constant_comparison(cond, x, y);
-                    inst.op = Op::Iconst(n);
-                    constants[inst.result.unwrap().0 as usize] = Some(n);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
+        for i in f.blocks.iter().flat_map(|b| &b.insts) {
+            if let (Some(v), Op::Iconst(n)) = (i.result, &i.op) {
+                constants[v.0 as usize] = Some(*n);
             }
         }
         // A block that cannot execute must not keep its callees alive.
@@ -269,6 +234,7 @@ pub fn simplify_branches(m: &mut Module) {
         // Also discard unused address-takes before tracing function pointers.
         dead_code_elimination(f);
     }
+    super::motion::optimize(m)
 }
 
 /// Remove functions, data and imports that cannot be reached from `root`.
@@ -380,15 +346,15 @@ mod tests {
             r#"
 extern @lib.unused()
 extern @lib.handler()
-func @enabled() -> i64 {
+func @enabled() -> i1 {
 entry:
-  %off = iconst 0
+  %off = iconst i1 0
   ret %off
 }
 func @root() {
 entry:
   %unused = addr @lib.unused
-  %test = call i64 @enabled()
+  %test = call i1 @enabled()
   %cb = addr @callback
   br %test, dead, live(%cb)
 dead:
@@ -407,7 +373,7 @@ entry:
         )
         .unwrap();
         super::super::verify::verify_module(&m).unwrap();
-        simplify_branches(&mut m);
+        optimize_linked(&mut m, &["root"]).unwrap();
         remove_unreachable(&mut m, "root");
         super::super::verify::verify_module(&m).unwrap();
         assert_eq!(m.funcs.len(), 2);

@@ -38,9 +38,9 @@ entry:
   %s = call i64 @rt.dyn_text(%address)
   ret %s
 }
-func @rt.system_windows() -> i64 {
+func @rt.system_windows() -> i1 {
 entry:
-  %no = iconst 0
+  %no = iconst i1 0
   ret %no
 }
 
@@ -91,12 +91,12 @@ entry:
 ; Streams 1 and 2 are the file descriptors of stdout and stderr.
 func @rt.sys_write(%stream: i64, %p: i64, %n: i64) {
 entry:
-  %ok = call i64 @rt.sys_write_file(%stream, %p, %n)
+  %ok = call i1 @rt.sys_write_file(%stream, %p, %n)
   ret
 }
 
 ; write(2) may write less than asked (e.g. to a pipe), so loop until done.
-func @rt.sys_write_file(%fd: i64, %p: i64, %n: i64) -> i64 {
+func @rt.sys_write_file(%fd: i64, %p: i64, %n: i64) -> i1 {
 entry:
   %zero = iconst 0
   jmp loop(%p, %n)
@@ -112,9 +112,10 @@ advance:
   %rest = isub %left, %written
   jmp loop(%next, %rest)
 fail:
-  ret %zero
+  %no = iconst i1 0
+  ret %no
 done:
-  %one = iconst 1
+  %one = iconst i1 1
   ret %one
 }
 
@@ -129,7 +130,7 @@ entry:
 ; stack, which LIR calls do not. Opening for reading needs no mode, so it
 ; passes only the fixed two; creat(2) is open with O_CREAT | O_WRONLY |
 ; O_TRUNC and a mode, without the variadic part.
-func @rt.sys_open(%path: i64, %write: i64) -> i64 {
+func @rt.sys_open(%path: i64, %write: i1) -> i64 {
 entry:
   %c = call i64 @rt.cstr(%path)
   br %write, create, open
@@ -149,7 +150,7 @@ done(%result: i64):
   ret %fd
 }
 
-func @rt.sys_close(%fd: i64) -> i64 {
+func @rt.sys_close(%fd: i64) -> i1 {
 entry:
   %r = call i64 @libSystem.close(%fd)
   %thirty_two = iconst 32
@@ -831,13 +832,15 @@ sized(%rescaled: i64):
   %cur_h = load i64 %win, 16
   %same_w = icmp eq %pw, %cur_w
   %same_h = icmp eq %ph, %cur_h
-  %same = and %same_w, %same_h
+  %same = and i1 %same_w, %same_h
   br %same, maybe_tell, grow
 grow:
   %ok = call i64 @rt.mac_pixels(%win, %pw, %ph)
-  br %ok, tell, finish
+  %ok_flag = icmp ne %ok, %zero
+  br %ok_flag, tell, finish
 maybe_tell:
-  br %rescaled, tell, finish
+  %rescaled_flag = icmp ne %rescaled, %zero
+  br %rescaled_flag, tell, finish
 tell:
   %nine = iconst 9
   call void @rt.gui_push(%win, %nine, %pw, %ph, %zero)
@@ -939,13 +942,15 @@ entry:
   ; 10 key down, 11 key up, 12 a modifier key (flags changed)
   %from_key = icmp sge %type, %ten
   %to_key = icmp sle %type, %twelve
-  %is_key = and %from_key, %to_key
+  %is_key = and i1 %from_key, %to_key
   br %is_key, key, not_key
 key:
   br %ours, our_key, forward
 our_key:
   %pass = call i64 @rt.mac_key(%win, %ev, %type)
-  br %pass, forward, done
+  %flag_zero = iconst 0
+  %pass_flag = icmp ne %pass, %flag_zero
+  br %pass_flag, forward, done
 not_key:
   br %ours, our_mouse, forward
 our_mouse:
@@ -989,9 +994,9 @@ entry:
   %x_in1 = icmp slt %x, %w
   %y_in0 = icmp sge %y, %zero
   %y_in1 = icmp slt %y, %h
-  %x_in = and %x_in0, %x_in1
-  %y_in = and %y_in0, %y_in1
-  %inside = and %x_in, %y_in
+  %x_in = and i1 %x_in0, %x_in1
+  %y_in = and i1 %y_in0, %y_in1
+  %inside = and i1 %x_in, %y_in
   ; NSEventType: 1/2 left down/up, 3/4 right, 25/26 other, 5 moved,
   ; 6, 7, 27 dragged with a button down, 22 scroll wheel
   %is_ldown = icmp eq %type, %one
@@ -1015,8 +1020,8 @@ not_moved:
   %is_ldrag = icmp eq %type, %six
   %is_rdrag = icmp eq %type, %seven
   %is_odrag = icmp eq %type, %t27
-  %lr_drag = or %is_ldrag, %is_rdrag
-  %dragged = or %lr_drag, %is_odrag
+  %lr_drag = or i1 %is_ldrag, %is_rdrag
+  %dragged = or i1 %lr_drag, %is_odrag
   br %dragged, move, not_dragged
 not_dragged:
   %t22 = iconst 22
@@ -1027,7 +1032,7 @@ not_wheel:
   %t26 = iconst 26
   %is_odown = icmp eq %type, %t25
   %is_oup = icmp eq %type, %t26
-  %is_other = or %is_odown, %is_oup
+  %is_other = or i1 %is_odown, %is_oup
   br %is_other, other, done
 other:
   ; button 2 is the middle one; the others have no number here
@@ -1120,17 +1125,17 @@ modifier:
   %option_flag = iconst 524288
   %is_shift_l = icmp eq %code, %k56
   %is_shift_r = icmp eq %code, %k60
-  %is_shift = or %is_shift_l, %is_shift_r
+  %is_shift = or i1 %is_shift_l, %is_shift_r
   br %is_shift, toggled(%vk_shift, %shift_flag), not_shift
 not_shift:
   %is_control_l = icmp eq %code, %k59
   %is_control_r = icmp eq %code, %k62
-  %is_control = or %is_control_l, %is_control_r
+  %is_control = or i1 %is_control_l, %is_control_r
   br %is_control, toggled(%vk_control, %control_flag), not_control
 not_control:
   %is_option_l = icmp eq %code, %k58
   %is_option_r = icmp eq %code, %k61
-  %is_option = or %is_option_l, %is_option_r
+  %is_option = or i1 %is_option_l, %is_option_r
   br %is_option, toggled(%vk_alt, %option_flag), pass
 toggled(%vk_mod: i64, %flag: i64):
   %on = and %flags, %flag
@@ -1168,7 +1173,7 @@ first:
   %w = iconst 119
   %is_q = icmp eq %c, %q
   %is_w = icmp eq %c, %w
-  %closes = or %is_q, %is_w
+  %closes = or i1 %is_q, %is_w
   br %closes, close, swallow
 close:
   call void @rt.gui_push(%win, %one, %zero, %zero, %zero)
@@ -1188,7 +1193,8 @@ push_down:
   %byte = iconst 255
   %repeat_byte = and %repeat_raw, %byte
   %repeat = icmp ne %repeat_byte, %zero
-  call void @rt.gui_push(%win, %six, %vk, %repeat, %zero)
+  %repeat_word = zext %repeat to i64
+  call void @rt.gui_push(%win, %six, %vk, %repeat_word, %zero)
   jmp typed
 typed:
   ; Control with a key types nothing (Windows gives a control character,
@@ -1232,7 +1238,7 @@ look:
   %upper_z = iconst 90
   %from_a = icmp sge %v, %upper_a
   %to_z = icmp sle %v, %upper_z
-  %is_letter = and %from_a, %to_z
+  %is_letter = and i1 %from_a, %to_z
   br %is_letter, letter, found(%v)
 letter:
   %ignoring = addr @rt.m_charactersIgnoringModifiers
@@ -1249,7 +1255,7 @@ first:
   %lower_z = iconst 122
   %from_la = icmp sge %c, %lower_a
   %to_lz = icmp sle %c, %lower_z
-  %is_lower = and %from_la, %to_lz
+  %is_lower = and i1 %from_la, %to_lz
   br %is_lower, lower, not_lower
 lower:
   %thirty_two = iconst 32
@@ -1258,7 +1264,7 @@ lower:
 not_lower:
   %from_ua = icmp sge %c, %upper_a
   %to_uz = icmp sle %c, %upper_z
-  %is_upper = and %from_ua, %to_uz
+  %is_upper = and i1 %from_ua, %to_uz
   br %is_upper, found(%c), found(%v)
 found(%k: i64):
   ret %k
@@ -1315,9 +1321,9 @@ emit(%cp: i64):
   %is_del = icmp eq %cp, %del
   %from_function = icmp sge %cp, %function_first
   %to_function = icmp slt %cp, %function_end
-  %is_function = and %from_function, %to_function
-  %not_text_a = or %control, %is_del
-  %not_text = or %not_text_a, %is_function
+  %is_function = and i1 %from_function, %to_function
+  %not_text_a = or i1 %control, %is_del
+  %not_text = or i1 %not_text_a, %is_function
   br %not_text, loop(%next, %zero), text
 text:
   %eight = iconst 8
@@ -1337,13 +1343,13 @@ entry:
   ret %none
 }
 
-func @rt.gui_present_texture(%win: i64, %texture: i64) -> i64 {
+func @rt.gui_present_texture(%win: i64, %texture: i64) -> i1 {
 entry:
-  %none = iconst 0
+  %none = iconst i1 0
   ret %none
 }
 
-func @rt.gui_gpu_active(%win: i64) -> i64 {
+func @rt.gui_gpu_active(%win: i64) -> i1 {
 entry:
   %zero = iconst 0
   %layer = load i64 %win, 144
@@ -1708,10 +1714,10 @@ entry:
   %limit = iadd %base, %guard
   ret %limit
 }
-func @rt.sys_submit(%job: i64) -> i64 {
+func @rt.sys_submit(%job: i64) -> i1 {
 entry:
   %zero = iconst 0
-  %one = iconst 1
+  %one = iconst i1 1
   %queue = call i64 @libSystem.dispatch_get_global_queue(%zero, %zero)
   %cb = addr @rt.task_worker
   call void @libSystem.dispatch_async_f(%queue, %job, %cb)

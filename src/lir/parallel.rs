@@ -48,6 +48,7 @@ fn memory(t: Type) -> MemTy {
     match t {
         Type::I64 => MemTy::I64,
         Type::F64 => MemTy::F64,
+        t => MemTy::Typed(t),
     }
 }
 
@@ -71,7 +72,9 @@ fn dispatch(name: &str, ty: &[Type], shape: &Op, workers: usize, target: Target)
     let ok = b
         .call("rt.parallel", vec![proc, shared, n], Some(Type::I64))
         .unwrap();
-    b.br(ok, done, vec![], serial, vec![]);
+    let zero = b.iconst(0);
+    let success = b.icmp(ICond::Ne, ok, zero);
+    b.br(success, done, vec![], serial, vec![]);
     b.switch_to(serial);
     b.push(shape.clone(), None);
     b.jmp(done, vec![]);
