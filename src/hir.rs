@@ -188,6 +188,7 @@ pub enum FieldDefault {
 
 #[derive(Debug)]
 pub struct Func {
+    pub variables: Vec<(String, usize, usize)>,
     pub name: String,
     pub name_span: Span,
     pub params: Vec<String>,
@@ -1455,6 +1456,7 @@ pub(crate) fn resolve_project(
             }
         });
         funcs.push(Func {
+            variables: def.variables.clone(),
             name: def.name.clone(),
             name_span: def.name_span,
             params: def.params.iter().map(|p| p.name.clone()).collect(),
@@ -1531,6 +1533,7 @@ pub(crate) fn resolve_project(
             groups.entry(fname.clone()).or_default().push(funcs.len());
             let n = params.len();
             funcs.push(Func {
+                variables: Vec::new(),
                 name: fname,
                 name_span: f.span,
                 params,
@@ -1650,6 +1653,7 @@ pub(crate) fn resolve_project(
                 .and_then(|s| s.ret.as_ref())
                 .and_then(|a| fn_sig_of(a, &ann_ty, &trail_name, t.file));
             funcs.push(Func {
+                variables: Vec::new(),
                 name: fname,
                 name_span: m.span,
                 params,
@@ -2804,6 +2808,7 @@ impl<'a> Resolver<'a> {
         borrowed.extend(params.iter().map(|p| p.borrowed));
         self.lambdas.append(&mut r.lambdas);
         self.lambdas.push(Func {
+            variables: Vec::new(),
             name: name.clone(),
             name_span: span,
             params: r.local_names[..n].to_vec(),

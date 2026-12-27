@@ -1,0 +1,21 @@
+trail Pair<A, B> follow Copy:
+    first :: A
+    second :: B
+
+identity<T> x :: T -> T = x
+first<T> @items :: [T] -> T = at items 0
+positive n :: Int -> Result<Int, String> =
+    if n > 0:
+        ret Result<Int, String> {value = n}
+    Result<Int, String> {error = "not positive"}
+
+main =
+    a = Pair<Int, String> {first = 1, second = "hello"}
+    b = Pair<String, Int> {first = "ok", second = 2}
+    echo identity (copy a.second)
+    echo first [1, 2, 3]
+    echo b.first
+    echo (positive 7).value
+    echo (positive 7).ok
+    echo (positive 0).error
+    echo (positive 0).ok

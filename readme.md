@@ -794,6 +794,12 @@ main =
 
 ## chapter 4. standard library
 
+Use `| http` for the [HTTP client, parser and loopback server](docs/http.md).
+Start the [local server](samples/http_server.luna) and send a message from
+the [desktop client](samples/http_client.luna). The client supports HTTP and HTTPS, synchronous and background requests, and UTF-8 bodies.
+
+The [application guide](docs/development.md) covers tasks, `Result`, generics, `| json`, `| fs`, `| path` and offline source packages. The [views example](samples/views.luna) combines a tree, a scrollable table and a modal dialog.
+
 Use `| math` to access the bundled [math module](docs/math.md). It provides trigonometry, powers, logarithms, interpolation and 3D vectors. For example, `math.length (math.vec3 3 4 0)` returns `5.0`. Project files named `math.luna` or `math/math.luna` take precedence.
 
 These functions are written in luna itself (`src/std/std.luna`) and come with every program; only the ones a program uses end up in its executable. A program that defines a function with the same name uses its own definition instead.
@@ -915,6 +921,11 @@ main =
 `read_line`, `read_all`, `print`, `args`, `read_file`, `write_file` and `exit` reach outside the program, so the runtime gives them: `src/std/std.luna` declares them with `native` in front, as a signature without a body (`native read_line :: String?`). So does `concat parts`, which joins an array of strings into one, copying each once. Only the standard library can declare native functions. `lines`, `to_int` and `to_float` are written in luna, like the rest of the library.
 
 ### windows
+
+Run `lunac samples/soft_gui.luna -r` to explore the [soft UI example](samples/soft_gui.luna).
+Nest `row`, `column` and `flex` containers, distribute free space with `grow` and
+customize corners, font sizes and motion with `styled`. Try the Motion switch
+to compare transitions. See the [GUI guide](docs/gui.md) and [preview](docs/soft-gui.png).
 
 A program can open windows, draw in them and react to the mouse and the keyboard, with the functions of `src/std/gui.luna` (see `docs/gui.md`). Luna draws every pixel itself, so a program looks the same on every system: on macOS a window is an AppKit window whose pixels go to the screen through Metal, and on Windows it is a Win32 window.
 ```

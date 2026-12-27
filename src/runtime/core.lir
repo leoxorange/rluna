@@ -193,6 +193,115 @@ entry:
   ret %s
 }
 
+func @rt.utf8_size(%s: i64) -> i64 {
+entry:
+  %n = load i64 %s, 0
+  ret %n
+}
+
+func @rt.dyn_read8(%p: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.dyn_require(%p)
+  %byte = load u8 %ptr, 0
+  ret %byte
+}
+
+; Forward copy, also usable for compacting a native buffer in place.
+func @rt.dyn_copy_bytes(%dst: i64, %src: i64, %n: i64) {
+entry:
+  %d = call i64 @rt.dyn_require(%dst)
+  %s = call i64 @rt.dyn_require(%src)
+  call void @rt.memcpy(%d, %s, %n)
+  ret
+}
+
+; Native bytes may contain NUL and need not end on a character boundary.
+; Reject truncated, overlong, surrogate and out-of-range encodings before
+; letting a Luna program iterate over the resulting string.
+func @rt.dyn_utf8(%address: i64, %n: i64) -> i64 {
+entry:
+  %p = call i64 @rt.dyn_require(%address)
+  %zero = iconst 0
+  %one = iconst 1
+  %eight = iconst 8
+  %limit = iconst 1152921504606846976
+  %ok = icmp ult %n, %limit
+  %min = iconst 128
+  %max = iconst 191
+  br %ok, scan(%zero), bad
+scan(%i: i64):
+  %end = icmp eq %i, %n
+  br %end, copy, lead
+lead:
+  %ptr = iadd %p, %i
+  %b = load u8 %ptr, 0
+  %j = iadd %i, %one
+  %ascii = icmp ult %b, %min
+  br %ascii, scan(%j), multi
+multi:
+  %c2 = iconst 194
+  %f4 = iconst 244
+  %low = icmp ult %b, %c2
+  %high = icmp ugt %b, %f4
+  %invalid = or %low, %high
+  br %invalid, bad, width
+width:
+  %e0 = iconst 224
+  %two = icmp ult %b, %e0
+  br %two, tail(%j, %one, %min, %max), wide
+wide:
+  %ed = iconst 237
+  %f0 = iconst 240
+  %a0 = iconst 160
+  %x9f = iconst 159
+  %x90 = iconst 144
+  %x8f = iconst 143
+  %pair = iconst 2
+  %triple = iconst 3
+  %three = icmp ult %b, %f0
+  br %three, three_bytes, four_bytes
+three_bytes:
+  %e = icmp eq %b, %e0
+  br %e, tail(%j, %pair, %a0, %max), surrogate
+surrogate:
+  %d = icmp eq %b, %ed
+  br %d, tail(%j, %pair, %min, %x9f), tail(%j, %pair, %min, %max)
+four_bytes:
+  %f = icmp eq %b, %f0
+  br %f, tail(%j, %triple, %x90, %max), last_plane
+last_plane:
+  %last = icmp eq %b, %f4
+  br %last, tail(%j, %triple, %min, %x8f), tail(%j, %triple, %min, %max)
+tail(%pos: i64, %left: i64, %lo: i64, %hi: i64):
+  %truncated = icmp uge %pos, %n
+  br %truncated, bad, read
+read:
+  %at = iadd %p, %pos
+  %byte = load u8 %at, 0
+  %before = icmp ult %byte, %lo
+  %after = icmp ugt %byte, %hi
+  %outside = or %before, %after
+  br %outside, bad, advance
+advance:
+  %next = iadd %pos, %one
+  %rest = isub %left, %one
+  %complete = icmp eq %rest, %zero
+  br %complete, scan(%next), tail(%next, %rest, %min, %max)
+copy:
+  %size = iadd %n, %eight
+  %s = call i64 @rt.alloc(%size)
+  store i64 %s, 0, %n
+  %data = iadd %s, %eight
+  call void @rt.memcpy(%data, %p, %n)
+  %tag = iconst 3
+  %boxed = call i64 @rt.box(%tag, %s)
+  ret %boxed
+bad:
+  %void_box = addr @rt.void_box
+  %v = iadd %void_box, %eight
+  ret %v
+}
+
 ; Read exactly four bytes, including when the out parameter is at the
 ; end of an allocation. Both supported hosts are little endian.
 func @rt.dyn_read32(%p: i64) -> i64 {

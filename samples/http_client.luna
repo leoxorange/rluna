@@ -1,0 +1,35 @@
+| http
+
+# Send and receive on the system thread pool. All state changes, including
+# completion, happen on the window thread.
+trail Demo:
+    message :: String = "你好，Luna！"
+    status :: String = "Ready"
+    answer :: String = ""
+    job :: Task = Task {id = 0}
+
+send_message s :: Demo -> Demo =
+    if s.job.id > 0:
+        ret Demo {message = copy s.message, status = "Cancelled"}
+    job = http.post_async "http://127.0.0.1:8080/echo" s.message
+    Demo {message = copy s.message, status = "Sending…", job = job}
+
+received s result :: Demo, Result -> Demo =
+    response = http.unpack result
+    if response.error != "":
+        ret Demo {message = copy s.message, status = "Request failed", answer = copy response.error}
+    Demo {message = copy s.message, status = text response.status + " " + response.reason, answer = copy response.body}
+
+view @s :: Demo -> Array =
+    field = input s.message (\s t -> Demo {message = t, status = copy s.status, job = Task {id = s.job.id}}) send_message
+    action = check s.job.id > 0:
+        true -> "Cancel";
+        false -> "Send"
+    submit = styled (WidgetStyle {primary = true}) (button action send_message)
+    [flex (Flex {direction = "column", gap = 20, padding = 32}) [
+        heading "Local HTTP echo",
+        row 16 [grow 1 (sized 0 44 field), sized 96 44 submit],
+        styled (WidgetStyle {ink = gui_accent}) (label s.status),
+        label s.answer], on_task s.job received]
+
+main = run "Luna HTTP" 540 272 (Demo {}) view

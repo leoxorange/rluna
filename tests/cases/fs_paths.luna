@@ -1,0 +1,22 @@
+| path
+| fs
+main =
+    echo path.normalize "C:\\src\\tmp\\..\\demo.luna"
+    echo path.join "/one" "../two"
+    echo path.parent "/one"
+    echo path.extension "foo/test.luna"
+    echo path.stem ".env"
+    echo path.parent "//server/share"
+    echo fs.is_dir fs.cwd.value
+    dir = "临时-" + text clock_us
+    if !(fs.mkdir dir).ok:
+        exit 1
+    file = path.join dir "测试.txt"
+    echo (fs.finish (fs.write_async file "你好")).ok
+    echo (fs.list dir).names
+    echo (fs.finish (fs.read_async file)).value
+    renamed = path.join dir "new.txt"
+    echo (fs.rename file renamed).ok
+    echo (fs.remove_file renamed).ok
+    echo (fs.remove_dir dir).ok
+    echo (fs.read file).ok

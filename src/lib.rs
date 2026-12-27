@@ -5,6 +5,7 @@ pub mod codegen;
 pub mod consteval;
 pub mod diag;
 pub mod driver;
+mod generics;
 pub mod hir;
 pub mod lexer;
 pub mod link;

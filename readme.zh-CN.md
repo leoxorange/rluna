@@ -794,6 +794,10 @@ main =
 
 ## 第 4 章 标准库
 
+用 `| http` 导入 [HTTP 库](docs/http.md)，发送和解析 HTTP 报文，或在本机启动服务器。客户端支持 HTTP、HTTPS、同步及异步调用和 UTF-8 正文。可以先运行[本地服务器](samples/http_server.luna)，再用[桌面客户端](samples/http_client.luna)发送中文消息。
+
+[应用开发指南](docs/development.md)介绍异步任务、`Result`、泛型、`| json`、`| fs`、`| path` 和离线包管理。运行[高级控件示例](samples/views.luna)可以体验树、可滚动表格和模态对话框。
+
 用 `| math` 导入随编译器分发的[数学库](docs/math.md)，可使用三角函数、幂、对数、插值和三维向量。例如 `math.length (math.vec3 3 4 0)` 返回 `5.0`。项目中的 `math.luna` 或 `math/math.luna` 优先。
 
 这些函数是用 luna 本身写的（`src/std/std.luna`），随每个程序一起编译；只有程序用到的函数才会进入可执行文件。如果程序定义了同名的函数，就会改用它自己的定义。
@@ -915,6 +919,8 @@ main =
 `read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接触程序之外的东西，所以由运行时提供：`src/std/std.luna` 在它们前面写上 `native`，只声明签名，没有函数体（`native read_line :: String?`）。`concat parts` 也是这样，它把一个字符串数组连接成一个字符串，每个字符串只复制一次。只有标准库可以声明 native 函数。`lines`、`to_int` 和 `to_float` 和库里的其他函数一样，是用 luna 写的。
 
 ### 窗口
+
+运行 `lunac samples/soft_gui.luna -r` 即可体验[新拟态控件示例](samples/soft_gui.luna)。用 `row`、`column` 和 `flex` 嵌套布局，`grow` 分配剩余空间，`styled` 设置圆角、字体大小和动画。示例中的 Motion 开关可以即时关闭或恢复过渡动画。详见 [GUI 文档](docs/gui.md)和[界面预览](docs/soft-gui.png)。
 
 程序可以打开窗口、在里面绘图，并响应鼠标和键盘，用的是 `src/std/gui.luna` 里的函数（见 `docs/gui.md`）。每个像素都由 Luna 自己绘制，所以程序在每个系统上看起来都一样：在 macOS 上，窗口是一个 AppKit 窗口，它的像素通过 Metal 显示到屏幕上；在 Windows 上，它是一个 Win32 窗口。
 ```

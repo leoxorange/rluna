@@ -1,0 +1,199 @@
+| path
+
+# Text operations validate the bytes before exposing them as characters.
+valid @p = p != "" && !contains p (gui_char 0)
+
+read @p :: String -> Result =
+    if !valid p:
+        ret failure "Invalid path"
+    file = read_file p
+    data = check file:
+        void -> ret failure ("Cannot read " + p);
+        else -> file
+    ptr = dyn_cstr data
+    checked = dyn_utf8 ptr (utf8_size data)
+    dyn_free ptr
+    check checked:
+        void -> failure ("Invalid UTF-8 in " + p);
+        else -> success checked
+
+write @p @data :: String, String -> Result =
+    if valid p && write_file p data:
+        ret success p
+    failure ("Cannot write " + p)
+
+read_async @p :: String -> Task =
+    file = copy p
+    async (\_ -> pack (read file))
+write_async @p @data :: String, String -> Task =
+    file = copy p
+    body = copy data
+    async (\_ -> pack (write file body))
+
+pack @r :: Result -> String = check r.ok:
+    true -> "+" + r.value;
+    false -> "-" + r.error
+
+unpack @r :: Result -> Result =
+    if !r.ok:
+        ret copy r
+    body = slice r.value 1 (len r.value)
+    check slice r.value 0 1:
+        "+" -> success body;
+        else -> failure body
+
+finish job :: Task -> Result = unpack (await job)
+finish job timeout :: Task, Int -> Result = unpack (await job timeout)
+
+library :: Int = check system_windows:
+    true -> dyn_open "kernel32.dll";
+    false -> dyn_open "/usr/lib/libSystem.B.dylib"
+
+cwd :: Result =
+    lib = library
+    if lib == 0:
+        ret failure "Filesystem API unavailable"
+    buffer = dyn_alloc 65536
+    ok = false
+    if system_windows:
+        count = dyn_call (dyn_symbol lib "GetCurrentDirectoryW") 32768 buffer % 4294967296
+        ok = count > 0 && count < 32768
+    else:
+        ok = dyn_call (dyn_symbol lib "getcwd") buffer 65536 != 0
+    folder = check ok:
+        true -> success (dyn_os_text buffer);
+        false -> failure "Cannot determine current directory"
+    dyn_free buffer
+    dyn_close lib
+    folder
+
+# Replaces an existing destination file, following native rename semantics.
+rename @source @dest :: String, String -> Result =
+    if !valid source || !valid dest:
+        ret failure "Invalid path"
+    lib = library
+    if lib == 0:
+        ret failure "Filesystem API unavailable"
+    src = dyn_os_string source
+    dst = dyn_os_string dest
+    ok = check system_windows:
+        true -> dyn_call (dyn_symbol lib "MoveFileExW") src dst 1 % 4294967296 != 0;
+        false -> dyn_call (dyn_symbol lib "rename") src dst % 4294967296 == 0
+    dyn_free src
+    dyn_free dst
+    dyn_close lib
+    if ok:
+        ret success dest
+    failure ("Cannot rename " + source + " to " + dest)
+
+# Windows API results use the low 32 bits.
+is_dir @p :: String -> Boolean = inspect p true
+exists @p :: String -> Boolean = inspect p false
+
+inspect @p directory =
+    if !valid p:
+        ret false
+    lib = library
+    if lib == 0:
+        ret false
+    raw = dyn_os_string p
+    yes = false
+    if system_windows:
+        attrs = dyn_call (dyn_symbol lib "GetFileAttributesW") raw % 4294967296
+        yes = attrs != 4294967295 && (!directory || attrs % 32 >= 16)
+    else:
+        if directory:
+            dir = dyn_call (dyn_symbol lib "opendir") raw
+            if dir != 0:
+                closed = dyn_call (dyn_symbol lib "closedir") dir
+                yes = true
+        else:
+            yes = dyn_call (dyn_symbol lib "access") raw 0 % 4294967296 == 0
+    dyn_free raw
+    dyn_close lib
+    yes
+
+change @p @windows @mac =
+    if !valid p:
+        ret failure "Invalid path"
+    lib = library
+    if lib == 0:
+        ret failure "Filesystem API unavailable"
+    raw = dyn_os_string p
+    ok = false
+    if system_windows:
+        ok = dyn_call (dyn_symbol lib windows) raw 0 % 4294967296 != 0
+    else:
+        ok = dyn_call (dyn_symbol lib mac) raw 493 % 4294967296 == 0
+    dyn_free raw
+    dyn_close lib
+    if ok:
+        ret success p
+    failure ("Cannot " + mac + " " + p)
+
+mkdir @p :: String -> Result = change p "CreateDirectoryW" "mkdir"
+remove_file @p :: String -> Result = change p "DeleteFileW" "unlink"
+remove_dir @p :: String -> Result = change p "RemoveDirectoryW" "rmdir"
+
+mkdirs @p :: String -> Result =
+    if !valid p:
+        ret failure "Invalid path"
+    folder = path.normalize p
+    if is_dir folder:
+        ret success folder
+    parent = path.parent folder
+    if parent == folder:
+        ret failure ("Missing root " + folder)
+    created = mkdirs parent
+    if !created.ok:
+        ret created
+    mkdir folder
+
+trail Listing:
+    names :: [String] = []
+    error :: String = ""
+    ok = error == ""
+
+list @p :: String -> Listing =
+    if !is_dir p:
+        ret Listing {error = "Cannot list " + p}
+    lib = library
+    if lib == 0:
+        ret Listing {error = "Filesystem API unavailable"}
+    entries = []
+    error = ""
+    if system_windows:
+        pattern = dyn_os_string (path.join p "*")
+        data = dyn_alloc 592
+        handle = dyn_call (dyn_symbol lib "FindFirstFileW") pattern data
+        dyn_free pattern
+        if handle == -1:
+            error = "Cannot open directory"
+        else:
+            next = dyn_symbol lib "FindNextFileW"
+            loop step in [0..infinite]:
+                file = dyn_os_text (data + 44)
+                if file != "." && file != "..":
+                    entries = entries ++ [file]
+                if dyn_call next handle data % 4294967296 == 0:
+                    over
+            closed = dyn_call (dyn_symbol lib "FindClose") handle
+        dyn_free data
+    else:
+        raw = dyn_os_string p
+        dir = dyn_call (dyn_symbol lib "opendir") raw
+        dyn_free raw
+        if dir == 0:
+            error = "Cannot open directory"
+        else:
+            next = dyn_symbol lib "readdir"
+            loop step in [0..infinite]:
+                entry = dyn_call next dir
+                if entry == 0:
+                    over
+                file = dyn_text (entry + 21)
+                if file != "." && file != "..":
+                    entries = entries ++ [file]
+            closed = dyn_call (dyn_symbol lib "closedir") dir
+    dyn_close lib
+    Listing {names = sort entries, error = error}

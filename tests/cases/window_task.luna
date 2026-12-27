@@ -1,0 +1,19 @@
+trail Load:
+    job :: Task
+    ticks :: Int = 0
+    done :: Boolean = false
+
+tick s = Load {job = Task {id = s.job.id}, ticks = s.ticks + 1}
+finish s r = Load {job = Task {id = 0}, ticks = s.ticks, done = r.ok && r.value == "complete"}
+view @s =
+    if s.done || s.ticks > 500:
+        ret []
+    [label "Loading", every 5 tick, on_task s.job finish]
+
+work n =
+    task_sleep 150
+    "complete"
+
+main =
+    s = run "Task" 200 100 (Load {job = async work}) view
+    echo s.done

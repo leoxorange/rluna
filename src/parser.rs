@@ -34,7 +34,7 @@ use crate::lexer::{Token, TokenKind};
 
 pub fn parse(tokens: Vec<Token>) -> Result<Program, Diagnostic> {
     Parser {
-        toks: tokens,
+        toks: crate::generics::expand(tokens)?,
         pos: 0,
         lines: false,
     }
@@ -146,6 +146,9 @@ impl Parser {
         }
         // Skip the parameters: names, `@` names, `(x:xs)` patterns and `[]`.
         let mut i = 1;
+        if self.peek_at(i) == &TokenKind::Lt {
+            return self.toks[self.pos].span.end == self.toks[self.pos + 1].span.start;
+        }
         loop {
             match self.peek_at(i) {
                 TokenKind::Ident(_) => i += 1,
@@ -508,6 +511,23 @@ impl Parser {
             unreachable!()
         };
         plain(&name, start)?;
+        let mut generic = Vec::new();
+        if self.eat(&TokenKind::Lt) {
+            loop {
+                let TokenKind::Ident(t) = self.peek().clone() else {
+                    return Err(self.unexpected("a type parameter"));
+                };
+                if generic.contains(&t) || TypeName::parse(&t).is_some() {
+                    return Err(self.unexpected("a distinct type parameter"));
+                }
+                self.bump();
+                generic.push(t);
+                if !self.eat(&TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(&TokenKind::Gt, "`>` after the type parameters")?;
+        }
         let mut params: Vec<Param> = Vec::new();
         let mut names: Vec<String> = Vec::new();
         while let Some(param) = self.param()? {
@@ -549,7 +569,10 @@ impl Parser {
             self.expect(&TokenKind::Assign, "`=`")?;
             self.body()?
         };
+        let mut sig = sig;
+        let variables = crate::generics::bind(&generic, sig.as_mut(), start)?;
         Ok(Def {
+            variables,
             name,
             name_span: start,
             params,

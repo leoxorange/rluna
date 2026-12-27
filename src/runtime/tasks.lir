@@ -1,0 +1,324 @@
+; Pending list protected by task_gate. Each task owns its input until
+; execution, its output until take/cancel, and its formatting scratch.
+; next, id, entry, closure, thread, string, detached, stack limit,
+; capture (16), output (4104), file buffer (4096).
+data @rt.task_gate = { i64 0 }
+data @rt.task_heap = { i64 0 }
+data @rt.task_list = { i64 0, i64 0 }
+
+func @rt.task_alloc(%size: i64) -> i64 {
+entry:
+  %lock = addr @rt.task_heap
+  call void @rt.sys_lock(%lock)
+  %p = call i64 @rt.alloc(%size)
+  call void @rt.sys_unlock(%lock)
+  ret %p
+}
+
+func @rt.task_free(%p: i64) {
+entry:
+  %lock = addr @rt.task_heap
+  call void @rt.sys_lock(%lock)
+  call void @rt.free(%p)
+  call void @rt.sys_unlock(%lock)
+  ret
+}
+
+; Locate the list link pointing to a job. The caller holds the gate.
+func @rt.task_link(%key: i64, %field: i64) -> i64 {
+entry:
+  %list = addr @rt.task_list
+  %zero = iconst 0
+  jmp find(%list)
+find(%link: i64):
+  %job = load i64 %link, 0
+  %end = icmp eq %job, %zero
+  br %end, done, test
+test:
+  %at = iadd %job, %field
+  %id = load i64 %at, 0
+  %found = icmp eq %id, %key
+  br %found, done, find(%job)
+done:
+  ret %link
+}
+
+func @rt.task_current() -> i64 {
+entry:
+  %thread = call i64 @rt.sys_thread_id()
+  %offset = iconst 32
+  %lock = addr @rt.task_gate
+  call void @rt.sys_lock(%lock)
+  %link = call i64 @rt.task_link(%thread, %offset)
+  %job = load i64 %link, 0
+  call void @rt.sys_unlock(%lock)
+  ret %job
+}
+
+func @rt.task_stack_limit() -> i64 {
+entry:
+  %job = call i64 @rt.task_current()
+  %zero = iconst 0
+  %main = icmp eq %job, %zero
+  br %main, shared, local
+shared:
+  %slot = addr @rt.stack_limit
+  ret %slot
+local:
+  %offset = iconst 56
+  %ptr = iadd %job, %offset
+  ret %ptr
+}
+
+func @rt.task_capture() -> i64 {
+entry:
+  %job = call i64 @rt.task_current()
+  %zero = iconst 0
+  %main = icmp eq %job, %zero
+  br %main, shared, local
+shared:
+  %slot = addr @rt.capture
+  ret %slot
+local:
+  %offset = iconst 64
+  %ptr = iadd %job, %offset
+  ret %ptr
+}
+
+func @rt.task_outbuf() -> i64 {
+entry:
+  %job = call i64 @rt.task_current()
+  %zero = iconst 0
+  %main = icmp eq %job, %zero
+  br %main, shared, local
+shared:
+  %slot = addr @rt.outbuf
+  ret %slot
+local:
+  %offset = iconst 80
+  %ptr = iadd %job, %offset
+  ret %ptr
+}
+
+func @rt.task_filebuf() -> i64 {
+entry:
+  %job = call i64 @rt.task_current()
+  %zero = iconst 0
+  %main = icmp eq %job, %zero
+  br %main, shared, local
+shared:
+  %slot = addr @rt.filebuf
+  ret %slot
+local:
+  %offset = iconst 4184
+  %ptr = iadd %job, %offset
+  ret %ptr
+}
+
+func @rt.task_register(%entry: i64, %closure: i64, %bytes: i64) -> i64 {
+entry:
+  %job = call i64 @rt.task_alloc(%bytes)
+  %zero = iconst 0
+  %one = iconst 1
+  store i64 %job, 16, %entry
+  store i64 %job, 24, %closure
+  store i64 %job, 32, %zero
+  store i64 %job, 40, %zero
+  store i64 %job, 48, %zero
+  %list = addr @rt.task_list
+  %lock = addr @rt.task_gate
+  call void @rt.sys_lock(%lock)
+  %last = load i64 %list, 8
+  %id = iadd %last, %one
+  store i64 %list, 8, %id
+  store i64 %job, 8, %id
+  %prev = load i64 %list, 0
+  store i64 %job, 0, %prev
+  store i64 %list, 0, %job
+  call void @rt.sys_unlock(%lock)
+  ret %job
+}
+
+; A timer has no worker or scratch. Its closure slot is a monotonic
+; deadline. Test it on demand, so waiting on many timers costs no threads.
+data @rt.timer_text = { i64 -1, i64 0 }
+func @rt.task_timer(%deadline: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %bytes = iconst 56
+  %job = call i64 @rt.task_register(%zero, %deadline, %bytes)
+  %id = load i64 %job, 8
+  ret %id
+}
+
+func @rt.task_spawn(%entry: i64, %closure: i64) -> i64 {
+entry:
+  %bytes = iconst 8280
+  %job = call i64 @rt.task_register(%entry, %closure, %bytes)
+  %id = load i64 %job, 8
+  %zero = iconst 0
+  store i64 %job, 64, %zero
+  store i64 %job, 72, %zero
+  store i64 %job, 80, %zero
+  %queued = call i64 @rt.sys_submit(%job)
+  br %queued, done, inline
+inline:
+  call void @rt.task_worker(%job)
+  jmp done
+done:
+  ret %id
+}
+
+; Non-closure arguments are already evaluated. Keep the same ownership
+; protocol if a caller uses the primitive directly.
+func @rt.task_identity(%s: i64) -> i64 {
+entry:
+  ret %s
+}
+func @rt.task_defer(%s: i64) -> i64 {
+entry:
+  %entry = addr @rt.task_identity
+  %owned = call i64 @rt.str_copy(%s)
+  %id = call i64 @rt.task_spawn(%entry, %owned)
+  ret %id
+}
+
+func @rt.task_worker(%job: i64) {
+entry:
+  %zero = iconst 0
+  %thread = call i64 @rt.sys_thread_id()
+  %limit = call i64 @rt.sys_worker_limit()
+  store i64 %job, 56, %limit
+  %lock = addr @rt.task_gate
+  call void @rt.sys_lock(%lock)
+  store i64 %job, 32, %thread
+  call void @rt.sys_unlock(%lock)
+  %run = load i64 %job, 16
+  %closure = load i64 %job, 24
+  %value = callptr i64 %run(%closure)
+  call void @rt.flush()
+  call void @rt.sys_lock(%lock)
+  store i64 %job, 32, %zero
+  store i64 %job, 40, %value
+  %detached = load i64 %job, 48
+  br %detached, release, done
+release:
+  %id = load i64 %job, 8
+  %offset = iconst 8
+  %link = call i64 @rt.task_link(%id, %offset)
+  %next = load i64 %job, 0
+  store i64 %link, 0, %next
+  call void @rt.task_free(%value)
+  call void @rt.task_free(%job)
+  jmp done
+done:
+  call void @rt.sys_unlock(%lock)
+  ret
+}
+
+func @rt.task_cancelled() -> i64 {
+entry:
+  %lock = addr @rt.task_gate
+  %thread = call i64 @rt.sys_thread_id()
+  %field = iconst 32
+  call void @rt.sys_lock(%lock)
+  %link = call i64 @rt.task_link(%thread, %field)
+  %job = load i64 %link, 0
+  %zero = iconst 0
+  %none = icmp eq %job, %zero
+  br %none, done(%zero), read
+read:
+  %value = load i64 %job, 48
+  jmp done(%value)
+done(%v: i64):
+  call void @rt.sys_unlock(%lock)
+  ret %v
+}
+
+; mode 0 tests readiness, 1 consumes a result, 2 detaches.
+func @rt.task_op(%id: i64, %mode: i64) -> i64 {
+entry:
+  %lock = addr @rt.task_gate
+  %zero = iconst 0
+  %one = iconst 1
+  %two = iconst 2
+  %eight = iconst 8
+  %missing = iconst -1
+  call void @rt.sys_lock(%lock)
+  %link = call i64 @rt.task_link(%id, %eight)
+  %job = load i64 %link, 0
+  %none = icmp eq %job, %zero
+  br %none, done(%missing), check
+check:
+  %detached = load i64 %job, 48
+  br %detached, done(%missing), read
+read:
+  %cancel = icmp eq %mode, %two
+  %entry = load i64 %job, 16
+  br %entry, result, timer
+timer:
+  %deadline = load i64 %job, 24
+  %now = call i64 @rt.clock_us()
+  %expired = icmp sge %now, %deadline
+  %release = or %expired, %cancel
+  br %release, empty, done(%zero)
+empty:
+  %raw = addr @rt.timer_text
+  %text = iadd %raw, %eight
+  jmp inspect(%text)
+result:
+  %out = load i64 %job, 40
+  jmp inspect(%out)
+inspect(%value: i64):
+  %ready = icmp ne %value, %zero
+  %test = icmp eq %mode, %zero
+  br %test, done(%ready), consume
+consume:
+  br %ready, take, pending
+pending:
+  store i64 %job, 48, %cancel
+  jmp done(%zero)
+take:
+  %next = load i64 %job, 0
+  store i64 %link, 0, %next
+  call void @rt.task_free(%job)
+  br %cancel, discard, done(%value)
+discard:
+  call void @rt.task_free(%value)
+  jmp done(%zero)
+done(%v: i64):
+  call void @rt.sys_unlock(%lock)
+  ret %v
+}
+
+func @rt.task_status(%id: i64) -> i64 {
+entry:
+  %mode = iconst 0
+  %status = call i64 @rt.task_op(%id, %mode)
+  ret %status
+}
+
+func @rt.task_cancel(%id: i64) {
+entry:
+  %mode = iconst 2
+  %ignored = call i64 @rt.task_op(%id, %mode)
+  ret
+}
+
+func @rt.task_take(%id: i64) -> i64 {
+entry:
+  %mode = iconst 1
+  %ptr = call i64 @rt.task_op(%id, %mode)
+  %zero = iconst 0
+  %valid = icmp sgt %ptr, %zero
+  br %valid, ok, empty
+ok:
+  %tag = iconst 3
+  %box = call i64 @rt.box(%tag, %ptr)
+  ret %box
+empty:
+  %slot = addr @rt.void_box
+  %eight = iconst 8
+  %none = iadd %slot, %eight
+  ret %none
+}

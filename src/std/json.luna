@@ -1,0 +1,266 @@
+# A JSON value keeps the original numeric spelling. Object keys and values
+# are parallel arrays, preserving order and repeated keys.
+trail Value follow Copy:
+    kind :: String = "null"
+    value :: String = ""
+    children :: [Value] = []
+    keys :: [String] = []
+    error :: String = ""
+    ok = error == ""
+
+string @s :: String -> Value = Value {kind = "string", value = copy s}
+boolean b :: Boolean -> Value = Value {kind = "boolean", value = text b}
+number n :: Numeric -> Value =
+    s = text n
+    if !contains "-0123456789" (slice s 0 1) || s == "-inf":
+        ret invalid "Non-finite number" 0
+    Value {kind = "number", value = s}
+null = Value {}
+array children :: [Value] -> Value = Value {kind = "array", children = children}
+
+trail Field follow Copy:
+    name :: String
+    value :: Value
+
+field @name v :: String, Value -> Field = Field {name = copy name, value = v}
+object @fields :: [Field] -> Value =
+    Value {kind = "object", keys = [copy f.name | f in @fields], children = [copy f.value | f in @fields]}
+
+invalid @message pos :: String, Int -> Value =
+    Value {kind = "error", error = message + " at byte " + text pos}
+
+get @v @key :: Value, String -> Value =
+    loop i, k in @v.keys:
+        if key == k:
+            ret at v.children i
+    Value {kind = "error", error = "No such key: " + key}
+
+get @v @index :: Value, Int -> Value =
+    if v.kind == "array" && index >= 0 && index < len v.children:
+        ret at v.children index
+    Value {kind = "error", error = "Invalid array index"}
+
+# Input is a native byte copy for constant-time indexed access. A zero byte
+# serves as EOF, and the outer parser also checks the actual byte length.
+trail Parsed:
+    node :: Value
+    end :: Int
+
+bad @why i :: String, Int -> Parsed = Parsed {node = invalid why i, end = i}
+space p i =
+    loop step in [0..infinite]:
+        b = dyn_read8 (p + i)
+        if b != 32 && b != 10 && b != 13 && b != 9:
+            over
+        i = i + 1
+    i
+
+hex4 p pos =
+    n = 0
+    loop i in [pos..pos + 4]:
+        b = dyn_read8 (p + i)
+        n = n * 16
+        if b >= 48 && b <= 57:
+            n = n + b - 48
+        else:
+            if b >= 65 && b <= 70:
+                n = n + b - 55
+            else:
+                if b < 97 || b > 102:
+                    ret -1
+                n = n + b - 87
+    n
+
+quoted p pos :: Int, Int -> Parsed =
+    i = pos + 1
+    start = i
+    parts = []
+    loop step in [0..infinite]:
+        b = dyn_read8 (p + i)
+        if b < 32:
+            ret bad "Unterminated string or control character" i
+        if b != 34 && b != 92:
+            i = i + 1
+            jump
+        raw = dyn_utf8 (p + start) (i - start)
+        part = check raw:
+            void -> ret bad "Invalid UTF-8" start;
+            else -> raw
+        parts = parts ++ [part]
+        if b == 34:
+            ret Parsed {node = string (concat parts), end = i + 1}
+        i = i + 1
+        escape = dyn_read8 (p + i)
+        i = i + 1
+        code = check escape:
+            34 -> 34;
+            47 -> 47;
+            92 -> 92;
+            98 -> 8;
+            102 -> 12;
+            110 -> 10;
+            114 -> 13;
+            116 -> 9;
+            117 -> hex4 p i;
+            else -> -1
+        if code < 0:
+            ret bad "Invalid escape" (i - 1)
+        if escape == 117:
+            i = i + 4
+            if code >= 55296 && code <= 56319:
+                if dyn_read8 (p + i) != 92 || dyn_read8 (p + i + 1) != 117:
+                    ret bad "Missing low surrogate" i
+                low = hex4 p (i + 2)
+                if low < 56320 || low > 57343:
+                    ret bad "Invalid low surrogate" i
+                code = 65536 + (code - 55296) * 1024 + low - 56320
+                i = i + 6
+            if code >= 56320 && code <= 57343:
+                ret bad "Unexpected low surrogate" i
+        parts = parts ++ [gui_char code]
+        start = i
+    bad "Invalid string" pos
+
+digits p i =
+    loop step in [0..infinite]:
+        c = dyn_read8 (p + i)
+        if c < 48 || c > 57:
+            over
+        i = i + 1
+    i
+
+numeric p pos :: Int, Int -> Parsed =
+    i = pos
+    if dyn_read8 (p + i) == 45:
+        i = i + 1
+    if dyn_read8 (p + i) == 48:
+        i = i + 1
+    else:
+        end = digits p i
+        if end == i:
+            ret bad "Expected a digit" i
+        i = end
+    if dyn_read8 (p + i) == 46:
+        end = digits p (i + 1)
+        if end == i + 1:
+            ret bad "Empty fraction" i
+        i = end
+    e = dyn_read8 (p + i)
+    if e == 69 || e == 101:
+        i = i + 1
+        sign = dyn_read8 (p + i)
+        if sign == 43 || sign == 45:
+            i = i + 1
+        end = digits p i
+        if end == i:
+            ret bad "Empty exponent" i
+        i = end
+    raw = dyn_utf8 (p + pos) (i - pos)
+    check raw:
+        void -> bad "Invalid number" pos;
+        else -> Parsed {node = Value {kind = "number", value = raw}, end = i}
+
+parse_one p pos depth :: Int, Int, Int -> Parsed =
+    if depth > 96:
+        ret bad "Nesting too deep" pos
+    i = space p pos
+    b = dyn_read8 (p + i)
+    if b == 34:
+        ret quoted p i
+    if b == 45 || (b >= 48 && b <= 57):
+        ret numeric p i
+    if b != 91 && b != 123:
+        word = check b:
+            116 -> "true";
+            102 -> "false";
+            110 -> "null";
+            else -> ret bad "Expected a JSON value" i
+        loop c in @word:
+            if gui_char (dyn_read8 (p + i)) != c:
+                ret bad "Invalid literal" i
+            i = i + 1
+        if b == 110:
+            ret Parsed {node = null, end = i}
+        ret Parsed {node = boolean (b == 116), end = i}
+    obj = b == 123
+    close = b + 2
+    children = []
+    keys = []
+    i = space p (i + 1)
+    loop k in [0..infinite]:
+        if dyn_read8 (p + i) == close && k == 0:
+            over
+        if obj:
+            if dyn_read8 (p + i) != 34:
+                ret bad "Expected an object key" i
+            key = quoted p i
+            if !key.node.ok:
+                ret key
+            keys = keys ++ [copy key.node.value]
+            i = space p key.end
+            if dyn_read8 (p + i) != 58:
+                ret bad "Expected colon" i
+            i = i + 1
+        item = parse_one p i (depth + 1)
+        if !item.node.ok:
+            ret item
+        children = children ++ [copy item.node]
+        i = space p item.end
+        if dyn_read8 (p + i) == close:
+            over
+        if dyn_read8 (p + i) != 44:
+            ret bad "Expected comma or closing delimiter" i
+        i = space p (i + 1)
+    kind = check obj:
+        true -> "object";
+        false -> "array"
+    Parsed {node = Value {kind = kind, children = children, keys = keys}, end = i + 1}
+
+parse @s :: String -> Value =
+    p = dyn_cstr s
+    result = parse_one p 0 0
+    end = space p result.end
+    dyn_free p
+    if result.node.ok && end != utf8_size s:
+        ret invalid "Trailing input" end
+    copy result.node
+
+quote @s :: String -> String =
+    parts = ["\""]
+    hex = "0123456789abcdef"
+    loop c in @s:
+        if c == "\"" || c == "\\":
+            parts = parts ++ ["\\" + c]
+        else:
+            if c < " ":
+                loop i in [0..32]:
+                    if c == gui_char i:
+                        parts = parts ++ ["\\u00" + at hex (floor (i / 16)) + at hex (i % 16)]
+                        over
+            else:
+                parts = parts ++ [copy c]
+    concat (parts ++ ["\""])
+
+stringify @v :: Value -> String =
+    if v.kind == "string":
+        ret quote v.value
+    if v.kind == "null":
+        ret "null"
+    if v.kind == "number" || v.kind == "boolean":
+        ret copy v.value
+    obj = v.kind == "object"
+    if (!obj && v.kind != "array") || (obj && len v.keys != len v.children):
+        ret ""
+    parts = []
+    loop i, child in @v.children:
+        if i > 0:
+            parts = parts ++ [","]
+        if obj:
+            parts = parts ++ [quote (at v.keys i), ":"]
+        encoded = stringify child
+        if encoded == "":
+            ret ""
+        parts = parts ++ [encoded]
+    check obj:
+        true -> "{" + concat parts + "}";
+        false -> "[" + concat parts + "]"

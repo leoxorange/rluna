@@ -1,0 +1,11 @@
+| http
+
+# Only loopback connections are accepted. Stop the example with Ctrl+C.
+handle @request :: http.Request -> http.Response =
+    if request.path == "/" && request.method == "GET":
+        ret http.reply 200 "Hello from Luna!"
+    if request.path == "/echo" && request.method == "POST":
+        ret http.Response {status = 200, headers = [http.header "X-Server" "Luna"], body = copy request.body}
+    http.reply 404 "Not found"
+
+main = http.serve 8080 handle

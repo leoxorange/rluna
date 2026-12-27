@@ -1,0 +1,35 @@
+trail State:
+    scroll :: Int = 0
+    choice :: Int = -1
+    opened :: Boolean = false
+
+select_row s i = State {scroll = s.scroll, choice = i}
+scrolled s y = State {scroll = y, choice = s.choice}
+toggle_dialog s = State {scroll = s.scroll, choice = s.choice, opened = !s.opened}
+view @s :: State -> Array =
+    grid = table ["Title"] [["row " + text i] | i in [0..16]] s.choice select_row
+    widgets = [column 12 [
+        scroll_view 120 s.scroll scrolled grid,
+        tree [TreeNode {id = 71, caption = "Root"}] s.choice select_row,
+        button "Open" toggle_dialog]]
+    if s.opened:
+        ret widgets ++ [dialog "Modal" 260 [label "Hello"] toggle_dialog]
+    widgets
+
+click win y =
+    gui_post win 2 15 y 1
+    gui_post win 3 15 y 1
+
+main =
+    w = open_window "Views" 360 340
+    click w.id 143
+    click w.id 194
+    click w.id 48
+    gui_post w.id 6 27 0 0
+    gui_post w.id 5 15 48 (-120)
+    gui_post w.id 1 0 0 0
+    s = run_in w (State {}) view
+    echo s.scroll
+    echo s.choice
+    echo s.opened
+

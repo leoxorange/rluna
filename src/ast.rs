@@ -91,6 +91,9 @@ pub struct Link {
 /// `native name params :: signature`.
 #[derive(Debug, Clone)]
 pub struct Def {
+    /// Type parameters occurring in a parameter or result, with the
+    /// number of enclosing array dimensions. The result is slot params.len().
+    pub variables: Vec<(String, usize, usize)>,
     pub name: String,
     pub name_span: Span,
     pub params: Vec<Param>,

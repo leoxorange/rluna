@@ -1,0 +1,874 @@
+# HTTP/1.1 and system HTTPS for UTF-8 messages. See docs/http.md.
+trail Header follow Copy:
+    name :: String
+    value :: String
+
+header @name @value :: String, String -> Header =
+    Header {name = copy name, value = copy value}
+
+trail Request follow Copy:
+    url :: String = ""
+    method :: String = "GET"
+    path :: String = "/"
+    query :: String = ""
+    headers :: [Header] = []
+    body :: String = ""
+    error :: String = ""
+    header @name :: String -> String = lookup headers name
+
+trail Response follow Copy:
+    status :: Int = 200
+    reason :: String = ""
+    headers :: [Header] = []
+    body :: String = ""
+    error :: String = ""
+    header @name :: String -> String = lookup headers name
+
+failure @why :: String -> Response = Response {status = 0, error = copy why}
+
+reply status @body :: Int, String -> Response =
+    Response {status = status, body = copy body}
+
+# Compare HTTP field names without depending on the system locale.
+lower @s :: String -> String =
+    parts = []
+    loop c in @s:
+        index = index_of "ABCDEFGHIJKLMNOPQRSTUVWXYZ" c
+        letter = check index:
+            void -> copy c;
+            else -> at "abcdefghijklmnopqrstuvwxyz" index
+        parts = parts ++ [letter]
+    concat parts
+
+lookup @headers @name :: [Header], String -> String =
+    key = lower name
+    loop h in @headers:
+        if lower h.name == key:
+            ret copy h.value
+    ""
+
+token @s :: String -> Boolean =
+    if len s == 0:
+        ret false
+    loop c in @s:
+        if !contains "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~" c:
+            ret false
+    true
+
+safe_value @s :: String -> Boolean =
+    loop c in @s:
+        if (c < " " && c != "\t") || c == gui_char 127:
+            ret false
+    true
+
+trim @s :: String -> String =
+    start = -1
+    end = 0
+    loop i, c in @s:
+        if c != " " && c != "\t":
+            if start < 0:
+                start = i
+            end = i + 1
+    slice s (max start 0) end
+
+position @s @ch :: String, String -> Int =
+    loop i, c in @s:
+        if c == ch:
+            ret i
+    len s
+
+# Bound the value during conversion, before a long run of digits can wrap.
+number @s base limit :: String, Int, Int -> Int =
+    if len s == 0:
+        ret -1
+    value = 0
+    loop c in @s:
+        index = index_of "0123456789abcdef" c
+        digit = check index:
+            void -> ret -1;
+            else -> index
+        if digit >= base:
+            ret -1
+        value = value * base + digit
+        if value > limit:
+            ret -1
+    value
+
+max_body = 1048576
+max_header = 32768
+max_wire = 2097152
+
+# The same reader handles complete strings and fragmented TCP streams.
+# The native buffer and byte count belong to the caller. Do not create
+# strings from the body until after framing and UTF-8 validation.
+trail Reader:
+    data :: Int
+    used :: Int
+    socket :: Int = -1
+    receive :: Int = 0
+    deadline :: Int = 0
+
+# Winsock returns int, Darwin recv/send return ssize_t. All transfers are
+# small, so both can be interpreted as signed 32-bit results.
+result code :: Int -> Int =
+    low = code % 4294967296
+    if low >= 2147483648:
+        ret low - 4294967296
+    low
+
+read_more @r :: Reader -> Int =
+    if r.receive == 0:
+        ret 0
+    n = dyn_read r.used
+    if n >= max_wire || clock_us > r.deadline:
+        ret -1
+    got = result (dyn_call r.receive r.socket (r.data + n) (min 16384 (max_wire - n)) 0)
+    if got > 0:
+        dyn_write r.used (n + got)
+    got
+
+ensure @r count :: Reader, Int -> Boolean =
+    if count > max_wire:
+        ret false
+    loop step in [0..infinite]:
+        if dyn_read r.used >= count:
+            ret true
+        if read_more r <= 0:
+            ret false
+    false
+
+# A line ends with CRLF. Reject bare line breaks and unbounded lines.
+line_end @r start :: Reader, Int -> Int =
+    loop i in [start..start + 8192]:
+        if !ensure r (i + 1):
+            ret -1
+        b = dyn_read8 (r.data + i)
+        if b == 10:
+            ret -1
+        if b == 13:
+            if ensure r (i + 2) && dyn_read8 (r.data + i + 1) == 10:
+                ret i
+            ret -1
+    -1
+
+trail Head:
+    start :: String = ""
+    headers :: [Header] = []
+    offset :: Int = 0
+    length :: Int = -1
+    chunked :: Boolean = false
+    error :: String = ""
+
+field @line :: String -> Header =
+    colon = position line ":"
+    name = slice line 0 colon
+    if colon == len line || !token name || !safe_value line:
+        ret Header {name = "", value = ""}
+    Header {name = name, value = trim (slice line (colon + 1) (len line))}
+
+read_head @r start request :: Reader, Int, Boolean -> Head =
+    end = line_end r start
+    if end <= start:
+        ret Head {error = "Missing or invalid start line"}
+    raw = dyn_utf8 (r.data + start) (end - start)
+    first = check raw:
+        void -> ret Head {error = "Invalid start line encoding"};
+        else -> raw
+    headers = []
+    offset = end + 2
+    length = -1
+    chunked = false
+    host = false
+    loop i in [0..101]:
+        stop = line_end r offset
+        if stop < 0 || stop + 2 - start > max_header:
+            ret Head {error = "Invalid or oversized headers"}
+        if stop == offset:
+            if request && slice first (len first - 8) (len first) == "HTTP/1.1" && !host:
+                ret Head {error = "Missing Host"}
+            ret Head {start = first, headers = headers, offset = stop + 2, length = length, chunked = chunked}
+        raw = dyn_utf8 (r.data + offset) (stop - offset)
+        line = check raw:
+            void -> ret Head {error = "Invalid header encoding"};
+            else -> raw
+        h = field line
+        key = lower h.name
+        if key == "":
+            ret Head {error = "Invalid header"}
+        if key == "host":
+            if host || h.value == "":
+                ret Head {error = "Invalid Host"}
+            host = true
+        if key == "content-length":
+            if length >= 0 || chunked:
+                ret Head {error = "Ambiguous body length"}
+            length = number h.value 10 max_body
+            if length < 0:
+                ret Head {error = "Invalid or oversized Content-Length"}
+        if key == "transfer-encoding":
+            if chunked || length >= 0 || lower h.value != "chunked":
+                ret Head {error = "Invalid transfer encoding"}
+            chunked = true
+        if request && key == "expect":
+            ret Head {error = "Unsupported Expect header"}
+        headers = headers ++ [h]
+        offset = stop + 2
+    Head {error = "Too many headers"}
+
+# Compact chunks toward the beginning of the body. A multibyte character
+# can straddle two chunks, so decode only the assembled bytes.
+chunks @r offset :: Reader, Int -> Int =
+    pos = offset
+    size = 0
+    loop step in [0..65536]:
+        end = line_end r pos
+        if end <= pos:
+            ret -1
+        raw = dyn_utf8 (r.data + pos) (end - pos)
+        line = check raw:
+            void -> ret -1;
+            else -> raw
+        amount = number (lower (slice line 0 (position line ";"))) 16 (max_body - size)
+        if amount < 0:
+            ret -1
+        pos = end + 2
+        if amount == 0:
+            trailers = pos
+            loop i in [0..101]:
+                stop = line_end r pos
+                if stop < 0 || stop - trailers > max_header:
+                    ret -1
+                if stop == pos:
+                    ret size
+                trailer = dyn_utf8 (r.data + pos) (stop - pos)
+                check trailer:
+                    void -> ret -1;
+                    else -> check (field trailer).name:
+                        "" -> ret -1;
+                        else -> void
+                pos = stop + 2
+            ret -1
+        after = pos + amount
+        if !ensure r (after + 2):
+            ret -1
+        if dyn_read8 (r.data + after) != 13 || dyn_read8 (r.data + after + 1) != 10:
+            ret -1
+        dyn_copy_bytes (r.data + offset + size) (r.data + pos) amount
+        size = size + amount
+        pos = after + 2
+    -1
+
+read_body @r @head request :: Reader, Head, Boolean -> String? =
+    size = head.length
+    if head.chunked:
+        size = chunks r head.offset
+    else:
+        if size < 0:
+            if request:
+                ret ""
+            loop step in [0..infinite]:
+                count = read_more r
+                if count < 0 || dyn_read r.used - head.offset > max_body:
+                    ret void
+                if count == 0:
+                    over
+            size = dyn_read r.used - head.offset
+    if size < 0 || size > max_body || !ensure r (head.offset + size):
+        ret void
+    dyn_utf8 (r.data + head.offset) size
+
+version @s :: String -> Boolean = s == "HTTP/1.1" || s == "HTTP/1.0"
+
+valid_target @s :: String -> Boolean =
+    if slice s 0 1 != "/":
+        ret false
+    loop c in @s:
+        if c <= " " || c == gui_char 127 || c == "#":
+            ret false
+    true
+
+read_request @r :: Reader -> Request =
+    head = read_head r 0 true
+    if head.error != "":
+        ret Request {error = copy head.error}
+    parts = split head.start " "
+    if len parts != 3:
+        ret Request {error = "Malformed request line"}
+    method = at parts 0
+    target = at parts 1
+    if !token method || !valid_target target || !version (at parts 2):
+        ret Request {error = "Invalid method, target or version"}
+    mark = position target "?"
+    body = read_body r head true
+    check body:
+        void -> Request {error = "Incomplete, oversized or invalid UTF-8 request body"};
+        else -> Request {method = method, path = slice target 0 mark, query = slice target (mark + 1) (len target), headers = copy head.headers, body = body}
+
+read_response @r no_body :: Reader, Boolean -> Response =
+    start = 0
+    loop i in [0..9]:
+        head = read_head r start false
+        if head.error != "":
+            ret failure head.error
+        line = copy head.start
+        if !version (slice line 0 8) || slice line 8 9 != " " || len line < 12 || !safe_value line:
+            ret failure "Invalid status line"
+        status = number (slice line 9 12) 10 599
+        if status < 100 || (len line > 12 && slice line 12 13 != " "):
+            ret failure "Invalid status"
+        if status < 200:
+            if status == 101:
+                ret failure "Protocol upgrade unsupported"
+            start = head.offset
+            jump
+        reason = slice line 13 (len line)
+        if no_body || status == 204 || status == 304:
+            ret Response {status = status, reason = reason, headers = copy head.headers}
+        body = read_body r head false
+        check body:
+            void -> ret failure "Incomplete, oversized or invalid UTF-8 response body";
+            else -> ret Response {status = status, reason = reason, headers = copy head.headers, body = body}
+    failure "Too many informational responses"
+
+parse_request @raw :: String -> Request =
+    if utf8_size raw > max_wire:
+        ret Request {error = "Request too large"}
+    source = Reader {data = dyn_cstr raw, used = dyn_alloc 8}
+    dyn_write source.used (utf8_size raw)
+    request = read_request source
+    free_reader source
+    request
+
+parse_response @raw :: String -> Response =
+    if utf8_size raw > max_wire:
+        ret failure "Response too large"
+    source = Reader {data = dyn_cstr raw, used = dyn_alloc 8}
+    dyn_write source.used (utf8_size raw)
+    response = read_response source false
+    free_reader source
+    response
+
+# -- Connection lifetime -----------------------------------------------------
+# One library reference per client exchange or listening server. Acquire
+# and release the matching Winsock reference on Windows.
+open_api :: Int =
+    path = check system_windows:
+        true -> "ws2_32.dll";
+        false -> "/usr/lib/libSystem.B.dylib"
+    lib = dyn_open path
+    if lib == 0:
+        ret 0
+    loop symbol in ["getaddrinfo", "freeaddrinfo", "socket", "connect", "setsockopt", "send", "recv", "bind", "listen", "accept", "getsockname"]:
+        if dyn_symbol lib symbol == 0:
+            dyn_close lib
+            ret 0
+    if system_windows:
+        init = dyn_symbol lib "WSAStartup"
+        if init == 0 || dyn_symbol lib "WSACleanup" == 0 || dyn_symbol lib "closesocket" == 0:
+            dyn_close lib
+            ret 0
+        info = dyn_alloc 512
+        code = result (dyn_call init 514 info)
+        dyn_free info
+        if code != 0:
+            dyn_close lib
+            ret 0
+    else:
+        if dyn_symbol lib "close" == 0:
+            dyn_close lib
+            ret 0
+    lib
+
+release_api lib :: Int -> Void =
+    if system_windows:
+        ignored = dyn_call (dyn_symbol lib "WSACleanup")
+    dyn_close lib
+
+socket_id raw :: Int -> Int =
+    if system_windows:
+        ret raw
+    result raw
+
+disconnect lib fd :: Int, Int -> Void =
+    name = check system_windows:
+        true -> "closesocket";
+        false -> "close"
+    ignored = dyn_call (dyn_symbol lib name) fd
+    void
+
+# SO_SNDTIMEO and SO_RCVTIMEO take milliseconds on Winsock and a
+# timeval on Darwin. Suppress SIGPIPE when a peer disconnects on Darwin.
+configure lib fd :: Int, Int -> Boolean =
+    set = dyn_symbol lib "setsockopt"
+    option = dyn_alloc 16
+    size = 4
+    ok = true
+    if system_windows:
+        dyn_write32 option 5000
+    else:
+        dyn_write32 option 1
+        ok = result (dyn_call set fd 65535 4130 option 4) == 0
+        dyn_write option 5
+        size = 16
+    send_ok = result (dyn_call set fd 65535 4101 option size) == 0
+    recv_ok = result (dyn_call set fd 65535 4102 option size) == 0
+    dyn_free option
+    ok && send_ok && recv_ok
+
+# Resolve IPv4 stream endpoints. The address and canonical-name pointers
+# have opposite order in the two platforms' 64-bit addrinfo layouts.
+connect_to lib @host port :: Int, String, Int -> Int =
+    hints = dyn_alloc 48
+    dyn_write32 (hints + 4) 2
+    dyn_write32 (hints + 8) 1
+    dyn_write32 (hints + 12) 6
+    slot = dyn_alloc 8
+    name = dyn_cstr host
+    service = dyn_cstr (text port)
+    code = result (dyn_call (dyn_symbol lib "getaddrinfo") name service hints slot)
+    first = dyn_read slot
+    dyn_free hints
+    dyn_free slot
+    dyn_free name
+    dyn_free service
+    if code != 0 || first == 0:
+        ret -1
+    addr_offset = check system_windows:
+        true -> 32;
+        false -> 24
+    fd = -1
+    entry = first
+    loop step in [0..infinite]:
+        if entry == 0:
+            over
+        fd = socket_id (dyn_call (dyn_symbol lib "socket") 2 1 6)
+        if fd == -1:
+            over
+        address = dyn_read (entry + addr_offset)
+        size = dyn_read32 (entry + 16)
+        if configure lib fd && result (dyn_call (dyn_symbol lib "connect") fd address size) == 0:
+            over
+        disconnect lib fd
+        fd = -1
+        entry = dyn_read (entry + 40)
+    dyn_void (dyn_symbol lib "freeaddrinfo") first
+    fd
+
+write_all lib fd @message :: Int, Int, String -> Boolean =
+    send_bytes = dyn_symbol lib "send"
+    size = utf8_size message
+    data = dyn_cstr message
+    pos = 0
+    deadline = clock_us + 15000000
+    loop step in [0..infinite]:
+        if pos >= size || clock_us > deadline:
+            over
+        sent = result (dyn_call send_bytes fd (data + pos) (size - pos) 0)
+        if sent <= 0:
+            over
+        pos = pos + sent
+    dyn_free data
+    pos == size
+
+socket_reader lib fd :: Int, Int -> Reader =
+    Reader {data = dyn_alloc max_wire, used = dyn_alloc 8, socket = fd,
+        receive = dyn_symbol lib "recv", deadline = clock_us + 15000000}
+
+free_reader r :: Reader -> Void =
+    dyn_free r.used
+    dyn_free r.data
+
+# -- Client ------------------------------------------------------------------
+trail Endpoint:
+    secure :: Boolean = false
+    host :: String = ""
+    port :: Int = 80
+    authority :: String = ""
+    target :: String = ""
+    error :: String = ""
+
+endpoint @url :: String -> Endpoint =
+    secure = lower (slice url 0 8) == "https://"
+    if !secure && lower (slice url 0 7) != "http://":
+        ret Endpoint {error = "Expected an HTTP or HTTPS URL"}
+    start = gui_pick secure 8 7
+    rest = slice url start (position url "#")
+    cut = min (position rest "/") (position rest "?")
+    authority = slice rest 0 cut
+    target = slice rest cut (len rest)
+    if target == "" || slice target 0 1 == "?":
+        target = "/" + target
+    if !valid_target target:
+        ret Endpoint {error = "Invalid request target"}
+    colon = position authority ":"
+    host = slice authority 0 colon
+    if host == "" || len host > 253:
+        ret Endpoint {error = "Invalid host"}
+    loop c in @host:
+        if !contains "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-" c:
+            ret Endpoint {error = "Expected an IPv4 address or DNS name"}
+    port = gui_pick secure 443 80
+    if colon < len authority:
+        port = number (slice authority (colon + 1) (len authority)) 10 65535
+        if port <= 0:
+            ret Endpoint {error = "Invalid port"}
+    Endpoint {secure = secure, host = host, port = port, authority = authority, target = target}
+
+# The library owns routing, framing and connection headers. A blank
+# result indicates a malformed field or conflicting framing.
+encode @start @headers @body @authority omit_length omit_body :: String, [Header], String, String, Boolean, Boolean -> String =
+    size = utf8_size body
+    if size > max_body || !safe_value start || utf8_size start >= 8192 || len headers > 96:
+        ret ""
+    parts = [copy start, "\r\n"]
+    if authority != "":
+        parts = parts ++ ["Host: ", copy authority, "\r\n"]
+    typed = false
+    loop h in @headers:
+        if !token h.name || !safe_value h.value || utf8_size h.name + utf8_size h.value + 2 >= 8192:
+            ret ""
+        name = lower h.name
+        if name == "content-length" || name == "connection" || name == "transfer-encoding" || name == "host" || name == "expect":
+            ret ""
+        if name == "content-type":
+            typed = true
+        parts = parts ++ [copy h.name, ": ", copy h.value, "\r\n"]
+    if !typed && size > 0:
+        parts = parts ++ ["Content-Type: text/plain; charset=utf-8\r\n"]
+    if !omit_length:
+        parts = parts ++ ["Content-Length: ", text size, "\r\n"]
+    parts = parts ++ ["Connection: close\r\n\r\n"]
+    head = concat parts
+    if utf8_size head > max_header:
+        ret ""
+    if omit_body:
+        ret head
+    head + body
+
+send @request :: Request -> Response =
+    dest = endpoint request.url
+    if dest.error != "":
+        ret failure dest.error
+    if !token request.method || request.method == "CONNECT":
+        ret failure "Invalid or unsupported method"
+    start = request.method + " " + dest.target + " HTTP/1.1"
+    wire = encode start request.headers request.body dest.authority false false
+    if wire == "":
+        ret failure "Invalid request headers or size"
+    if dest.secure:
+        if system_windows:
+            ret win_https dest request
+        ret mac_https request
+    lib = open_api
+    if lib == 0:
+        ret failure "Socket API unavailable"
+    fd = connect_to lib dest.host dest.port
+    if fd == -1:
+        release_api lib
+        ret failure "DNS lookup or connection failed"
+    response = failure "Could not send request"
+    if write_all lib fd wire:
+        source = socket_reader lib fd
+        response = read_response source (request.method == "HEAD")
+        free_reader source
+    disconnect lib fd
+    release_api lib
+    response
+
+get @url :: String -> Response = send (Request {url = copy url})
+post @url @body :: String, String -> Response =
+    send (Request {method = "POST", url = copy url, body = copy body})
+
+# -- Local server ------------------------------------------------------------
+# A Server owns its socket. Borrow it for each exchange, then close it once.
+trail Server:
+    port :: Int = 0
+    error :: String = ""
+    lib :: Int = 0
+    socket :: Int = -1
+
+listen port :: Int -> Server =
+    if port < 0 || port > 65535:
+        ret Server {error = "Invalid port"}
+    lib = open_api
+    if lib == 0:
+        ret Server {error = "Socket API unavailable"}
+    fd = socket_id (dyn_call (dyn_symbol lib "socket") 2 1 6)
+    if fd == -1:
+        release_api lib
+        ret Server {error = "Could not create socket"}
+    # sockaddr_in. Darwin puts the length before its one-byte family.
+    family = check system_windows:
+        true -> 2;
+        false -> 528
+    address = dyn_alloc 16
+    dyn_write32 address (family + floor (port / 256) * 65536 + port % 256 * 16777216)
+    dyn_write32 (address + 4) 16777343
+    size = dyn_alloc 4
+    dyn_write32 size 16
+    ok = result (dyn_call (dyn_symbol lib "bind") fd address 16) == 0
+    if ok:
+        ok = result (dyn_call (dyn_symbol lib "listen") fd 16) == 0
+    if ok:
+        ok = result (dyn_call (dyn_symbol lib "getsockname") fd address size) == 0
+    actual = dyn_read8 (address + 2) * 256 + dyn_read8 (address + 3)
+    dyn_free size
+    dyn_free address
+    if !ok:
+        disconnect lib fd
+        release_api lib
+        ret Server {error = "Could not listen on 127.0.0.1:" + text port}
+    Server {port = actual, lib = lib, socket = fd}
+
+close server :: Server -> Void =
+    if server.lib != 0:
+        disconnect server.lib server.socket
+        release_api server.lib
+    void
+
+reason_phrase code :: Int -> String = check code:
+    200 -> "OK";
+    201 -> "Created";
+    202 -> "Accepted";
+    204 -> "No Content";
+    301 -> "Moved Permanently";
+    302 -> "Found";
+    304 -> "Not Modified";
+    400 -> "Bad Request";
+    401 -> "Unauthorized";
+    403 -> "Forbidden";
+    404 -> "Not Found";
+    405 -> "Method Not Allowed";
+    413 -> "Content Too Large";
+    500 -> "Internal Server Error";
+    503 -> "Service Unavailable";
+    else -> ""
+
+encode_response @response head_only :: Response, Boolean -> String =
+    status = response.status
+    if status < 200 || status > 599 || response.error != "":
+        ret ""
+    reason = check response.reason:
+        "" -> reason_phrase status;
+        else -> copy response.reason
+    start = "HTTP/1.1 " + text status + " " + reason
+    empty = status == 204 || status == 304
+    encode start response.headers response.body "" empty (empty || head_only)
+
+# A malformed peer gets a 400 without calling application code. Peer errors
+# do not tear down the listener or terminate the next exchange.
+serve_once @server handler :: Server, Function -> Boolean =
+    if server.socket == -1:
+        ret false
+    lib = server.lib
+    flush
+    fd = socket_id (dyn_call (dyn_symbol lib "accept") server.socket 0 0)
+    if fd == -1:
+        ret false
+    if configure lib fd:
+        source = socket_reader lib fd
+        request = read_request source
+        free_reader source
+        head_only = request.method == "HEAD"
+        response = check request.error:
+            "" -> handler request;
+            else -> reply 400 "Bad Request"
+        wire = encode_response response head_only
+        if wire == "":
+            wire = encode_response (reply 500 "Internal Server Error") head_only
+        sent = write_all lib fd wire
+    disconnect lib fd
+    true
+
+serve port handler :: Int, Function -> Void =
+    server = listen port
+    if server.error != "":
+        echo server.error
+    else:
+        loop step in [0..infinite]:
+            if !serve_once server (copy handler):
+                over
+    close server
+
+# System TLS. Keep the platform's normal certificate and hostname checks.
+win_https @dest @req :: Endpoint, Request -> Response =
+    lib = dyn_open "winhttp.dll"
+    if lib == 0:
+        ret failure "WinHTTP unavailable"
+    session = dyn_call (dyn_symbol lib "WinHttpOpen") 0 4 0 0 0
+    close_handle = dyn_symbol lib "WinHttpCloseHandle"
+    answer = failure "HTTPS connection failed"
+    if session != 0:
+        configured = dyn_call (dyn_symbol lib "WinHttpSetTimeouts") session 5000 5000 5000 10000
+        host = dyn_os_string dest.host
+        connection = dyn_call (dyn_symbol lib "WinHttpConnect") session host dest.port 0
+        dyn_free host
+        if connection != 0:
+            method = dyn_os_string req.method
+            path = dyn_os_string dest.target
+            handle = dyn_call (dyn_symbol lib "WinHttpOpenRequest") connection method path 0 0 0 8388608
+            dyn_free path
+            dyn_free method
+            if handle != 0:
+                answer = win_exchange lib handle req
+                closed = dyn_call close_handle handle
+            disconnected = dyn_call close_handle connection
+        finished = dyn_call close_handle session
+    dyn_close lib
+    answer
+
+win_exchange lib handle @req :: Int, Int, Request -> Response =
+    fields = concat [h.name + ": " + h.value + "\r\n" | h in @req.headers]
+    n = utf8_size req.body
+    if n > 0 && req.header "Content-Type" == "":
+        fields = fields + "Content-Type: text/plain; charset=utf-8\r\n"
+    headers = dyn_os_string fields
+    body = dyn_cstr req.body
+    ok = result (dyn_call (dyn_symbol lib "WinHttpSendRequest") handle headers (-1) body n n 0)
+    dyn_free headers
+    if ok != 0:
+        ok = result (dyn_call (dyn_symbol lib "WinHttpReceiveResponse") handle 0)
+    dyn_free body
+    if ok == 0:
+        ret failure "HTTPS transport or certificate verification failed"
+    size = dyn_alloc 4
+    raw = dyn_alloc (2 * max_header + 2)
+    dyn_write32 size (2 * max_header)
+    ok = result (dyn_call (dyn_symbol lib "WinHttpQueryHeaders") handle 22 0 raw size 0)
+    dyn_free size
+    if ok == 0:
+        dyn_free raw
+        ret failure "Could not read HTTPS headers"
+    first = dyn_os_text raw
+    dyn_free raw
+    # WinHTTP has decoded transfer framing. Read status and headers only.
+    source = Reader {data = dyn_cstr first, used = dyn_alloc 8}
+    dyn_write source.used (utf8_size first)
+    meta = read_response source true
+    free_reader source
+    if meta.status == 0:
+        ret meta
+    bytes = dyn_alloc (max_body + 1)
+    count = dyn_alloc 4
+    total = 0
+    read = dyn_symbol lib "WinHttpReadData"
+    loop i in [0..infinite]:
+        ok = result (dyn_call read handle (bytes + total) (max_body + 1 - total) count)
+        got = dyn_read32 count
+        if ok == 0 || got == 0:
+            over
+        total = total + got
+        if total > max_body:
+            ok = 0
+            over
+    content = dyn_utf8 bytes total
+    dyn_free count
+    dyn_free bytes
+    if ok == 0:
+        ret failure "Incomplete or oversized HTTPS body"
+    check content:
+        void -> failure "Invalid UTF-8 response";
+        else -> Response {status = meta.status, reason = copy meta.reason, headers = copy meta.headers, body = content}
+
+# Foundation's synchronous request API runs on the caller's thread. Every
+# call owns its autorelease pool, including calls from background tasks.
+trail ObjC:
+    msg :: Int
+    cls :: Int
+    sel :: Int
+
+objc_name fn @name =
+    c = dyn_cstr name
+    id = dyn_call fn c
+    dyn_free c
+    id
+
+ns @api @s =
+    c = dyn_cstr s
+    value = dyn_call api.msg (objc_name api.cls "NSString") (objc_name api.sel "stringWithUTF8String:") c
+    dyn_free c
+    value
+
+mac_https @request :: Request -> Response =
+    foundation = dyn_open "/System/Library/Frameworks/Foundation.framework/Foundation"
+    lib = dyn_open "/usr/lib/libobjc.A.dylib"
+    if lib == 0 || foundation == 0:
+        dyn_close lib
+        dyn_close foundation
+        ret failure "Foundation unavailable"
+    api = ObjC {msg = dyn_symbol lib "objc_msgSend", cls = dyn_symbol lib "objc_getClass", sel = dyn_symbol lib "sel_registerName"}
+    pool = dyn_call (dyn_symbol lib "objc_autoreleasePoolPush")
+    response = mac_exchange api request
+    dyn_void (dyn_symbol lib "objc_autoreleasePoolPop") pool
+    dyn_close lib
+    dyn_close foundation
+    response
+
+mac_exchange @api @request :: ObjC, Request -> Response =
+    msg = api.msg
+    url = dyn_call msg (objc_name api.cls "NSURL") (objc_name api.sel "URLWithString:") (ns api request.url)
+    if url == 0:
+        ret failure "Invalid HTTPS URL"
+    req = dyn_call msg (objc_name api.cls "NSMutableURLRequest") (objc_name api.sel "requestWithURL:") url
+    dyn_void msg req (objc_name api.sel "setHTTPMethod:") (ns api request.method)
+    dyn_void msg req (objc_name api.sel "setTimeoutInterval:") 10.0
+    set = objc_name api.sel "setValue:forHTTPHeaderField:"
+    loop h in @request.headers:
+        dyn_void msg req set (ns api h.value) (ns api h.name)
+    if utf8_size request.body > 0:
+        if request.header "Content-Type" == "":
+            dyn_void msg req set (ns api "text/plain; charset=utf-8") (ns api "Content-Type")
+        ptr = dyn_cstr request.body
+        data = dyn_call msg (objc_name api.cls "NSData") (objc_name api.sel "dataWithBytes:length:") ptr (utf8_size request.body)
+        dyn_free ptr
+        dyn_void msg req (objc_name api.sel "setHTTPBody:") data
+    slot = dyn_alloc 8
+    received = dyn_call msg (objc_name api.cls "NSURLConnection") (objc_name api.sel "sendSynchronousRequest:returningResponse:error:") req slot 0
+    reply = dyn_read slot
+    dyn_free slot
+    if received == 0 || reply == 0:
+        ret failure "HTTPS transport or certificate verification failed"
+    status = dyn_call msg reply (objc_name api.sel "statusCode")
+    dict = dyn_call msg reply (objc_name api.sel "allHeaderFields")
+    keys = dyn_call msg dict (objc_name api.sel "allKeys")
+    headers = []
+    utf8 = objc_name api.sel "UTF8String"
+    loop i in [0..dyn_call msg keys (objc_name api.sel "count")]:
+        key = dyn_call msg keys (objc_name api.sel "objectAtIndex:") i
+        value = dyn_call msg dict (objc_name api.sel "objectForKey:") key
+        headers = headers ++ [header (dyn_text (dyn_call msg key utf8)) (dyn_text (dyn_call msg value utf8))]
+    n = dyn_call msg received (objc_name api.sel "length")
+    if n > max_body:
+        ret failure "Oversized HTTPS body"
+    if n == 0:
+        ret Response {status = status, headers = headers}
+    content = dyn_utf8 (dyn_call msg received (objc_name api.sel "bytes")) n
+    check content:
+        void -> failure "Invalid UTF-8 response";
+        else -> Response {status = status, headers = headers, body = content}
+
+# Task results cross the thread boundary as owned text. Reframe the
+# decoded body and preserve application headers, status and transport errors.
+pack @response :: Response -> String =
+    if response.error != "":
+        ret "!" + response.error
+    parts = ["HTTP/1.1 " + text response.status + " " + response.reason + "\r\n"]
+    loop h in @response.headers:
+        key = lower h.name
+        if key != "transfer-encoding" && key != "content-length":
+            parts = parts ++ [h.name + ": " + h.value + "\r\n"]
+    concat (parts ++ ["Content-Length: " + text (utf8_size response.body) + "\r\n\r\n", copy response.body])
+
+send_async request :: Request -> Task = async (\_ -> pack (send request))
+get_async @url :: String -> Task = send_async (Request {url = copy url})
+post_async @url @body :: String, String -> Task = send_async (Request {method = "POST", url = copy url, body = copy body})
+
+unpack @outcome :: Result -> Response =
+    if !outcome.ok:
+        ret failure outcome.error
+    if slice outcome.value 0 1 == "!":
+        ret failure (slice outcome.value 1 (len outcome.value))
+    parse_response outcome.value
+
+finish job :: Task -> Response = unpack (await job)
+finish job timeout :: Task, Int -> Response = unpack (await job timeout)

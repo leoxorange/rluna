@@ -1,0 +1,201 @@
+# Controlled views use application state for selection, expansion and
+# scroll position. All geometry stays in logical pixels.
+trail GuiDetails follow Copy:
+    rows :: [[String]] = []
+    ids :: [Int] = []
+    depths :: [Int] = []
+    limit :: Int = 0
+    job :: Int = 0
+
+trail GuiClip follow Copy:
+    active :: Boolean = false
+    x :: Int = 0
+    y :: Int = 0
+    width :: Int = 0
+    height :: Int = 0
+
+gui_intersect @c x y width height :: GuiClip, Int, Int, Int, Int -> GuiClip =
+    if !c.active:
+        ret GuiClip {active = true, x = x, y = y, width = width, height = height}
+    left = max x c.x
+    top = max y c.y
+    GuiClip {active = true, x = left, y = top,
+        width = max 0 (min (x + width) (c.x + c.width) - left),
+        height = max 0 (min (y + height) (c.y + c.height) - top)}
+
+gui_inside @c x y :: GuiClip, Int, Int -> Boolean =
+    !c.active || (x >= c.x && x < c.x + c.width && y >= c.y && y < c.y + c.height)
+
+gui_visible @w :: Widget -> Boolean =
+    if !w.clip.active:
+        ret true
+    c = gui_intersect w.clip w.x w.y w.width w.height
+    c.width > 0 && c.height > 0
+
+gui_limit win @w x y width height =
+    c = gui_intersect w.clip x y width height
+    gui_clip win c.x c.y c.width c.height
+
+scroll_view height offset on_scroll child :: Int, Int, Function, Widget -> Widget =
+    Widget {kind = "scroll", height = height, selected = offset, on_select = on_scroll, children = [child]}
+
+gui_viewport @w x y width height :: Widget, Int, Int, Int, Int -> [Widget] =
+    child = at w.children 0
+    inner = max 0 (width - 12)
+    size = gui_measure child inner
+    limit = max 0 (size.height - height)
+    offset = min limit (max 0 w.selected)
+    placed = [Widget {kind = "scroll", x = x, y = y, width = width, height = height,
+        selected = offset, details = GuiDetails {limit = limit}, on_select = copy w.on_select}]
+    loop item in gui_arrange child size x (y - offset) inner size.height:
+        clip = gui_intersect item.clip x y inner height
+        placed = placed ++ [gui_build item item.x item.y item.width item.height false item.item item.style [] clip]
+    placed
+
+gui_scroll @widgets modal x y delta state =
+    target = -1
+    loop i, w in @widgets:
+        if i > modal && w.kind == "scroll" && gui_inside w.clip x y && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height:
+            target = i
+    loop i, w in @widgets:
+        if i == target:
+            step = gui_pick (delta > 0) (-1) 1 * max 1 (round (abs delta * 40 / 120))
+            offset = min w.details.limit (max 0 (w.selected + step))
+            if offset != w.selected:
+                state = w.on_select state offset
+    state
+
+gui_draw_scroll win @w =
+    if w.details.limit > 0:
+        x = w.x + w.width - 7
+        length = min w.height (max 18 (round (w.height * w.height / (w.height + w.details.limit))))
+        y = w.y + round ((w.height - length) * w.selected / w.details.limit)
+        gui_fill_round_rect win x w.y 5 w.height 3 gui_pressed
+        gui_fill_round_rect win x y 5 length 3 gui_muted
+    void
+
+# Dialogs are top-level overlays. Escape and the close button call
+# on_close. Pointer and keyboard navigation stay inside the top dialog.
+dialog @title width children on_close :: String, Int, [Widget], Function -> Widget =
+    title_row = row 12 [grow 1 (heading title), button "Close" (copy on_close)]
+    Widget {kind = "dialog", width = width, children = [title_row] ++ children, on_click = on_close}
+
+gui_modal @widgets :: [Widget] -> Int =
+    found = -1
+    loop i, w in @widgets:
+        if w.kind == "dialog":
+            found = i
+    found
+
+# The result is consumed on the window thread, never on a pool thread.
+on_task @job on_done :: Task, Function -> Widget =
+    Widget {kind = "task", details = GuiDetails {job = job.id}, on_done = on_done}
+
+gui_complete @widgets state =
+    loop w in @widgets:
+        if w.kind == "task" && w.details.job > 0 && task_status w.details.job == 1:
+            outcome = await (Task {id = w.details.job})
+            state = w.on_done state outcome
+    state
+
+table @headers @rows selected on_choose :: [String], [[String]], Int, Function -> Widget =
+    Widget {kind = "table", options = copy headers, details = GuiDetails {rows = copy rows},
+        selected = selected, on_select = on_choose}
+
+trail TreeNode follow Copy:
+    id :: Int
+    caption :: String
+    expanded :: Boolean = false
+    children :: [TreeNode] = []
+
+gui_nodes @nodes depth :: [TreeNode], Int -> GuiDetails =
+    rows = []
+    ids = []
+    depths = []
+    loop node in @nodes:
+        mark = "  "
+        if len node.children > 0:
+            mark = check node.expanded:
+                true -> "− ";
+                false -> "+ "
+        rows = rows ++ [[mark + node.caption]]
+        ids = ids ++ [node.id]
+        depths = depths ++ [depth]
+        if node.expanded:
+            below = gui_nodes node.children (depth + 1)
+            rows = rows ++ copy below.rows
+            ids = ids ++ copy below.ids
+            depths = depths ++ copy below.depths
+    GuiDetails {rows = rows, ids = ids, depths = depths}
+
+tree @nodes selected on_choose :: [TreeNode], Int, Function -> Widget =
+    Widget {kind = "tree", details = gui_nodes nodes 0, selected = selected, on_select = on_choose}
+
+gui_grid @kind = kind == "table" || kind == "tree"
+gui_row_id @w i =
+    if w.kind == "tree":
+        ret at w.details.ids i
+    i
+
+gui_grid_click @widgets target y state =
+    loop i, w in @widgets:
+        if i == target:
+            index = floor ((y - w.y) / 34) - gui_pick (w.kind == "table") 1 0
+            if index >= 0 && index < len w.details.rows:
+                state = w.on_select state (gui_row_id w index)
+    state
+
+gui_grid_key @widgets target @key state =
+    loop i, w in @widgets:
+        if i == target && len w.details.rows > 0:
+            n = len w.details.rows
+            index = -1
+            loop j in [0..n]:
+                if gui_row_id w j == w.selected:
+                    index = j
+            next = check key:
+                "up" -> max 0 (index - 1);
+                "down" -> min (n - 1) (index + 1);
+                "home" -> 0;
+                "end" -> n - 1;
+                "enter" -> index;
+                else -> -1
+            if next >= 0:
+                state = w.on_select state (gui_row_id w next)
+    state
+
+gui_draw_grid win @w @a =
+    gui_ring win w.x w.y w.width w.height 12 (gui_accent_of w) a.focus
+    gui_fill_round_rect win w.x w.y w.width w.height 12 gui_face
+    header = gui_pick (w.kind == "table") 1 0
+    columns = max 1 (len w.options)
+    size = gui_font_size w
+    top = gui_pick w.clip.active (max w.y w.clip.y) w.y
+    bottom = w.y + w.height
+    if w.clip.active:
+        bottom = min bottom (w.clip.y + w.clip.height)
+    start = floor ((top - w.y) / 34)
+    end = min (len w.details.rows + header) (floor ((bottom - w.y + 33) / 34))
+    loop i in [start..end]:
+        y = w.y + 34 * i
+        row_h = min 34 (bottom - y)
+        selected = i >= header && gui_row_id w (i - header) == w.selected
+        gui_limit win w w.x y w.width row_h
+        if selected || i < header:
+            face = gui_pick selected (gui_mix gui_face (gui_accent_of w) 155) gui_pressed
+            gui_fill_round_rect win (w.x + 2) (y + 1) (w.width - 4) 32 9 face
+        values = check i < header:
+            true -> copy w.options;
+            false -> at w.details.rows (i - header)
+        indent = 0
+        if w.kind == "tree":
+            indent = 18 * at w.details.depths i
+        loop j, cell in @values:
+            if j >= columns:
+                over
+            x = w.x + floor (j * w.width / columns) + 10 + indent
+            right = w.x + floor ((j + 1) * w.width / columns) - 6
+            gui_limit win w x y (max 0 (right - x)) row_h
+            ink = gui_pick selected (gui_accent_of w) (gui_ink_of w)
+            gui_text win x (y + round ((34 - gui_line_height size) / 2)) cell size ink
+    gui_clip_all win

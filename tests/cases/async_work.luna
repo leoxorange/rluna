@@ -1,0 +1,17 @@
+run_job n =
+    task_sleep 12
+    "task-" + text n
+main =
+    jobs = [async (\_ -> run_job i) | i in [0..12]]
+    results = await_all jobs
+    echo [copy r.value | r in @results]
+    echo (await (delay 1)).ok
+    late = await (delay 500) 1
+    echo late.error
+    job = delay 500
+    id = job.id
+    cancel job
+    echo (task_status id)
+    timers = [delay 10000 | i in [0..200]]
+    loop t in timers:
+        cancel t

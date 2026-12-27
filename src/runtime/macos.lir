@@ -28,6 +28,22 @@ extern @libSystem.mmap(i64, i64, i64, i64, i64, i64) -> i64
 extern @libSystem.munmap(i64, i64) -> i64
 extern @libSystem.getrlimit(i64, i64) -> i64
 
+func @rt.dyn_os_string(%s: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.cstr(%s)
+  ret %ptr
+}
+func @rt.dyn_os_text(%address: i64) -> i64 {
+entry:
+  %s = call i64 @rt.dyn_text(%address)
+  ret %s
+}
+func @rt.system_windows() -> i64 {
+entry:
+  %no = iconst 0
+  ret %no
+}
+
 ; the arguments dyld passes to `main`, for @rt.sys_args
 data @rt.argc = { i64 0 }
 data @rt.argv = { i64 0 }
@@ -276,6 +292,7 @@ extern @CoreText.CTFontCreateUIFontForLanguage(i64, f64, i64) -> i64
 extern @CoreText.CTFontGetAscent(i64) -> f64
 extern @CoreText.CTLineCreateWithAttributedString(i64) -> i64
 extern @CoreText.CTLineDraw(i64, i64)
+extern @CoreGraphics.CGContextSetShouldAntialias(i64, i64)
 extern @CoreText.CTLineGetTypographicBounds(i64, i64, i64, i64) -> f64
 extern @libSystem.clock_gettime_nsec_np(i64) -> i64
 
@@ -1568,6 +1585,8 @@ draw:
   %baseline = fsub %top_f, %ascent
   %fx = sitofp %x
   call void @CoreGraphics.CGContextSetTextPosition(%ctx, %fx, %baseline)
+  %antialias = iconst 1
+  call void @CoreGraphics.CGContextSetShouldAntialias(%ctx, %antialias)
   call void @CoreText.CTLineDraw(%line, %ctx)
   call void @CoreFoundation.CFRelease(%ctx)
   jmp release_line
@@ -1655,4 +1674,53 @@ entry:
   %thousand = iconst 1000
   %us = udiv %ns, %thousand
   ret %us
+}
+
+extern @libSystem.os_unfair_lock_lock(i64)
+extern @libSystem.os_unfair_lock_unlock(i64)
+extern @libSystem.pthread_self() -> i64
+extern @libSystem.pthread_get_stackaddr_np(i64) -> i64
+extern @libSystem.pthread_get_stacksize_np(i64) -> i64
+extern @libSystem.usleep(i64) -> i64
+extern @libSystem.dispatch_async_f(i64, i64, i64)
+func @rt.sys_lock(%p: i64) {
+entry:
+  call void @libSystem.os_unfair_lock_lock(%p)
+  ret
+}
+func @rt.sys_unlock(%p: i64) {
+entry:
+  call void @libSystem.os_unfair_lock_unlock(%p)
+  ret
+}
+func @rt.sys_thread_id() -> i64 {
+entry:
+  %id = call i64 @libSystem.pthread_self()
+  ret %id
+}
+func @rt.sys_worker_limit() -> i64 {
+entry:
+  %id = call i64 @libSystem.pthread_self()
+  %top = call i64 @libSystem.pthread_get_stackaddr_np(%id)
+  %size = call i64 @libSystem.pthread_get_stacksize_np(%id)
+  %base = isub %top, %size
+  %guard = iconst 65536
+  %limit = iadd %base, %guard
+  ret %limit
+}
+func @rt.sys_submit(%job: i64) -> i64 {
+entry:
+  %zero = iconst 0
+  %one = iconst 1
+  %queue = call i64 @libSystem.dispatch_get_global_queue(%zero, %zero)
+  %cb = addr @rt.task_worker
+  call void @libSystem.dispatch_async_f(%queue, %job, %cb)
+  ret %one
+}
+func @rt.task_pause(%ms: i64) {
+entry:
+  %factor = iconst 1000
+  %us = imul %ms, %factor
+  %ignored = call i64 @libSystem.usleep(%us)
+  ret
 }

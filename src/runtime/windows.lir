@@ -17,6 +17,12 @@ extern @kernel32.LoadLibraryExW(i64,i64,i64) -> i64
 extern @kernel32.GetProcAddress(i64,i64) -> i64
 extern @kernel32.FreeLibrary(i64) -> i64
 
+func @rt.system_windows() -> i64 {
+entry:
+  %yes = iconst 1
+  ret %yes
+}
+
 ; Only search the executable directory and System32 for bare DLL names.
 func @rt.dyn_open(%path: i64) -> i64 {
 entry:
@@ -319,6 +325,18 @@ done:
 ; A new string with the UTF-8 form of the 0-terminated UTF-16 string at %w.
 ; With a length of -1, WideCharToMultiByte converts the final 0 too and
 ; counts it.
+func @rt.dyn_os_string(%s: i64) -> i64 {
+entry:
+  %count = alloca 8
+  %ptr = call i64 @rt.wide(%s, %count)
+  ret %ptr
+}
+func @rt.dyn_os_text(%address: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.dyn_require(%address)
+  %s = call i64 @rt.str_from_wide(%ptr)
+  ret %s
+}
 func @rt.str_from_wide(%w: i64) -> i64 {
 entry:
   %zero = iconst 0
@@ -1395,6 +1413,7 @@ create:
   %height = isub %zero, %size
   %normal = iconst 400
   %default_charset = iconst 1
+  ; Draw directly at the display DPI, with ClearType for small UI text.
   %cleartype = iconst 5
   %face = addr @rt.w_font
   %font = call i64 @gdi32.CreateFontW(%height, %zero, %zero, %zero, %normal, %zero, %zero, %zero, %default_charset, %zero, %zero, %cleartype, %zero, %face)
@@ -1521,5 +1540,62 @@ set:
   call void @rt.gui_set_scale(%percent)
   ret
 done:
+  ret
+}
+
+; Windows thread pool and synchronization for owned Luna tasks.
+extern @kernel32.AcquireSRWLockExclusive(i64)
+extern @kernel32.ReleaseSRWLockExclusive(i64)
+extern @kernel32.GetCurrentThreadId() -> i64
+extern @kernel32.Sleep(i64)
+func @rt.sys_lock(%p: i64) {
+entry:
+  call void @kernel32.AcquireSRWLockExclusive(%p)
+  ret
+}
+func @rt.sys_unlock(%p: i64) {
+entry:
+  call void @kernel32.ReleaseSRWLockExclusive(%p)
+  ret
+}
+func @rt.sys_thread_id() -> i64 {
+entry:
+  %id = call i64 @kernel32.GetCurrentThreadId()
+  %mask = iconst 4294967295
+  %v = and %id, %mask
+  ret %v
+}
+func @rt.sys_worker_limit() -> i64 {
+entry:
+  %low = alloca 8
+  %high = alloca 8
+  call void @kernel32.GetCurrentThreadStackLimits(%low, %high)
+  %base = load i64 %low, 0
+  %guard = iconst 65536
+  %limit = iadd %base, %guard
+  ret %limit
+}
+func @rt.task_callback(%instance: i64, %job: i64, %work: i64) {
+entry:
+  call void @rt.task_worker(%job)
+  ret
+}
+func @rt.sys_submit(%job: i64) -> i64 {
+entry:
+  %cb = addr @rt.task_callback
+  %zero = iconst 0
+  %work = call i64 @kernel32.CreateThreadpoolWork(%cb, %job, %zero)
+  %ok = icmp ne %work, %zero
+  br %ok, submit, done
+submit:
+  call void @kernel32.SubmitThreadpoolWork(%work)
+  call void @kernel32.CloseThreadpoolWork(%work)
+  jmp done
+done:
+  ret %ok
+}
+func @rt.task_pause(%ms: i64) {
+entry:
+  call void @kernel32.Sleep(%ms)
   ret
 }

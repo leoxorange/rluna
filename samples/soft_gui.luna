@@ -1,0 +1,66 @@
+# A small focus-session planner. Resize the window, tab through the
+# form or switch Motion off to compare the transitions.
+trail Session:
+    task :: String = ""
+    duration :: Int = 1
+    sound :: Int = 0
+    quiet :: Boolean = true
+    motion :: Boolean = true
+    active :: Boolean = false
+
+rename_task s value = Session {task = value, duration = s.duration, sound = s.sound, quiet = s.quiet, motion = s.motion}
+set_time s index = Session {task = copy s.task, duration = index, sound = s.sound, quiet = s.quiet, motion = s.motion}
+set_sound s index = Session {task = copy s.task, duration = s.duration, sound = index, quiet = s.quiet, motion = s.motion}
+quiet_mode s = Session {task = copy s.task, duration = s.duration, sound = s.sound, quiet = !s.quiet, motion = s.motion}
+motion_mode s = Session {task = copy s.task, duration = s.duration, sound = s.sound, quiet = s.quiet, motion = !s.motion, active = s.active}
+start_stop s = Session {task = copy s.task, duration = s.duration, sound = s.sound, quiet = s.quiet, motion = s.motion, active = !s.active}
+
+moon c @s =
+    c.round_rect 0 0 56 56 18 gui_accent
+    c.round_rect 12 12 32 32 16 white
+    c.round_rect 21 6 28 28 14 gui_accent
+    c.round_rect 35 14 6 6 3 white
+
+caption @s = styled (WidgetStyle {size = 14, ink = gui_muted}) (label s)
+separator c @s =
+    c.fill (rgb 207 218 232)
+
+view @s :: Session -> Array =
+    ms = gui_pick s.motion 220 0
+    title = check s.active:
+        true -> "In focus";
+        false -> "Focus session"
+    action = check s.active:
+        true -> "End session";
+        false -> "Start session"
+    times = ["15 minutes", "25 minutes", "45 minutes", "60 minutes"]
+    subtitle = check s.active:
+        true -> at times s.duration + "   /   " + s.task;
+        false -> "Choose a task and set your pace."
+    field = styled (WidgetStyle {placeholder = "What are you working on?", duration = ms}) (input s.task rename_task start_stop)
+    duration = styled (WidgetStyle {duration = ms}) (select times s.duration set_time)
+    choice = WidgetStyle {duration = ms, easing = "ease-in-out"}
+    header = row 18 [
+        flex_item (FlexItem {shrink = 0}) (canvas 56 56 moon),
+        grow 1 (column 2 [styled (WidgetStyle {size = 28}) (heading title), caption subtitle]),
+        flex_item (FlexItem {shrink = 0}) (styled choice (toggle "Motion" s.motion motion_mode))]
+    fields = flex (Flex {gap = 24, wrap = true}) [
+        flex_item (FlexItem {basis = 255, grow = 2}) (column 9 [caption "Task", sized 0 44 field]),
+        flex_item (FlexItem {basis = 170, grow = 1}) (column 9 [caption "Duration", sized 0 44 duration])]
+    sounds = flex (Flex {gap = 28, wrap = true, align = "center"}) [
+        styled choice (radio "Silence" (s.sound == 0) (\s -> set_sound s 0)),
+        styled choice (radio "Light rain" (s.sound == 1) (\s -> set_sound s 1)),
+        styled choice (radio "Ocean" (s.sound == 2) (\s -> set_sound s 2))]
+    form = styled (WidgetStyle {radius = 24}) (flex (Flex {direction = "column", panel = true, padding = 30, gap = 24}) [
+        fields,
+        column 12 [caption "Soundscape", sounds],
+        canvas 0 1 separator,
+        styled choice (checkbox "Mute notifications during focus" s.quiet quiet_mode)])
+    footer = flex (Flex {justify = "end", align = "center", gap = 20}) [
+        sized 112 44 (styled choice (button "Reset" (\s -> Session {motion = s.motion}))),
+        sized 166 44 (styled (WidgetStyle {primary = true, duration = ms}) (button action start_stop))]
+    [flex (Flex {direction = "column", padding = 40, gap = 32, justify = "center"}) [header, form, footer]]
+
+main =
+    last = run "Luna  /  Focus" 720 540 (Session {}) view
+    echo last.task

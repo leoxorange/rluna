@@ -1,0 +1,9 @@
+# Specialized on first use in a module, like a local trail template.
+trail Result<T, E> follow Copy:
+    value :: T? = void
+    error :: E? = void
+    ok = check error:
+        void -> check value:
+            void -> false;
+            else -> true;
+        else -> false

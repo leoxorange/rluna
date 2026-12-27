@@ -1,0 +1,9 @@
+| json
+main =
+    v = json.parse " {\"x\": [true, null, -1.5e+3, \"\\u4f60\\ud83c\\udf19\\n\"]} "
+    echo v.error
+    echo json.stringify v
+    echo (json.get (json.get v "x") 2).value
+    echo json.stringify (json.object [json.field "n" (json.number 8), json.field "s" (json.string "你好")])
+    loop s in ["[1,]", "01", "1e", "1.", "{x:1}", "\"\\ud800\"", "\"\\uDC00\"", "null null", "true!", "\"\\", "\"\\u1", "[false,]"]:
+        echo (json.parse s).ok

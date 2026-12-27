@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+mod packages;
 
 use rluna::codegen::{Cpu, Simd};
 use rluna::diag::SourceFile;
@@ -10,6 +11,7 @@ use rluna::target::{LibraryTarget, Target};
 
 const USAGE: &str = "\
 Usage: lunac <file.luna | file.lir> [options] [-- <program arguments>]
+       lunac pkg init NAME [VERSION] | add DIRECTORY | remove NAME | list | pack NEW_DIRECTORY
 
 Options:
   -o <path>         Write the executable to <path> (default: the input
@@ -213,6 +215,10 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn run() -> Result<ExitCode, String> {
+    if std::env::args().nth(1).as_deref() == Some("pkg") {
+        packages::command(&std::env::args().skip(2).collect::<Vec<_>>())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let Some(opts) = parse_args().map_err(|e| format!("{e}\n\n{USAGE}"))? else {
         return Ok(ExitCode::SUCCESS);
     };
@@ -250,7 +256,16 @@ fn run() -> Result<ExitCode, String> {
     };
     // Linked files are found below the main file's folder.
     let folder = opts.input.parent().unwrap_or(Path::new("")).to_path_buf();
-    let load = move |path: &str| std::fs::read_to_string(folder.join(path)).ok();
+    let deps = packages::dependencies(&folder)?;
+    let load = move |path: &str| {
+        let name = path.split('/').next()?.trim_end_matches(".luna");
+        let local = folder.join(format!("{name}.luna")).exists()
+            || folder.join(name).join(format!("{name}.luna")).exists();
+        if !local && let Some(root) = deps.get(name) {
+            return std::fs::read_to_string(root.join(path)).ok();
+        }
+        std::fs::read_to_string(folder.join(path)).ok()
+    };
     let compile_opts = driver::Options {
         target: opts.target,
         cpu: opts.cpu,

@@ -73,11 +73,16 @@ lunac samples/dynamic/math.luna --shared --target=linux-x64 -o math.so
 | --- | --- |
 | `dyn_alloc bytes` | 按字节分配清零缓冲区，大小必须为正 |
 | `dyn_cstr s` | 分配以零结尾的 UTF-8 副本 |
+| `dyn_os_string s` | 分配以零结尾的系统字符串，Windows 使用 UTF-16，macOS 使用 UTF-8 |
+| `dyn_os_text ptr` | 将以零结尾的系统字符串复制为 Luna 字符串 |
 | `dyn_text ptr` | 从有效的零结尾 UTF-8 地址复制到 Luna 字符串 |
+| `dyn_utf8 ptr bytes` | 从可读地址复制指定字节数，保留内嵌的零字节，UTF-8 编码无效时返回 void |
+| `dyn_read8 ptr` | 读取一个无符号字节，返回 0 到 255 |
+| `dyn_copy_bytes dst src bytes` | 从低地址向高地址逐字节复制，调用方保证源和目标范围有效。若两者重叠，目标起点应在源起点之前 |
 | `dyn_read32 ptr`、`dyn_write32 ptr value` | 读写 4 字节整数，读时符号扩展 |
 | `dyn_read ptr`、`dyn_write ptr value` | 读写 8 字节整数或指针 |
 | `dyn_read_float ptr`、`dyn_write_float ptr value` | 读写 8 字节双精度浮点数 |
-| `dyn_free ptr` | 只释放 `dyn_alloc` 或 `dyn_cstr` 返回的原始地址，每次分配只释放一次 |
+| `dyn_free ptr` | 只释放 `dyn_alloc`、`dyn_os_string` 或 `dyn_cstr` 返回的原始地址，每次分配只释放一次 |
 
 传出参数应按原生接口要求分配足够的空间。偏移量以字节为单位，调用方负责检查范围和对齐。库返回的资源按库自己的规则释放，GPU 显存地址不能作为主机指针读写。
 

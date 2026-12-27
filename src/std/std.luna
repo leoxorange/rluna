@@ -409,6 +409,9 @@ repeat @s n :: String, Int -> String =
 
 # Monotonic microseconds. Subtract readings to measure an interval.
 native clock_us :: Int
+native system_windows :: Boolean
+# The number of UTF-8 bytes. len counts characters.
+native utf8_size @s :: String -> Int
 
 # Low-level, unsafe native ABI. Handles and addresses are machine words.
 # See docs/libraries.md for lifetime, trust, and signature requirements.
@@ -418,7 +421,13 @@ native dyn_close lib :: Int -> Void
 native dyn_alloc bytes :: Int -> Int
 native dyn_free address :: Int -> Void
 native dyn_cstr @s :: String -> Int
+native dyn_os_string @s :: String -> Int
+native dyn_os_text address :: Int -> String
 native dyn_text address :: Int -> String
+# Copy a bounded range, returning void for invalid UTF-8.
+native dyn_utf8 address bytes :: Int, Int -> String?
+native dyn_read8 address :: Int -> Int
+native dyn_copy_bytes dst src bytes :: Int, Int, Int -> Void
 native dyn_read32 address :: Int -> Int
 native dyn_write32 address value :: Int, Int -> Void
 native dyn_read address :: Int -> Int
@@ -475,6 +484,7 @@ native read_all :: String
 
 # Prints `s` as it is, without a newline after it (`echo` adds one).
 native print @s :: String -> Void
+native flush :: Void
 
 # The strings of `parts` joined into one, each copied once.
 native concat @parts :: [String] -> String

@@ -1,0 +1,280 @@
+# Flex containers use their main axis for distribution and their cross
+# axis for alignment. Widths, heights, padding and gap use logical pixels.
+trail Flex follow Copy:
+    direction :: String = "row"
+    gap :: Int = 12
+    padding :: Int = 0
+    justify :: String = "start"
+    align :: String = "stretch"
+    wrap :: Boolean = false
+    panel :: Boolean = false
+
+trail FlexItem follow Copy:
+    grow :: Int = 0
+    shrink :: Int = 1
+    basis :: Int = -1
+    align :: String = ""
+
+flex layout children :: Flex, [Widget] -> Widget =
+    Widget {kind = "flex", layout = layout, children = children}
+
+row gap children :: Int, [Widget] -> Widget =
+    flex (Flex {gap = gap, align = "center"}) children
+
+column gap children :: Int, [Widget] -> Widget =
+    flex (Flex {direction = "column", gap = gap}) children
+
+gui_flow @w :: Widget -> Boolean = w.kind != "keys" && w.kind != "timer" && w.kind != "task" && w.kind != "dialog" && w.x < 0
+
+gui_auto_width @w :: Widget -> Int =
+    if w.width > 0:
+        ret w.width
+    size = gui_font_size w
+    if w.kind == "select":
+        widest = measure w.style.placeholder size
+        loop option in @w.options:
+            widest = max widest (measure option size)
+        ret max 144 (widest + 54)
+    check w.kind:
+        "label" -> measure w.caption size;
+        "input" -> 240;
+        "table" -> 360;
+        "tree" -> 220;
+        "scroll" -> 320;
+        "button" -> max (measure w.caption size + 36) 72;
+        "checkbox" -> 32 + measure w.caption size;
+        "radio" -> 32 + measure w.caption size;
+        "toggle" -> 54 + measure w.caption size;
+        else -> 0
+
+gui_auto_height @w :: Widget -> Int =
+    if w.height > 0:
+        ret w.height
+    line = gui_line_height (gui_font_size w)
+    check w.kind:
+        "label" -> line;
+        "button" -> line + 14;
+        "input" -> line + 14;
+        "table" -> (len w.details.rows + 1) * 34;
+        "tree" -> len w.details.rows * 34;
+        "select" -> line + 14;
+        "checkbox" -> max line 22;
+        "radio" -> max line 22;
+        "toggle" -> max line 26;
+        else -> 0
+
+# A measured subtree. Cache text metrics during layout, including for
+# wrapped lines. An absolutely positioned child consumes no space.
+trail GuiSize follow Copy:
+    width :: Int
+    height :: Int
+    children :: [GuiSize] = []
+
+trail GuiLine follow Copy:
+    first :: Int
+    last :: Int
+    count :: Int
+    length :: Int
+    cross :: Int
+    grow :: Int
+    shrink :: Int
+
+gui_basis @w @size horizontal :: Widget, GuiSize, Boolean -> Int =
+    if w.item.basis >= 0:
+        ret w.item.basis
+    gui_pick horizontal size.width size.height
+
+gui_lines @w @sizes limit :: Widget, [GuiSize], Int -> [GuiLine] =
+    horizontal = w.layout.direction != "column"
+    gap = max 0 w.layout.gap
+    lines = []
+    first = 0
+    n = 0
+    length = 0
+    cross = 0
+    growing = 0
+    shrinking = 0
+    loop i, child in @w.children:
+        if gui_flow child:
+            size = at sizes i
+            basis = gui_basis child size horizontal
+            if w.layout.wrap && limit >= 0 && n > 0 && length + gap + basis > limit:
+                lines = lines ++ [GuiLine {first = first, last = i, count = n, length = length, cross = cross, grow = growing, shrink = shrinking}]
+                first = i
+                n = 0
+                length = 0
+                cross = 0
+                growing = 0
+                shrinking = 0
+            if n > 0:
+                length = length + gap
+            length = length + basis
+            cross = max cross (gui_pick horizontal size.height size.width)
+            growing = growing + max 0 child.item.grow
+            shrinking = shrinking + max 0 child.item.shrink * basis
+            n = n + 1
+    lines ++ [GuiLine {first = first, last = len w.children, count = n, length = length, cross = cross, grow = growing, shrink = shrinking}]
+
+gui_measure @w available :: Widget, Int -> GuiSize =
+    if w.kind != "flex":
+        ret GuiSize {width = gui_auto_width w, height = gui_auto_height w}
+    pad = max 0 w.layout.padding
+    horizontal = w.layout.direction != "column"
+    bound = gui_pick (w.width > 0) w.width available
+    inner = max 0 (bound - 2 * pad)
+    limit = gui_pick horizontal inner (gui_pick (w.height > 0) (max 0 (w.height - 2 * pad)) (-1))
+    sizes = [gui_measure child inner | child in @w.children]
+    main = 0
+    cross = 0
+    loop i, line in gui_lines w sizes limit:
+        main = max main line.length
+        cross = cross + line.cross
+        if i > 0:
+            cross = cross + max 0 w.layout.gap
+    width = gui_pick (w.width > 0) w.width (2 * pad + gui_pick horizontal main cross)
+    height = gui_pick (w.height > 0) w.height (2 * pad + gui_pick horizontal cross main)
+    GuiSize {width = width, height = height, children = sizes}
+
+# Cumulative offsets avoid losing pixels when space doesn't divide evenly.
+gui_justify @mode free i n :: String, Int, Int, Int -> Int =
+    if free <= 0 || n <= 0:
+        ret 0
+    check mode:
+        "center" -> round (free / 2);
+        "end" -> free;
+        "flex-end" -> free;
+        "space-between" -> round (free * i / max 1 (n - 1));
+        "space-around" -> round (free * (2 * i + 1) / (2 * n));
+        "space-evenly" -> round (free * (i + 1) / (n + 1));
+        else -> 0
+
+gui_arrange @w @size x y width height :: Widget, GuiSize, Int, Int, Int, Int -> [Widget] =
+    if w.kind == "scroll":
+        ret gui_viewport w x y width height
+    placed = []
+    if w.kind != "flex" || w.layout.panel:
+        placed = [gui_rebuild w x y width height false w.item w.style []]
+    if w.kind != "flex":
+        ret placed
+    horizontal = w.layout.direction != "column"
+    pad = max 0 w.layout.padding
+    gap = max 0 w.layout.gap
+    span = max 0 (gui_pick horizontal width height - 2 * pad)
+    across = max 0 (gui_pick horizontal height width - 2 * pad)
+    lines = gui_lines w size.children span
+    origin = pad
+    loop line in @lines:
+        cross = gui_pick (len lines == 1) across line.cross
+        free = span - line.length
+        weights = gui_pick (free > 0) line.grow line.shrink
+        growing = free > 0
+        # A high shrink factor can consume more than the item's basis.
+        # Freeze such items at zero and redistribute the remaining deficit
+        # before assigning positions, regardless of their source order.
+        frozen = -1
+        loop pass in [0..line.count]:
+            if free >= 0 || weights <= 0:
+                over
+            deficit = 0 - free
+            total = weights
+            cutoff = frozen
+            loop i in [line.first..line.last]:
+                child = at w.children i
+                factor = child.item.shrink
+                if gui_flow child && (frozen < 0 || factor < frozen) && factor * deficit > total:
+                    basis = gui_basis child (at size.children i) horizontal
+                    free = free + basis
+                    weights = weights - basis * factor
+                    if cutoff < 0 || factor < cutoff:
+                        cutoff = factor
+            if cutoff == frozen:
+                over
+            frozen = cutoff
+        cursor = pad
+        index = 0
+        loop i in [line.first..line.last]:
+            child = at w.children i
+            dims = at size.children i
+            if gui_flow child:
+                basis = gui_basis child dims horizontal
+                weight = gui_pick growing (max 0 child.item.grow) (max 0 child.item.shrink * basis)
+                delta = 0
+                if frozen >= 0 && child.item.shrink >= frozen:
+                    delta = 0 - basis
+                else:
+                    if weights > 0:
+                        delta = max (0 - basis) (round (free * weight / weights))
+                        free = free - delta
+                        weights = weights - weight
+                length = basis + delta
+                extra = gui_pick (line.grow == 0) free 0
+                pos = cursor + gui_justify w.layout.justify extra index line.count
+                align = check child.item.align:
+                    "" -> copy w.layout.align;
+                    else -> copy child.item.align
+                breadth = gui_pick horizontal dims.height dims.width
+                if align == "stretch" && gui_pick horizontal child.height child.width == 0:
+                    breadth = cross
+                offset = origin + gui_justify align (cross - breadth) 0 1
+                cx = x + gui_pick horizontal pos offset
+                cy = y + gui_pick horizontal offset pos
+                cw = gui_pick horizontal length breadth
+                ch = gui_pick horizontal breadth length
+                placed = placed ++ gui_arrange child dims cx cy cw ch
+                cursor = cursor + length + gap
+                index = index + 1
+            else:
+                placed = placed ++ gui_arrange child dims child.x child.y dims.width dims.height
+        origin = origin + cross + gap
+    placed
+
+# The original top-level stack retains its 16px margin and beside/place
+# rules. A sole flex root fills the client area and owns its own padding.
+gui_layout @widgets width height :: [Widget], Int, Int -> [Widget] =
+    count = 0
+    loop w in @widgets:
+        if gui_flow w:
+            count = count + 1
+    placed = []
+    row_x = 16
+    row_y = 16
+    row_h = 0
+    bottom = 6
+    loop w in @widgets:
+        if w.kind == "dialog":
+            jump
+        root = count == 1 && w.kind == "flex" && gui_flow w
+        room = gui_pick root width (max 0 (width - 32))
+        dims = gui_measure w room
+        ww = dims.width
+        wh = dims.height
+        x = w.x
+        y = w.y
+        if gui_flow w:
+            if w.kind == "flex" && w.width <= 0:
+                ww = room
+            if root:
+                x = 0
+                y = 0
+                if w.height <= 0:
+                    wh = height
+            else:
+                if w.beside:
+                    x = row_x
+                    y = row_y + max 0 (round ((row_h - wh) / 2))
+                else:
+                    x = 16
+                    y = bottom + 10
+                    row_y = y
+                    row_h = wh
+                row_x = x + ww + 10
+                bottom = max bottom (y + wh)
+        placed = placed ++ gui_arrange w dims x y ww wh
+    loop w in @widgets:
+        if w.kind == "dialog":
+            panel = flex (Flex {direction = "column", gap = 16, padding = 24, panel = true}) (copy w.children)
+            dw = max 1 (min w.width (width - 32))
+            size = gui_measure panel dw
+            dh = min height size.height
+            placed = placed ++ [copy w] ++ gui_arrange panel size (round ((width - dw) / 2)) (round ((height - dh) / 2)) dw dh
+    placed

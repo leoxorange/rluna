@@ -820,6 +820,45 @@ impl<'a> Checker<'a> {
         if func.ret == Some(Ty::VOID) {
             result = Ty::VOID;
         }
+        if !func.variables.is_empty() {
+            let mut bindings = HashMap::new();
+            for (name, index, depth) in &func.variables {
+                let mut ty = self.instances[id]
+                    .params
+                    .get(*index)
+                    .copied()
+                    .unwrap_or(result);
+                for _ in 0..*depth {
+                    if ty.is_never() {
+                        break;
+                    }
+                    if ty.is_union() || !ty.contains(Kind::Array) {
+                        return Err(err(
+                            func.name_span,
+                            format!(
+                                "expected an array for `{name}` in `{}`, found {ty}",
+                                func.name
+                            ),
+                        ));
+                    }
+                    ty = ty.elem().unwrap();
+                }
+                if ty.is_never() {
+                    continue;
+                }
+                if let Some(prev) = bindings.insert(name, ty)
+                    && prev != ty
+                {
+                    return Err(err(
+                        func.name_span,
+                        format!(
+                            "inconsistent type for `{name}` in `{}`: inferred both {prev} and {ty}",
+                            func.name
+                        ),
+                    ));
+                }
+            }
+        }
         Ok((body, cx.local_tys, result))
     }
 

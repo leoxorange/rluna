@@ -1,0 +1,40 @@
+| http
+
+bad @s = echo ((http.parse_request s).error != "")
+
+main =
+    echo utf8_size "a你🌙"
+    request = http.parse_request "POST /echo?tag=a%20b HTTP/1.1\r\nHost: localhost\r\nX-Test:\t a:b \t\r\nContent-Length: 7\r\n\r\n你🌙"
+    echo request.method
+    echo request.path
+    echo request.query
+    echo request.header "x-TEST"
+    echo request.body
+    response = http.parse_response "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nTransfer-Encoding: Chunked\r\n\r\n3;name=value\r\n你\r\n4\r\n🌙\r\n0\r\nX-A: 1\r\n\r\n"
+    echo response.status
+    echo response.reason
+    echo response.body
+    echo (http.parse_response "HTTP/1.0 200 OK\r\n\r\nclose").body
+    echo (http.parse_response "HTTP/1.1 204 No Content\r\n\r\n").status
+    echo (http.parse_response "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc").status
+    echo (http.parse_response "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabc\r\n0\r\n\r\n").status
+    prefix = "GET / HTTP/1.1\r\nHost: example\r\n"
+    bad "GET / HTTP/1.1\r\n\r\n"
+    bad (prefix + "Host: other\r\n\r\n")
+    bad (prefix + "Content-Length: 2\r\nContent-Length: 3\r\n\r\nabc")
+    bad (prefix + "Content-Length: 999999999999999999999999\r\n\r\n")
+    bad (prefix + "Content-Length: 1\r\n\r\n你")
+    bad (prefix + "X-Header: broken\nline\r\n\r\n")
+    bad (prefix + "Transfer-Encoding: chunked\r\nContent-Length: 0\r\n\r\n")
+    echo (http.get "ftp://localhost/").status
+    echo (http.get "http://localhost:99999/").status
+    echo (http.send (http.Request {url = "http://localhost/", headers = [http.header "X-Test" "a\r\nb"]})).status
+    p = dyn_alloc 4
+    # Invalid overlong, surrogate, truncated and out-of-range sequences.
+    loop bytes in [32960, 8429805, 4026531840, 2156957940]:
+        dyn_write32 p bytes
+        value = dyn_utf8 p 4
+        check value:
+            void -> echo "invalid";
+            else -> echo "unexpected"
+    dyn_free p

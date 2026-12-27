@@ -1,0 +1,73 @@
+trail Choices:
+    name :: String = ""
+    option :: Int = 0
+    sound :: Int = 0
+    motion :: Boolean = true
+    clicks :: Int = 0
+
+change s index =
+    echo index
+    Choices {name = copy s.name, option = index, sound = s.sound, motion = s.motion, clicks = s.clicks}
+pick s index = Choices {name = copy s.name, option = s.option, sound = index, motion = s.motion, clicks = s.clicks}
+view @s :: Choices -> Array = [
+    flex (Flex {direction = "column", gap = 10, padding = 10}) [
+        sized 0 40 (input s.name (\s t -> Choices {name = t, option = s.option, sound = s.sound, motion = s.motion, clicks = s.clicks})),
+        sized 0 40 (select ["A", "B", "C"] s.option change),
+        sized 0 40 (row 10 [
+            sized 100 40 (radio "Rain" (s.sound == 0) (\s -> pick s 0)),
+            sized 100 40 (radio "Ocean" (s.sound == 1) (\s -> pick s 1))]),
+        sized 0 40 (toggle "Motion" s.motion (\s -> Choices {name = copy s.name, option = s.option, sound = s.sound, motion = !s.motion, clicks = s.clicks})),
+        sized 0 40 (button "Start" (\s -> Choices {name = copy s.name, option = s.option, sound = s.sound, motion = s.motion, clicks = s.clicks + 1}))]]
+
+click win x y =
+    gui_post win 2 x y 1
+    gui_post win 3 x y 1
+
+key win code = gui_post win 6 code 0 0
+
+main =
+    w = open_window "window_soft" 360 320
+    win = w.id
+    c = canvas_of w
+    c.fill white
+    gui_clip win 20 20 40 40
+    c.round_rect 12 12 40 40 15 black
+    gui_clip_all win
+    echo (gui_pixel win 19 30 == white)
+    partial = [1 | x in [35..52], y in [35..52], gui_pixel win x y != white, gui_pixel win x y != black]
+    echo (len partial > 0)
+    click win 30 30
+    gui_post win 8 97 0 0
+    gui_post win 8 98 0 0
+    key win 37
+    gui_post win 8 20320 0 0
+    key win 46
+    # Open and commit by keyboard, then cancel another edit.
+    key win 9
+    key win 13
+    key win 40
+    key win 13
+    key win 32
+    key win 40
+    key win 27
+    click win 130 125
+    key win 9
+    key win 32
+    # The popup's third option overlaps the button.
+    click win 20 75
+    click win 30 215
+    # An outside click dismisses without activating the button.
+    click win 20 75
+    click win 20 235
+    key win 16
+    key win 9
+    gui_post win 7 16 0 0
+    key win 36
+    gui_post win 8 90 0 0
+    gui_post win 1 0 0 0
+    s = run_in w (Choices {}) view 0
+    echo s.name
+    echo s.option
+    echo s.sound
+    echo s.motion
+    echo s.clicks

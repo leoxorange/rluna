@@ -5,13 +5,13 @@ const fs = require('node:fs');
 // A source checkout uses the compiler's files directly. The VSIX ships a copy.
 const source = path.resolve(__dirname, '../../src/std');
 const std = vscode.Uri.file(fs.existsSync(source) ? source : path.join(__dirname, 'std'));
-const library = ['std.luna', 'stdd.luna', 'gui.luna'];
+const library = ['std.luna', 'stdd.luna', 'gui.luna', 'gui_flex.luna', 'gui_style.luna', 'gui_views.luna', 'tasks.luna'];
 const mathExports = new Set(['sqrt', 'abs', 'min', 'max', 'floor', 'round']);
 
 const identifier = /[A-Za-z_]\w*/g;
 // Match the same header shapes as Parser::at_def_start, including borrowed
 // parameters and array patterns. A comparison (==) never starts a definition.
-const header = /^(\s*)(native\s+)?([A-Za-z_]\w*)((?:\s+@?[A-Za-z_]\w*|\s*\([\w:\s]+\)|\s*\[\s*\])*)\s*(?:::|=(?!=))/;
+const header = /^(\s*)(native\s+)?([A-Za-z_]\w*)(<[\w,\s]+>)?((?:\s+@?[A-Za-z_]\w*|\s*\([\w:\s]+\)|\s*\[\s*\])*)\s*(?:::|=(?!=))/;
 const cache = new WeakMap();
 
 function location(document, line, start, name) {
@@ -64,14 +64,14 @@ function indexDocument(document) {
     }
     const match = header.exec(text);
     if (match) {
-      const [, indent, native, name, params] = match;
+      const [, indent, native, name, types, params] = match;
       const start = indent.length + (native?.length ?? 0);
       const target = location(document, line, start, name);
       if (!indent || native || (trail && params)) {
         scope = { trail, indent: start, bindings: [] };
         index.definitions.push({ name, trail: native ? undefined : trail, target });
         for (const param of params.matchAll(identifier)) {
-          const column = start + name.length + param.index;
+          const column = start + name.length + (types?.length ?? 0) + param.index;
           scope.bindings.push({ name: param[0], target: location(document, line, column, param[0]) });
         }
       } else if (scope && !params && start > scope.indent) {
@@ -127,8 +127,9 @@ async function linked(document, { module, name }, token) {
     if (parent.path === folder.path) break;
     folder = parent;
   }
-  if (module !== 'math' || token.isCancellationRequested) return [];
-  const index = await open(vscode.Uri.joinPath(std, mathExports.has(name) ? 'std.luna' : 'math.luna'));
+  if (!['math', 'http', 'fs', 'path', 'json'].includes(module) || token.isCancellationRequested) return [];
+  const file = module === 'math' && mathExports.has(name) ? 'std.luna' : module + '.luna';
+  const index = await open(vscode.Uri.joinPath(std, file));
   return index ? definitions(index, name) : [];
 }
 

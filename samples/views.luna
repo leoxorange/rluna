@@ -1,0 +1,26 @@
+trail Browser:
+    node :: Int = 1
+    selected :: Int = 0
+    offset :: Int = 0
+    expanded :: Boolean = true
+    details :: Boolean = false
+
+select_node s id = Browser {node = id, selected = s.selected, offset = s.offset, expanded = (id == 1) != s.expanded}
+select_row s i = Browser {node = s.node, selected = i, offset = s.offset, expanded = s.expanded}
+scroll_rows s y = Browser {node = s.node, selected = s.selected, offset = y, expanded = s.expanded}
+toggle_details s = Browser {node = s.node, selected = s.selected, offset = s.offset, expanded = s.expanded, details = !s.details}
+
+view @s :: Browser -> Array =
+    nodes = [TreeNode {id = 1, caption = "Workspace", expanded = s.expanded, children = [
+        TreeNode {id = 2, caption = "Documents"}, TreeNode {id = 3, caption = "Reports"}]}]
+    rows = [["Report " + text i, text (i * 7) + " KB"] | i in [1..31]]
+    files = table ["Name", "Size"] rows s.selected select_row
+    root = flex (Flex {direction = "column", padding = 32, gap = 22}) [
+        heading "Workspace",
+        row 18 [sized 176 238 (tree nodes s.node select_node), grow 1 (scroll_view 238 s.offset scroll_rows files)],
+        row 20 [grow 1 (label ("Report " + text (s.selected + 1))), styled (WidgetStyle {primary = true}) (button "Details" toggle_details)]]
+    if s.details:
+        ret [root, dialog "Report details" 360 [label ("Size   " + text ((s.selected + 1) * 7) + " KB")] toggle_details]
+    [root]
+
+main = run "Luna views" 680 426 (Browser {}) view

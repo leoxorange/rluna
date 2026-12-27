@@ -794,6 +794,10 @@ main =
 
 ## 第 4 章 標準函式庫
 
+用 `| http` 匯入 [HTTP 函式庫](docs/http.md)，傳送和解析 HTTP 訊息，或在本機啟動伺服器。用戶端支援 HTTP、HTTPS、同步與非同步呼叫和 UTF-8 文字。可以先執行[本機伺服器](samples/http_server.luna)，再用[桌面用戶端](samples/http_client.luna)傳送中文訊息。
+
+[應用程式開發指南](docs/development.md)介紹非同步工作、`Result`、泛型、`| json`、`| fs`、`| path` 及離線套件管理。執行[進階控制項範例](samples/views.luna)可以體驗樹狀檢視、可捲動表格和模態對話框。
+
 用 `| math` 匯入隨編譯器提供的[數學函式庫](docs/math.md)，可使用三角函式、次方、對數、內插和三維向量。例如 `math.length (math.vec3 3 4 0)` 會傳回 `5.0`。專案中的 `math.luna` 或 `math/math.luna` 優先。
 
 這些函式是用 luna 本身寫的（`src/std/std.luna`），會跟每個程式一起編譯；只有程式用到的函式才會進入可執行檔。如果程式定義了同名的函式，就會改用它自己的定義。
@@ -915,6 +919,8 @@ main =
 `read_line`、`read_all`、`print`、`args`、`read_file`、`write_file` 和 `exit` 要接觸程式之外的東西，所以由執行環境提供：`src/std/std.luna` 在它們前面寫上 `native`，只宣告簽名，沒有函式本體（`native read_line :: String?`）。`concat parts` 也是這樣，它把一個字串陣列串接成一個字串，每個字串只複製一次。只有標準函式庫可以宣告 native 函式。`lines`、`to_int` 和 `to_float` 和函式庫裡的其他函式一樣，是用 luna 寫的。
 
 ### 視窗
+
+執行 `lunac samples/soft_gui.luna -r` 即可體驗[新擬態控制項範例](samples/soft_gui.luna)。用 `row`、`column` 和 `flex` 巢狀排列控制項，`grow` 分配剩餘空間，`styled` 設定圓角、字型大小和動畫。範例中的 Motion 開關可以即時關閉或恢復過渡動畫。詳見 [GUI 文件](docs/gui.md)和[介面預覽](docs/soft-gui.png)。
 
 程式可以開啟視窗、在裡面繪圖，並回應滑鼠和鍵盤，用的是 `src/std/gui.luna` 裡的函式（見 `docs/gui.md`）。每個像素都由 Luna 自己繪製，所以程式在每個系統上看起來都一樣：在 macOS 上，視窗是一個 AppKit 視窗，它的像素透過 Metal 顯示到螢幕上；在 Windows 上，它是一個 Win32 視窗。
 ```

@@ -1,0 +1,87 @@
+# Lexical operations return slash-separated paths on both hosts.
+slashes @s :: String -> String =
+    parts = []
+    loop c in @s:
+        if c == "\\":
+            parts = parts ++ ["/"]
+        else:
+            parts = parts ++ [copy c]
+    concat parts
+
+root @s :: String -> String =
+    if slice s 0 2 == "//":
+        ret "//"
+    if slice s 0 1 == "/":
+        ret "/"
+    if slice s 1 3 == ":/":
+        ret slice s 0 3
+    ""
+
+absolute @s :: String -> Boolean = root (slashes s) != ""
+
+normalize @s :: String -> String =
+    raw = slashes s
+    prefix = root raw
+    protected = gui_pick (prefix == "//") 2 0
+    parts = []
+    loop part in split (slice raw (len prefix) (len raw)) "/":
+        if part == "" || part == ".":
+            jump
+        if part == "..":
+            n = len parts
+            if n > protected && at parts (n - 1) != "..":
+                parts = take (n - 1) parts
+                jump
+            if prefix != "":
+                jump
+        parts = parts ++ [part]
+    out = copy prefix
+    loop i, part in parts:
+        if i > 0:
+            out = out + "/"
+        out = out + part
+    if out == "":
+        ret "."
+    out
+
+join @base @child :: String, String -> String =
+    if base == "" || absolute child:
+        ret normalize child
+    separator = check slice (slashes base) (len base - 1) (len base):
+        "/" -> "";
+        else -> "/"
+    normalize (base + separator + child)
+
+last_at @s @sep =
+    pos = -1
+    loop i, c in @s:
+        if c == sep:
+            pos = i
+    pos
+
+name @s :: String -> String =
+    p = normalize s
+    slice p (last_at p "/" + 1) (len p)
+
+parent @s :: String -> String =
+    p = normalize s
+    if root p == "//" && len (split (slice p 2 (len p)) "/") <= 2:
+        ret p
+    slash = last_at p "/"
+    if slash < 0:
+        ret "."
+    slice p 0 (max slash (len (root p)))
+
+extension @s :: String -> String =
+    file = name s
+    dot = last_at file "."
+    if dot <= 0:
+        ret ""
+    slice file (dot + 1) (len file)
+
+stem @s :: String -> String =
+    file = name s
+    dot = last_at file "."
+    if dot <= 0:
+        ret file
+    slice file 0 dot

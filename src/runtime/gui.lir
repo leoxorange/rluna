@@ -886,7 +886,63 @@ done:
   ret
 }
 
-; A filled rectangle whose corners are rounded with radius r.
+; Blend a partially covered physical pixel, respecting the canvas clip.
+; Red and blue are independent 16-bit lanes for the 8-bit weights.
+func @rt.gui_edge_pixel(%win: i64, %x: i64, %y: i64, %color: i64, %alpha: i64) {
+entry:
+  %left = load i64 %win, 24
+  %top = load i64 %win, 32
+  %right = load i64 %win, 40
+  %bottom = load i64 %win, 48
+  %l = icmp slt %x, %left
+  %t = icmp slt %y, %top
+  %r = icmp sge %x, %right
+  %b = icmp sge %y, %bottom
+  %lt = or %l, %t
+  %rb = or %r, %b
+  %out = or %lt, %rb
+  br %out, done, blend
+blend:
+  %pixels = load i64 %win, 0
+  %width = load i64 %win, 8
+  %row = imul %width, %y
+  %index = iadd %row, %x
+  %two = iconst 2
+  %offset = shl %index, %two
+  %p = iadd %pixels, %offset
+  %blue = load u8 %p, 0
+  %green = load u8 %p, 1
+  %red = load u8 %p, 2
+  %full = iconst 256
+  %inv = isub %full, %alpha
+  %sixteen = iconst 16
+  %eight = iconst 8
+  %mask = iconst 16711935
+  %byte = iconst 255
+  %high = shl %red, %sixteen
+  %old = or %high, %blue
+  %new = and %color, %mask
+  %a = imul %old, %inv
+  %c = imul %new, %alpha
+  %sum = iadd %a, %c
+  %pair = shr %sum, %eight
+  %new_high = shr %pair, %sixteen
+  %shift = shr %color, %eight
+  %g = and %shift, %byte
+  %ga = imul %green, %inv
+  %gb = imul %g, %alpha
+  %gsum = iadd %ga, %gb
+  %new_g = shr %gsum, %eight
+  store u8 %p, 0, %pair
+  store u8 %p, 1, %new_g
+  store u8 %p, 2, %new_high
+  ret
+done:
+  ret
+}
+
+; Keep the fast solid spans. Only the one-pixel band around the circular
+; boundary needs coverage blending. Distances are in half pixels.
 func @rt.gui_fill_round_rect(%win: i64, %lx: i64, %ly: i64, %lw: i64, %lh: i64, %lr: i64, %color: i64) {
 entry:
   %x = call i64 @rt.gui_up(%lx)
@@ -913,7 +969,12 @@ start:
   %middle_y = iadd %y, %r
   %middle_h = isub %h, %r2
   call void @rt.gui_fill_phys(%win, %x, %middle_y, %w, %middle_h, %color)
-  %rr4 = imul %r2, %r2
+  %inner = isub %r2, %one
+  %outer = iadd %r2, %one
+  %inner_sq = imul %inner, %inner
+  %outer_sq = imul %outer, %outer
+  %band = isub %outer_sq, %inner_sq
+  %scale = iconst 256
   %bottom = iadd %y, %h
   %last = isub %bottom, %one
   jmp corner_row(%zero)
@@ -927,7 +988,7 @@ fill:
   %d_raw = isub %r2, %i2
   %d = isub %d_raw, %one
   %d2 = imul %d, %d
-  %inside = isub %rr4, %d2
+  %inside = isub %inner_sq, %d2
   %s = call i64 @rt.isqrt(%inside)
   %s1 = iadd %s, %one
   %reach = sar %s1, %one
@@ -939,6 +1000,29 @@ fill:
   call void @rt.gui_fill_phys(%win, %row_x, %top_y, %row_w, %one, %color)
   %bottom_y = isub %last, %i
   call void @rt.gui_fill_phys(%win, %row_x, %bottom_y, %row_w, %one, %color)
+  jmp edge(%reach)
+edge(%j: i64):
+  %j2 = imul %j, %two
+  %dx = iadd %j2, %one
+  %dx2 = imul %dx, %dx
+  %dist = iadd %dx2, %d2
+  %partial = icmp slt %dist, %outer_sq
+  br %partial, shade, advance
+shade:
+  %covered = isub %outer_sq, %dist
+  %scaled = imul %covered, %scale
+  %alpha = sdiv %scaled, %band
+  %gap = isub %r, %j
+  %gap1 = isub %gap, %one
+  %xl = iadd %x, %gap1
+  %xr = isub %right, %gap
+  call void @rt.gui_edge_pixel(%win, %xl, %top_y, %color, %alpha)
+  call void @rt.gui_edge_pixel(%win, %xr, %top_y, %color, %alpha)
+  call void @rt.gui_edge_pixel(%win, %xl, %bottom_y, %color, %alpha)
+  call void @rt.gui_edge_pixel(%win, %xr, %bottom_y, %color, %alpha)
+  %more_x = iadd %j, %one
+  jmp edge(%more_x)
+advance:
   %next = iadd %i, %one
   jmp corner_row(%next)
 done:

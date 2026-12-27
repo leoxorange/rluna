@@ -186,6 +186,18 @@ fn cases() {
 fn compile_errors() {
     let cases = [
         (
+            "same<T> a b :: T, T -> T = a\nmain = echo same 1 \"x\"",
+            "inconsistent type for `T`",
+        ),
+        (
+            "wrong<T> x :: T -> [T] = x\nmain = echo wrong 1",
+            "expected an array",
+        ),
+        (
+            "trail Box<T>:\n    value :: T\nmain = echo Box<Int,String> {value = 1}",
+            "expected 1 type arguments",
+        ),
+        (
             "sum a b :: numeric, numeric -> numeric = a + b\nmain = sum \"hello\" 5",
             "argument 1 of `sum` must be Numeric",
         ),

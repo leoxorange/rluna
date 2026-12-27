@@ -100,6 +100,10 @@ pub const STD: &[(&str, &str)] = &[
     ("std.luna", include_str!("std/std.luna")),
     ("stdd.luna", include_str!("std/stdd.luna")),
     ("gui.luna", include_str!("std/gui.luna")),
+    ("gui_flex.luna", include_str!("std/gui_flex.luna")),
+    ("gui_style.luna", include_str!("std/gui_style.luna")),
+    ("gui_views.luna", include_str!("std/gui_views.luna")),
+    ("tasks.luna", include_str!("std/tasks.luna")),
 ];
 
 /// Reads the files a program links: given a path below the main file's
@@ -129,7 +133,7 @@ impl File {
     /// What its definitions are called globally: the main file's by their
     /// own names, the others' after their file (`entity/try.pred`).
     fn global(&self, index: usize, name: &str) -> String {
-        if index == 0 {
+        if index == 0 || name.starts_with(crate::generics::SHARED_RESULT) {
             name.to_string()
         } else {
             format!("{}.{name}", self.path.trim_end_matches(".luna"))
@@ -249,14 +253,27 @@ fn frontend_project(
                     found.push(add(&mut files, path.clone(), SourceFile::new(shown, text))?);
                 }
             }
-            // Keep both project spellings (math.luna and math/math.luna)
+            // Keep both project spellings (e.g. math.luna and math/math.luna)
             // ahead of the built-in module. Reuse the ordinary file entry
             // so every importer sees the same types, aliases and overloads.
-            if found.is_empty() && joined == "math" {
-                let source = SourceFile::new("std/math.luna", include_str!("std/math.luna"));
-                let j = add(&mut files, candidates[0].clone(), source)?;
-                files[j].reexports = &["sqrt", "abs", "min", "max", "floor", "round"];
-                found.push(j);
+            if found.is_empty() {
+                let bundled: Option<(&str, &'static [&str])> = match joined.as_str() {
+                    "math" => Some((
+                        include_str!("std/math.luna"),
+                        &["sqrt", "abs", "min", "max", "floor", "round"],
+                    )),
+                    "http" => Some((include_str!("std/http.luna"), &[])),
+                    "json" => Some((include_str!("std/json.luna"), &[])),
+                    "fs" => Some((include_str!("std/fs.luna"), &[])),
+                    "path" => Some((include_str!("std/path.luna"), &[])),
+                    _ => None,
+                };
+                if let Some((text, reexports)) = bundled {
+                    let source = SourceFile::new(format!("std/{joined}.luna"), text);
+                    let j = add(&mut files, candidates[0].clone(), source)?;
+                    files[j].reexports = reexports;
+                    found.push(j);
+                }
             }
             let error = |files: &[File], msg: String| {
                 let all = files.iter().map(|f| (f.base, &f.source)).collect();
@@ -367,6 +384,7 @@ fn frontend_project(
         trails: Vec::new(),
         defs: Vec::new(),
     };
+    let mut shared_results = HashSet::new();
     for (index, file) in files.iter().enumerate() {
         for def in &file.program.defs {
             let mut def = def.clone();
@@ -375,6 +393,11 @@ fn frontend_project(
             program.defs.push(def);
         }
         for trail in &file.program.trails {
+            if trail.name.starts_with(crate::generics::SHARED_RESULT)
+                && !shared_results.insert(&trail.name)
+            {
+                continue;
+            }
             let mut trail = trail.clone();
             trail.name = file.global(index, &trail.name);
             trail.file = index;
@@ -617,6 +640,7 @@ fn intrinsics(library: &mut ast::Program) {
                 },
             );
             library.defs.push(ast::Def {
+                variables: Vec::new(),
                 name: m.name.clone(),
                 name_span: m.span,
                 params,
@@ -648,6 +672,7 @@ pub fn runtime_module(target: Target) -> Module {
     };
     let mut module = parse("core.lir", RUNTIME_CORE_LIR);
     module.extend(parse("gui.lir", RUNTIME_GUI_LIR));
+    module.extend(parse("tasks.lir", include_str!("runtime/tasks.lir")));
     module.extend(parse(target.name(), target.runtime_os_lir()));
     module
 }
@@ -658,9 +683,37 @@ pub fn backend(
     opts: &Options,
     artifacts: &mut Artifacts,
 ) -> Result<(), CompileError> {
-    // Verify everything, including runtime functions this program does not
-    // use, so a broken runtime is caught by every compile, not just by the
-    // programs that happen to need the broken part.
+    let spawns_workers = module.funcs.iter().any(|f| {
+        f.name != "rt.task_defer" && f.blocks.iter().flat_map(|b| &b.insts).any(|i| {
+            matches!(&i.op, lir::Op::Call(name, _) if name == "rt.task_spawn" || name == "rt.task_defer")
+        })
+    });
+    if spawns_workers {
+        // Leave single-threaded programs on the original allocator and
+        // static buffers. A worker has its own formatting and file scratch.
+        for f in &mut module.funcs {
+            if f.name.starts_with("rt.task_") || matches!(f.name.as_str(), "rt.free" | "rt.alloc") {
+                continue;
+            }
+            for inst in f.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+                match &mut inst.op {
+                    lir::Op::Call(name, _) if name == "rt.alloc" || name == "rt.free" => {
+                        *name = name.replacen("rt.", "rt.task_", 1);
+                    }
+                    lir::Op::Addr(name)
+                        if matches!(
+                            name.as_str(),
+                            "rt.stack_limit" | "rt.outbuf" | "rt.capture" | "rt.filebuf"
+                        ) =>
+                    {
+                        inst.op = lir::Op::Call(name.replacen("rt.", "rt.task_", 1), vec![]);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    // Also verify the runtime functions this particular program never calls.
     lir::verify::verify_module(&module).map_err(|e| CompileError {
         message: format!("internal error: invalid IR: {e}"),
     })?;

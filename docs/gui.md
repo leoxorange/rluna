@@ -8,8 +8,12 @@ macOS (an AppKit window, whose pixels Metal puts on the screen, with
 letters from CoreText) and on Windows (a Win32 window, with letters from
 GDI).
 
-Everything here is in the standard library (`src/std/gui.luna`), so a
-program uses it without linking anything.
+The compiler includes `gui.luna`, `gui_flex.luna` and `gui_style.luna` from
+`src/std`. Run `lunac samples/soft_gui.luna -r` to try the
+[interactive form](../samples/soft_gui.luna). Resize it, open the duration
+menu and switch Motion off to compare the transitions.
+
+![Luna form at 125% display scale with the duration menu open](soft-gui.png)
 
 ## A first window
 
@@ -53,7 +57,8 @@ button).
 
 ## Widgets
 
-They go below each other, 10 pixels apart, from the top left corner.
+A flat list stacks widgets 10 pixels apart with a 16-pixel margin.
+Use `flex`, `row` or `column` for nested layouts.
 
 | widget | what it is | its listener gets |
 |---|---|---|
@@ -63,6 +68,9 @@ They go below each other, 10 pixels apart, from the top left corner.
 | `input value on_text` | a box to type a line in, showing `value` | `(state, text)`, after every change |
 | `input value on_text on_enter` | the same, Enter calls `on_enter` | `(state)` |
 | `checkbox s checked on_click` | a box, ticked when `checked` | `(state)` |
+| `radio s checked on_click` | a single choice in a group | `(state)` |
+| `toggle s checked on_click` | a two-position switch | `(state)` |
+| `select options index on_select` | a dropdown of strings | `(state, index)`, zero-based |
 | `canvas width height paint` | a place to draw: `paint` gets `(canvas, @state)` | |
 | `canvas width height paint on_mouse` | one that listens to the mouse too | `(state, kind, x, y)`: kind is "down", "move" or "up" |
 | `on_key listener` | not shown: gets every key that goes down | `(state, key)` |
@@ -89,8 +97,86 @@ To put a widget elsewhere:
 - `place x y w` puts it at `x`, `y`;
 - `sized width height w` gives it a size of its own.
 
-The keyboard works too: Tab goes from widget to widget, Enter or Space
-clicks the button or the checkbox that has the focus.
+Tab and Shift+Tab move focus. Enter or Space activates buttons and
+choices. An input accepts a click to position its caret, Left, Right,
+Home, End, Backspace and Delete. Long text scrolls to keep the caret in view.
+
+Radio buttons share a value in the application state. Each button tests
+that value and assigns its own index when clicked. A dropdown can bind
+to the same value.
+
+```
+view @choice :: Int -> Array = [
+    column 18 [
+        row 20 [
+            radio "Light" (choice == 0) (\s -> 0),
+            radio "Dark" (choice == 1) (\s -> 1)],
+        select ["Light", "Dark"] choice (\s i -> i)]]
+
+main = run "Theme" 360 180 0 view
+```
+
+Open a select with a click, Enter, Space or an arrow key. Move the
+highlight with the pointer, wheel, arrows, Home, End, Page Up or Page
+Down. Click an option or press Enter or Space to commit. Escape, Tab or a
+click outside dismisses the menu. An empty list stays closed. An invalid
+index displays the placeholder.
+
+## Flex layout
+
+A single flex root fills the window unless explicitly sized. A container
+can also appear in a flat list, where it takes the available width.
+`row gap children` centers items vertically. `column gap children`
+stretches them horizontally. For more control, use `flex settings children`.
+
+```
+view @s :: String -> Array = [
+    flex (Flex {direction = "column", padding = 24, gap = 18}) [
+        heading "Search",
+        flex (Flex {gap = 14, align = "center", wrap = true}) [
+            grow 1 (input s (\s t -> t)),
+            flex_item (FlexItem {shrink = 0}) (button "Clear" (\s -> ""))]]]
+
+main = run "Search" 440 210 "" view
+```
+
+| `Flex` field | Default | Behavior |
+|---|---|---|
+| `direction` | `"row"` | `"row"` distributes width, `"column"` distributes height |
+| `padding`, `gap` | 0, 12 | Inner margin and spacing in logical pixels |
+| `justify` | `"start"` | Main axis placement with `"start"`, `"center"`, `"end"`, `"space-between"`, `"space-around"` or `"space-evenly"` |
+| `align` | `"stretch"` | Cross axis placement with `"start"`, `"center"`, `"end"` or `"stretch"` |
+| `wrap` | `false` | Break into lines before distributing free space |
+| `panel` | `false` | Paint a raised background behind the children |
+
+`flex_item (FlexItem {grow = 1, shrink = 1, basis = 120, align = "end"}) w`
+sets an item's main-axis starting size and cross-axis alignment. By
+default the basis comes from the widget, alignment comes from the parent,
+and grow and shrink are 0 and 1. Free space is shared by grow weight.
+Shortages are shared by shrink weight times basis. `grow 1 w` sets
+just the growth weight. In `sized width height w`, zero leaves that
+dimension automatic. A fixed cross size bypasses stretch. Timers, key
+listeners and `place` children consume no space. Coordinates passed to
+`place` are window-relative.
+
+## Style and motion
+
+Use `styled settings widget` to customize a control. For example,
+`styled (WidgetStyle {primary = true, radius = 14, duration = 220, easing = "ease-in-out"}) (button "Save" save)`
+creates an accent button. `WidgetStyle` also accepts `size` for the font,
+`ink` for text, `accent` for the highlight color and `placeholder` for
+empty inputs and selects. Colors are integers from `rgb`.
+
+Hover, press, focus and checked state transition over 160 ms by default.
+Easing accepts `"linear"`, `"ease-out"` (default) and `"ease-in-out"`.
+Pass a final duration in milliseconds to `run` or `run_in` to set the
+window default. A widget duration of -1 inherits it, and 0 switches that
+widget immediately. A window duration of 0 disables every transition.
+Animation frames reuse the layout and stop when the transition finishes.
+Animation frames do not trigger `every` callbacks.
+
+Focus and transitions follow widget positions in the flattened view.
+Keep the order stable when replacing widgets of the same kind.
 
 **Ending the program.** Closing the window ends `run`. So does a view that
 gives no widgets, which is how a listener can end it:
@@ -195,13 +281,44 @@ main =
   `clock_us` in microseconds for shorter intervals, including in console
   programs. Subtract two readings of the same clock to get elapsed time.
 
+## Tables, trees, scrolling and dialogs
+
+Run [views.luna](../samples/views.luna) to explore a file browser with a
+tree, a scrollable table and a modal details panel. The state owns the
+selection, expansion flags, scroll position and dialog visibility.
+
+- `table headers rows selected on_choose` takes string column titles,
+  an array of string rows and a zero-based selected row. Use -1 for none.
+  The listener receives the state and the row index.
+- `tree nodes selected on_choose` takes a list of `TreeNode` values.
+  Each has an integer `id`, a `caption`, `expanded` and `children`.
+  Selection and callbacks use the node id. The listener decides when to
+  toggle expansion. Both controls support Up, Down, Home, End and Enter.
+- `scroll_view height offset on_scroll child` clips one child. Wrap a
+  column to scroll multiple widgets. The wheel updates the vertical
+  pixel offset through `on_scroll state offset`.
+- Append `dialog title width children on_close` after the main widget
+  in the top-level array. Tab and pointer events stay in the top dialog.
+  Escape or Close calls `on_close state`. Omit the dialog to dismiss it.
+
+## Background work
+
+Start a task in an event handler. Add `on_task job on_done` to the view
+while the job is active. The event loop checks it at least once per frame
+while responsive and calls `on_done state result` once on the window
+thread. Clear the job in the returned state. A zero id is idle. Removing
+the listener or closing the window cancels any outstanding delivery.
+See the [HTTP client](../samples/http_client.luna) for an example.
+
 ## For now
 
 - A program uses one type of state with `run`: all the listeners of a
   program must take that type.
-- Shapes have no transparency and no smooth edges (text has), and there
-  are no images, no scrolling, and no text cursor inside an input yet
-  (typing adds at the end, Backspace takes the last character away).
+- Rounded rectangles blend their edges into the canvas. Text uses
+  ClearType on Windows and CoreText on macOS. Lines and
+  standalone circles still use integer rasterization.
+- Flex covers the controls above. There is no CSS parser, automatic
+  page scrolling or text selection.
 - While the user drags the edge of a window, the window shows what it
   showed before, and redraws when the drag ends.
 - On macOS, typing goes by the keyboard's layout, but input methods that

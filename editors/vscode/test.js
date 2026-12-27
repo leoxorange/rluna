@@ -90,5 +90,22 @@ exports.run = async () => {
   await checkLibrary(std, 'm.sqrt', 'sqrt', 'std.luna', 2);
   await checkLibrary(std, 'm.clamp', 'clamp', 'math.luna', 1);
   await checkLibrary(std, 'echo', 'echo', 'std.luna', 2);
+  const gui = await vscode.workspace.openTextDocument({
+    language: 'luna', content: 'view = row 12 [label "Hello", select ["A"] 0 gui_same_with]'
+  });
+  await checkLibrary(gui, 'row 12', 'row', 'gui_flex.luna', 1);
+  await checkLibrary(gui, 'select [', 'select', 'gui.luna', 1);
+  const web = await vscode.workspace.openTextDocument({
+    language: 'luna', content: '| http\nmain = echo http.get "http://localhost/"'
+  });
+  await checkLibrary(web, 'http.get', 'get', 'http.luna', 1);
+  const io = await vscode.workspace.openTextDocument({
+    language: 'luna', content: '| fs\n| path\n| json\nmain = echo (json.parse (fs.read (path.join "." "data")).value)\njob = delay 10\nshow = table'
+  });
+  await checkLibrary(io, 'json.parse', 'parse', 'json.luna', 1);
+  await checkLibrary(io, 'fs.read', 'read', 'fs.luna', 1);
+  await checkLibrary(io, 'path.join', 'join', 'path.luna', 1);
+  await checkLibrary(io, 'delay 10', 'delay', 'tasks.luna', 1);
+  await checkLibrary(io, 'table', 'table', 'gui_views.luna', 1);
   console.log('Luna definition tests passed');
 };

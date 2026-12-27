@@ -2233,6 +2233,27 @@ impl<'a> FnLower<'a> {
             // call if they are temporaries.
             TExprKind::Call { inst, args } => {
                 let callee = &self.tir.funcs[*inst];
+                // The task boundary moves a single owned closure to a worker.
+                // Its normal monomorphized Luna wrapper owns the captures and
+                // returns an owned UTF-8 string, just like a synchronous call.
+                if matches!(&callee.native, Some(Native::Runtime(n)) if n == "rt.task_defer")
+                    && let TExprKind::Call { inst, args } = &args[0].kind
+                {
+                    let worker = &self.tir.funcs[*inst];
+                    if args.len() == 1
+                        && worker.params == [args[0].ty]
+                        && worker.params[0].funcs().is_some()
+                        && !worker.borrowed[0]
+                        && worker.ret == Ty::STR
+                    {
+                        let job = self.expr(&args[0], Use::Move);
+                        let entry = self.b.addr(&worker.symbol);
+                        return self
+                            .b
+                            .call("rt.task_spawn", vec![entry, job], Some(Type::I64))
+                            .unwrap();
+                    }
+                }
                 let operands: Vec<_> = args
                     .iter()
                     .zip(&callee.borrowed)
