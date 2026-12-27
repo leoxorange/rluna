@@ -20,6 +20,8 @@ fn compile(input: &Path, output: &Path, flags: &[&str]) {
 #[test]
 fn shared_formats() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let source = root.join("shared-formats.luna");
+    fs::write(&source, "add a b :: Int, Int -> Int = a + b\nscale x k bias :: Float, Int, Float -> Float = x * k + bias\n").unwrap();
     for (target, ext, magic) in [
         ("windows-x64", "dll", &b"MZ"[..]),
         ("macos-arm64", "dylib", &b"\xcf\xfa\xed\xfe"[..]),
@@ -27,7 +29,7 @@ fn shared_formats() {
     ] {
         let output = root.join(format!("math.{ext}"));
         compile(
-            Path::new("samples/dynamic/math.luna"),
+            &source,
             &output,
             &["--shared", &format!("--target={target}"), "--export=scale"],
         );
@@ -107,11 +109,20 @@ fn graphics_presentation_is_optional() {
     }
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let exe = root.join("gui-fallback.exe");
-    compile(
-        Path::new("samples/dynamic/present.luna"),
-        &exe,
-        &["--console"],
-    );
+    let source = root.join("gui-fallback.luna");
+    fs::write(
+        &source,
+        r#"main =
+    w = open_window "Presentation test" 360 240
+    c = canvas_of w
+    c.fill (rgb 17 32 48)
+    present w
+    echo (gui_gpu_active w.id)
+    close_window w
+"#,
+    )
+    .unwrap();
+    compile(&source, &exe, &["--console"]);
     let out = Command::new(&exe)
         .env("LUNA_GUI_SOFTWARE", "1")
         .output()

@@ -1075,6 +1075,83 @@ fn unused_runtime_is_removed() {
     assert!(!asm.contains("rt.alloc:"), "{asm}");
 }
 
+#[test]
+fn emitted_ir_and_code_share_live_runtime() {
+    for target in Target::ALL {
+        let options = Options {
+            target,
+            want_asm: true,
+            ..Options::default()
+        };
+        for src in [
+            include_str!("cases/generics.luna"),
+            r#"
+main =
+    if false:
+        close_window (open_window "unreachable" 100 100)
+        cancel (async (\_ -> "unused"))
+        echo read_file "unreachable"
+    echo "live"
+"#,
+        ] {
+            let file = SourceFile::new("example.luna", src);
+            let build = driver::compile(Input::Luna(&file), &options)
+                .unwrap_or_else(|e| panic!("{}", e.message));
+            let ir = build.ir.unwrap();
+            let asm = build.asm.unwrap();
+            let exe = build.exe.unwrap();
+            let module = rluna::lir::parse::parse_module(&ir).unwrap();
+            rluna::lir::verify::verify_module(&module).unwrap();
+            let labels: Vec<_> = asm
+                .lines()
+                .filter_map(|l| l.strip_suffix(':'))
+                .filter(|l| !l.starts_with('.'))
+                .collect();
+            assert_eq!(
+                module
+                    .funcs
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>(),
+                labels
+            );
+            for name in [
+                "rt.gui_",
+                "rt.sys_window",
+                "rt.read_file",
+                "rt.write_file",
+                "rt.task_",
+                "rt.filebuf",
+                "D3D11CreateDeviceAndSwapChain",
+                "rt.w_d3d11",
+                "CreateFileW",
+                "AttachConsole",
+                "CreateThreadpoolWork",
+                "dispatch_async_f",
+            ] {
+                assert!(!ir.contains(name), "{target} IR kept {name}");
+                assert!(!asm.contains(name), "{target} assembly kept {name}");
+                assert!(
+                    !exe.windows(name.len()).any(|s| s == name.as_bytes()),
+                    "{target} image kept {name}"
+                );
+            }
+        }
+        let file = SourceFile::new(
+            "worker.luna",
+            r#"main = echo (await (async (\_ -> "hello"))).value"#,
+        );
+        let build = driver::compile(Input::Luna(&file), &options)
+            .unwrap_or_else(|e| panic!("{}", e.message));
+        let ir = build.ir.unwrap();
+        let asm = build.asm.unwrap();
+        for name in ["rt.task_spawn", "rt.task_worker", "rt.task_alloc"] {
+            assert!(ir.contains(&format!("func @{name}(")));
+            assert!(asm.contains(&format!("{name}:")));
+        }
+    }
+}
+
 /// Every value is freed exactly once: run each case with its `main` wrapped
 /// in a function that prints the runtime's count of live heap objects when
 /// the program is done. A leak leaves it above 0, a double free below.

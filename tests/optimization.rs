@@ -62,7 +62,10 @@ fn local_storage_and_checks() {
     let local = body(&ir, "local");
     assert!(!local.contains("alloc") && !local.contains("load") && !local.contains("store"));
     assert!(body(&ir, "stack").contains("alloca 16"));
-    assert!(body(&ir, "escape").contains("call i64 @rt.alloc"));
+    // The escaping constructor is inlined into main. Its allocation must
+    // remain on the heap even though the original function is now dead.
+    assert!(body(&ir, "main").contains("call i64 @rt.alloc"));
+    assert!(!ir.contains("func @escape("));
     assert!(body(&ir, "unsafe_at").contains("call f64 @at"));
     assert!(body(&ir, "at").contains("@rt.index_error"));
 }

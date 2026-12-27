@@ -1210,12 +1210,16 @@ object and 512 bytes per function). Escaping references and objects with
 unresolved ownership keep heap storage. Small heap allocations look up
 the size class directly for payloads up to 2,040 bytes.
 
-The optimizer runs dead code elimination inside each function and,
-once the program and runtime are
-combined, removes every function, data object and import that `rt.start`
-cannot reach, so a program only carries the parts of the runtime it uses
-(`--emit=ir` still shows the whole runtime; `--emit=asm` shows what was
-kept).
+After combining the program with the runtime, the compiler folds calls
+that simply return an integer literal, simplifies constant branches and
+removes unreachable blocks and unused values. It traces direct calls and
+live symbol addresses from `rt.start`, including callbacks passed to the OS.
+Only reachable worker code enables thread-safe allocation and per-worker
+buffers. Windows console programs omit the GUI console-attachment hook.
+The compiler traces the specialized module again and drops unreachable
+functions, data and imports. The resulting module is the input to both
+`--emit=ir` and machine code generation. The `--emit=asm` listing therefore
+contains the same functions as the emitted LIR.
 
 ## Runtime
 

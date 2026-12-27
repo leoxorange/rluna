@@ -140,15 +140,8 @@ entry:
   %err = call i64 @kernel32.GetStdHandle(%err_id)
   %err_slot = addr @rt.stderr
   store i64 %err_slot, 0, %err
-  ; A program of the GUI subsystem has no output handles of its own
-  ; unless whoever started it gave it some (a pipe, a file).
-  %no_handle = iconst 0
-  %no_out = icmp eq %out, %no_handle
-  br %no_out, console, stack
-console:
-  call void @rt.win_console()
-  jmp stack
-stack:
+  ; The backend omits this hook for console-subsystem executables.
+  call void @rt.win_console(%out)
   ; The stack is reserved from `low` up to `high`.
   %low = alloca 8
   %high = alloca 8
@@ -467,9 +460,13 @@ data @rt.w_conout = { bytes "C\0O\0N\0O\0U\0T\0$\0\0\0" }
 
 ; A program built for the GUI subsystem gets no console. Started from a
 ; terminal, it writes to that terminal's console, if it can attach to it.
-func @rt.win_console() {
+func @rt.win_console(%out: i64) {
 entry:
   %zero = iconst 0
+  ; Preserve any redirected output handle provided by the parent.
+  %no_out = icmp eq %out, %zero
+  br %no_out, attach, done
+attach:
   %mask = iconst 4294967295
   %parent = iconst 4294967295
   %r = call i64 @kernel32.AttachConsole(%parent)

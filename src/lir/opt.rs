@@ -159,6 +159,118 @@ pub(crate) fn operands(op: &Op) -> Vec<Value> {
     }
 }
 
+fn constant_comparison(cond: ICond, a: i64, b: i64) -> i64 {
+    let (ua, ub) = (a as u64, b as u64);
+    i64::from(match cond {
+        ICond::Eq => a == b,
+        ICond::Ne => a != b,
+        ICond::Slt => a < b,
+        ICond::Sle => a <= b,
+        ICond::Sgt => a > b,
+        ICond::Sge => a >= b,
+        ICond::Ult => ua < ub,
+        ICond::Ule => ua <= ub,
+        ICond::Ugt => ua > ub,
+        ICond::Uge => ua >= ub,
+    })
+}
+
+/// Once the runtime is linked, even platform queries can be constant.
+/// Only propagate calls whose entire body returns a literal. Calls with
+/// side effects and indirect calls must survive even if their result is dead.
+pub fn simplify_branches(m: &mut Module) {
+    let mut literals = HashMap::new();
+    for f in &m.funcs {
+        if let [b] = f.blocks.as_slice()
+            && let [
+                Inst {
+                    result,
+                    op: Op::Iconst(n),
+                },
+            ] = b.insts.as_slice()
+            && b.term == Some(Terminator::Ret(*result))
+            && result.is_some()
+        {
+            literals.insert(f.name.clone(), *n);
+        }
+    }
+    for f in &mut m.funcs {
+        let mut constants = vec![None; f.values.len()];
+        for inst in f.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+            if let Op::Call(name, _) = &inst.op
+                && let Some(&n) = literals.get(name)
+            {
+                inst.op = Op::Iconst(n);
+            }
+            if let (Some(id), Op::Iconst(n)) = (inst.result, &inst.op) {
+                constants[id.0 as usize] = Some(*n);
+            }
+        }
+        // Luna lowers "if" to a check against true. Blocks need not be
+        // stored in dominance order, so repeat for dependent comparisons.
+        loop {
+            let mut changed = false;
+            for inst in f.blocks.iter_mut().flat_map(|b| &mut b.insts) {
+                if let Op::Icmp(cond, a, b) = inst.op
+                    && let (Some(x), Some(y)) = (constants[a.0 as usize], constants[b.0 as usize])
+                {
+                    let n = constant_comparison(cond, x, y);
+                    inst.op = Op::Iconst(n);
+                    constants[inst.result.unwrap().0 as usize] = Some(n);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // A block that cannot execute must not keep its callees alive.
+        let mut live = vec![false; f.blocks.len()];
+        let mut pending = vec![BlockId(0)];
+        while let Some(BlockId(id)) = pending.pop() {
+            let i = id as usize;
+            if std::mem::replace(&mut live[i], true) {
+                continue;
+            }
+            let term = &mut f.blocks[i].term;
+            match term {
+                Some(Terminator::Br(c, yes, a, no, b)) => {
+                    if let Some(n) = constants[c.0 as usize] {
+                        let (target, args) = if n == 0 { (*no, b) } else { (*yes, a) };
+                        pending.push(target);
+                        *term = Some(Terminator::Jmp(target, std::mem::take(args)));
+                    } else {
+                        pending.extend([*yes, *no]);
+                    }
+                }
+                Some(Terminator::Jmp(to, _)) => pending.push(*to),
+                _ => {}
+            }
+        }
+        if live.contains(&false) {
+            let mut remap = vec![BlockId(0); live.len()];
+            for (old, block) in std::mem::take(&mut f.blocks).into_iter().enumerate() {
+                if live[old] {
+                    remap[old] = BlockId(f.blocks.len() as u32);
+                    f.blocks.push(block);
+                }
+            }
+            for b in &mut f.blocks {
+                match &mut b.term {
+                    Some(Terminator::Jmp(t, _)) => *t = remap[t.0 as usize],
+                    Some(Terminator::Br(_, t, _, e, _)) => {
+                        *t = remap[t.0 as usize];
+                        *e = remap[e.0 as usize];
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Also discard unused address-takes before tracing function pointers.
+        dead_code_elimination(f);
+    }
+}
+
 /// Remove functions, data and imports that cannot be reached from `root`.
 ///
 /// Every program is compiled together with the whole runtime, but `hello`
@@ -176,6 +288,13 @@ pub fn remove_unreachable(m: &mut Module, root: &str) {
 }
 
 pub fn retain_roots(m: &mut Module, roots: &[&str]) {
+    let reached = reachable_symbols(m, roots);
+    m.funcs.retain(|f| reached.contains(&f.name));
+    m.data.retain(|d| reached.contains(&d.name));
+    m.externs.retain(|e| reached.contains(&e.name));
+}
+
+pub(crate) fn reachable_symbols(m: &Module, roots: &[&str]) -> HashSet<String> {
     let funcs: HashMap<&str, &Function> = m.funcs.iter().map(|f| (f.name.as_str(), f)).collect();
     let mut reached: HashSet<String> = roots.iter().map(|s| s.to_string()).collect();
     let mut work = roots.to_vec();
@@ -194,9 +313,7 @@ pub fn retain_roots(m: &mut Module, roots: &[&str]) {
             }
         }
     }
-    m.funcs.retain(|f| reached.contains(&f.name));
-    m.data.retain(|d| reached.contains(&d.name));
-    m.externs.retain(|e| reached.contains(&e.name));
+    reached
 }
 
 /// Does the instruction do something besides computing its result? Such an
@@ -256,6 +373,49 @@ pub fn dead_code_elimination(f: &mut Function) {
 mod tests {
     use super::*;
     use crate::lir::parse::parse_module;
+
+    #[test]
+    fn dead_branch_and_unused_pointer_do_not_retain_callees() {
+        let mut m = parse_module(
+            r#"
+extern @lib.unused()
+extern @lib.handler()
+func @enabled() -> i64 {
+entry:
+  %off = iconst 0
+  ret %off
+}
+func @root() {
+entry:
+  %unused = addr @lib.unused
+  %test = call i64 @enabled()
+  %cb = addr @callback
+  br %test, dead, live(%cb)
+dead:
+  call void @lib.unused()
+  ret
+live(%fn: i64):
+  callptr void %fn()
+  ret
+}
+func @callback() {
+entry:
+  call void @lib.handler()
+  ret
+}
+"#,
+        )
+        .unwrap();
+        super::super::verify::verify_module(&m).unwrap();
+        simplify_branches(&mut m);
+        remove_unreachable(&mut m, "root");
+        super::super::verify::verify_module(&m).unwrap();
+        assert_eq!(m.funcs.len(), 2);
+        assert_eq!(m.funcs[0].blocks.len(), 2);
+        assert_eq!(m.funcs[1].name, "callback");
+        assert_eq!(m.externs.len(), 1);
+        assert_eq!(m.externs[0].name, "lib.handler");
+    }
 
     #[test]
     fn removes_what_the_root_cannot_reach() {
