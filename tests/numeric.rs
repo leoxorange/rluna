@@ -3,7 +3,7 @@
 use rluna::codegen::{Cpu, Simd};
 use rluna::diag::SourceFile;
 use rluna::driver::{self, Input, Options};
-use rluna::target::Target;
+use rluna::target::{LibraryTarget, Target};
 use std::path::Path;
 use std::process::Command;
 
@@ -30,6 +30,35 @@ fn compile(target: Target, cpu: Cpu, program: &str) -> driver::Artifacts {
         ..Options::default()
     };
     driver::compile(Input::Luna(&src), &opts).unwrap_or_else(|e| panic!("{}", e.message))
+}
+
+// A project can still supply either of the usual spellings of a math module.
+#[test]
+fn local_math_takes_precedence() {
+    let main = SourceFile::new("main.luna", "| math\nmain = echo math.local 3");
+    for path in ["math.luna", "math/math.luna"] {
+        let load = |name: &str| (name == path).then(|| "local x = x + 1".to_owned());
+        driver::frontend_files(&main, &load, &mut driver::Artifacts::default())
+            .unwrap_or_else(|e| panic!("{}", e.message));
+    }
+}
+
+// Scalar math should also work in a standalone shared library, with no
+// runtime heap or platform math imports, even for large-angle reduction.
+#[test]
+fn scalar_math_is_self_contained() {
+    let src = SourceFile::new(
+        "wave.luna",
+        "| math\nwave x :: Float -> Float = math.sin x * math.exp (-math.pow x 2)",
+    );
+    for target in [
+        LibraryTarget::Native(Target::WindowsX64),
+        LibraryTarget::Native(Target::MacosArm64),
+        LibraryTarget::LinuxX64,
+    ] {
+        driver::compile_library(&src, &Options::default(), &[], target)
+            .unwrap_or_else(|e| panic!("{target:?}: {}", e.message));
+    }
 }
 
 #[test]

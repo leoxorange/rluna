@@ -1,0 +1,394 @@
+# 随编译器分发的数学模块。角度一律使用弧度，三角函数和指数函数返回 Float。
+pi = PI
+tau = 2.0 * PI
+e = 2.718281828459045
+
+# 角度与弧度互换。
+radians degrees_value :: Numeric -> Float = degrees_value * (PI / 180.0)
+degrees angle :: Numeric -> Float = angle * (180.0 / PI)
+
+# 向上取整，结果必须在 Int 的表示范围内。
+ceil x :: Int -> Int = x
+ceil x :: Float -> Int = 0 - floor (-x)
+
+# 限制到闭区间 [low, high]，调用方应保证 low <= high。
+clamp x low high :: Numeric, Numeric, Numeric -> Numeric = max low (min high x)
+
+# 将线性颜色、权重等限制到 [0, 1]。
+saturate x :: Numeric -> Float = clamp (x + 0.0) 0.0 1.0
+
+# 线性插值。异号端点采用加权和，避免两个极大数相减溢出。
+lerp a b t :: Numeric, Numeric, Numeric -> Float =
+    if t == 0:
+        ret a + 0.0
+    if t == 1:
+        ret b + 0.0
+    if (a < 0) != (b < 0):
+        ret (1.0 - t) * a + (t + 0.0) * b
+    a + (t + 0.0) * ((b + 0.0) - a)
+
+# 在两个阈值之间平滑过渡，区间外返回 0 或 1。
+smoothstep low high x =
+    if x <= low:
+        ret 0.0
+    if x >= high:
+        ret 1.0
+    t = ((x + 0.0) - low) / ((high + 0.0) - low)
+    t * t * (3.0 - 2.0 * t)
+
+# 先缩放再求直角三角形的斜边，避免中间平方溢出或下溢。
+hypot x y :: Numeric, Numeric -> Float =
+    a = abs (x + 0.0)
+    b = abs (y + 0.0)
+    if a == infinite || b == infinite:
+        ret infinite
+    if a != a || b != b:
+        ret sqrt (-1.0)
+    h = max a b
+    if h == 0.0:
+        ret h
+    t = min a b / h
+    h * sqrt (1.0 + t * t)
+
+# 大角度按 2^20 分块计算 (x * 2/π) 对 4 的余数。
+# 2/π 的小数位以 20 位为一组。只需保留整数低两位和五组小数。
+# x 的四块有效位与常数分块相乘，每个整数累加值都在 64 位以内。
+quarter_turns x :: Float -> Float =
+    base = 1048576
+    v = x
+    k = 0
+    loop i in [0..52]:
+        if v < base:
+            over
+        v = v / base
+        k = k + 1
+    a = floor v
+    v = (v - a) * base
+    b = floor v
+    v = (v - b) * base
+    c = floor v
+    d = floor ((v - c) * base)
+    carry = 0
+    fraction = 0.0
+    loop j in [0..6]:
+        index = k + 4 - j
+        total = carry + a * two_over_pi index + b * two_over_pi (index - 1)
+        total = total + c * two_over_pi (index - 2) + d * two_over_pi (index - 3)
+        if j == 5:
+            ret (total - 4 * floor (total / 4)) + fraction
+        carry = floor (total / base)
+        fraction = (total - carry * base + fraction) / base
+    0.0
+
+# 按最近的 π/2 分象限，只在 [-π/4, π/4] 内计算多项式。
+# 常见角度把 π/2 拆成高低两部分，避免接近整圈时低位精度丢失。
+circular angle shift :: Float, Int -> Float =
+    if angle != angle || abs angle == infinite:
+        ret sqrt (-1.0)
+    q = 0
+    x = angle
+    if abs angle < 1048576.0:
+        q = round (angle * (2.0 / PI))
+        x = (angle - q * 1.5707963267341256) - q * 6.077100506506192e-11
+    else:
+        turns = quarter_turns (abs angle)
+        if angle < 0.0:
+            turns = -turns
+        q = round turns
+        x = (turns - q) * (PI * 0.5)
+    quadrant = q + shift - 4 * floor ((q + shift) / 4)
+    u = x * x
+    value = 0.0
+    if quadrant == 0 || quadrant == 2:
+        value = x * (1.0 - u / 6 * (1.0 - u / 20 * (1.0 - u / 42 * (1.0 - u / 72 * (1.0 - u / 110 * (1.0 - u / 156 * (1.0 - u / 210 * (1.0 - u / 272))))))))
+    else:
+        value = 1.0 - u / 2 * (1.0 - u / 12 * (1.0 - u / 30 * (1.0 - u / 56 * (1.0 - u / 90 * (1.0 - u / 132 * (1.0 - u / 182 * (1.0 - u / 240)))))))
+    if quadrant >= 2:
+        ret -value
+    value
+
+# 正弦与余弦共用角度归约，余弦将象限向前移动一格。
+sin x :: Numeric -> Float = circular (x + 0.0) 0
+cos x :: Numeric -> Float = circular (x + 0.0) 1
+
+# 正切在奇数倍 π/2 附近对输入误差敏感。
+tan x :: Numeric -> Float = sin x / cos x
+
+# 利用倒数和减去 π/4 的恒等式，将级数自变量限制在 ±0.415 内。
+atan x :: Numeric -> Float =
+    v = abs (x + 0.0)
+    inverse = v > 1.0
+    if inverse:
+        v = 1.0 / v
+    offset = 0.0
+    if v > 0.414213562373095:
+        v = (v - 1.0) / (v + 1.0)
+        offset = PI * 0.25
+    r = 0.0
+    loop i in [0..20]:
+        r = 1.0 / (39 - 2 * i) - v * v * r
+    result = offset + v * r
+    if inverse:
+        result = PI * 0.5 - result
+    if x < 0:
+        ret -result
+    result
+
+# 从有向坐标求极角，范围 [-π, π]。原点约定为零。
+atan2 y x :: Numeric, Numeric -> Float =
+    if x != x || y != y:
+        ret sqrt (-1.0)
+    if x == 0:
+        if y == 0:
+            ret 0.0
+        if y < 0:
+            ret -PI * 0.5
+        ret PI * 0.5
+    a = PI * 0.25
+    if abs (x + 0.0) != infinite || abs (y + 0.0) != infinite:
+        a = atan (abs (y / x))
+    if x < 0:
+        a = PI - a
+    if y < 0:
+        ret -a
+    a
+
+# 反正弦和反余弦在端点附近用乘积代替 1 - x²，超出定义域返回 NaN。
+asin x :: Numeric -> Float = atan2 x (sqrt ((1.0 - x) * (1.0 + x)))
+acos x :: Numeric -> Float = atan2 (sqrt ((1.0 - x) * (1.0 + x))) x
+
+# 正整数次幂，二进制逐位平方。超过 2^53 的浮点指数只可能为偶数。
+power_unsigned base exponent :: Float, Float -> Float =
+    result = 1.0
+    factor = base
+    n = exponent
+    loop i in [0..1024]:
+        if n < 1.0:
+            over
+        if n < 9007199254740992.0:
+            half = floor (n * 0.5)
+            if n != 2 * half:
+                result = result * factor
+            n = half + 0.0
+        else:
+            n = n * 0.5
+        factor = factor * factor
+    result
+
+# e 的 x 次幂。先分离 2 的整数次幂，再在半个 ln(2) 内计算指数级数。
+exp x :: Numeric -> Float =
+    if x != x:
+        ret x + 0.0
+    if x > 709.782712893384:
+        ret infinite
+    if x < -745.1332191019411:
+        ret 0.0
+    n = round (x * 1.4426950408889634)
+    r = ((x + 0.0) - n * 0.6931471803691238) - n * 1.9082149292705877e-10
+    result = 1.0
+    loop i in [0..14]:
+        result = 1.0 + r * result / (14 - i)
+    # 最后一步才进入次正规数区间或接近最大有限值。
+    if n > 1023:
+        result = result * 2.0
+        n = n - 1
+    if n < -1022:
+        result = result * 1.1102230246251565e-16
+        n = n + 53
+    if n < 0:
+        ret result * power_unsigned 0.5 (-n + 0.0)
+    result * power_unsigned 2.0 (n + 0.0)
+
+# 自然对数。按 2 的幂归约到 [1/√2, √2]，再展开 2 * atanh((v-1)/(v+1))。
+ln x :: Numeric -> Float =
+    if x < 0:
+        ret sqrt (-1.0)
+    if x == 0:
+        ret -infinite
+    if x == infinite || x != x:
+        ret x + 0.0
+    v = x + 0.0
+    k = 0
+    loop i in [0..34]:
+        if v > 4294967296.0:
+            v = v / 4294967296.0
+            k = k + 32
+        else:
+            if v >= 2.3283064365386963e-10:
+                over
+            v = v * 4294967296.0
+            k = k - 32
+    loop i in [0..33]:
+        if v > 1.4142135623730951:
+            v = v * 0.5
+            k = k + 1
+        else:
+            if v >= 0.7071067811865476:
+                over
+            v = v * 2.0
+            k = k - 1
+    t = (v - 1.0) / (v + 1.0)
+    r = 0.0
+    loop i in [0..11]:
+        r = 1.0 / (21 - 2 * i) + t * t * r
+    k * 0.6931471805599453 + 2.0 * t * r
+
+# 常用的自然、二进制和十进制对数。
+log x = ln x
+log2 x = ln x / 0.6931471805599453
+log10 x = ln x / 2.302585092994046
+
+# 实数幂。整数指数走平方求幂，负底数的非整数次幂没有实数结果。
+pow base exponent :: Numeric, Numeric -> Float =
+    if exponent == 0 || base == 1:
+        ret 1.0
+    if base != base || exponent != exponent:
+        ret sqrt (-1.0)
+    if base == 0:
+        if exponent < 0:
+            ret infinite
+        ret 0.0
+    a = base + 0.0
+    n = abs (exponent + 0.0)
+    if n == infinite:
+        if abs a == 1.0:
+            ret 1.0
+        if (abs a > 1.0) == (exponent > 0):
+            ret infinite
+        ret 0.0
+    if n >= 9007199254740992.0 || n == floor n:
+        if exponent < 0:
+            a = 1.0 / a
+        # 绝对值超过 2^53 的 Int 转 Float 会丢掉奇偶性，单独检查低位。
+        if a < 0 && n >= 9007199254740992.0 && exponent :? Int:
+            low = exponent - 2048 * floor (exponent / 2048)
+            if low != 2 * floor (low / 2):
+                ret -power_unsigned (-a) n
+        ret power_unsigned a n
+    exp (exponent * ln a)
+
+# 三维向量也可表示点或线性颜色，分量统一存为双精度浮点数。
+trail Vec3 follow Copy:
+    x :: Float
+    y :: Float
+    z :: Float
+
+# 从三个数值构造向量。
+vec3 x y z = Vec3 {x = x + 0.0, y = y + 0.0, z = z + 0.0}
+
+# 分量相加，可用于点沿向量平移。
+add @a @b = vec3 (a.x + b.x) (a.y + b.y) (a.z + b.z)
+
+# 向量差，两个点相减时得到从 b 指向 a 的向量。
+sub @a @b = vec3 (a.x - b.x) (a.y - b.y) (a.z - b.z)
+
+# 所有分量乘以同一个标量。
+scale @v k = vec3 (v.x * k) (v.y * k) (v.z * k)
+
+# 点积，单位向量的点积等于夹角的余弦。
+dot @a @b = a.x * b.x + a.y * b.y + a.z * b.z
+
+# 按右手定则计算叉积。
+cross @a @b = vec3 (a.y * b.z - a.z * b.y) (a.z * b.x - a.x * b.z) (a.x * b.y - a.y * b.x)
+
+# 长度平方，比较距离时可省略平方根。
+length_sq @v = dot v v
+
+# 用最大分量的绝对值缩放，直接做除法可以处理极小的非零向量。
+scaled_direction @v =
+    h = max (abs v.x) (max (abs v.y) (abs v.z))
+    if h == 0.0:
+        ret vec3 0 0 0
+    vec3 (v.x / h) (v.y / h) (v.z / h)
+
+# 常规大小的向量直接使用硬件平方根，极端输入退回缩放算法。
+length @v =
+    d = length_sq v
+    if d >= 2.2250738585072014e-308 && d < infinite:
+        ret sqrt d
+    hypot (hypot v.x v.y) v.z
+
+# 计算两点间的欧氏距离。
+distance @a @b = length (sub a b)
+
+# 将方向归一化。零向量没有方向，保持为零。
+normalize @v =
+    d = length_sq v
+    if d >= 2.2250738585072014e-308 && d < infinite:
+        ret scale v (1.0 / sqrt d)
+    u = scaled_direction v
+    size = sqrt (length_sq u)
+    if size == 0.0:
+        ret u
+    scale u (1.0 / size)
+
+# 各分量取较小值或较大值，可用于累积包围盒。
+min3 @a @b = vec3 (min a.x b.x) (min a.y b.y) (min a.z b.z)
+max3 @a @b = vec3 (max a.x b.x) (max a.y b.y) (max a.z b.z)
+
+# 在两个点之间插值。
+lerp3 @a @b t = vec3 (lerp a.x b.x t) (lerp a.y b.y t) (lerp a.z b.z t)
+
+# 沿单位法线反射入射向量。
+reflect @incident @normal = sub incident (scale normal (2.0 * dot incident normal))
+
+# 2/π 小数部分的第 i 个二十位分块，首块为 floor(2^20 * 2/π)。
+# 标量查表避免分配数组，便于仅含数值计算的动态库直接使用三角函数。
+two_over_pi i :: Int -> Int = check i:
+    0 -> 667544;
+    1 -> 224846;
+    2 -> 278866;
+    3 -> 654375;
+    4 -> 359711;
+    5 -> 341213;
+    6 -> 789942;
+    7 -> 169369;
+    8 -> 246841;
+    9 -> 16894;
+    10 -> 333370;
+    11 -> 777915;
+    12 -> 808475;
+    13 -> 468078;
+    14 -> 238628;
+    15 -> 905952;
+    16 -> 25746;
+    17 -> 977417;
+    18 -> 858401;
+    19 -> 851485;
+    20 -> 963019;
+    21 -> 76199;
+    22 -> 257672;
+    23 -> 144885;
+    24 -> 191412;
+    25 -> 296169;
+    26 -> 640770;
+    27 -> 439391;
+    28 -> 517139;
+    29 -> 627158;
+    30 -> 235573;
+    31 -> 211444;
+    32 -> 641093;
+    33 -> 1018813;
+    34 -> 1020547;
+    35 -> 729080;
+    36 -> 622589;
+    37 -> 918936;
+    38 -> 65266;
+    39 -> 987531;
+    40 -> 368806;
+    41 -> 860013;
+    42 -> 223212;
+    43 -> 993227;
+    44 -> 39796;
+    45 -> 1001023;
+    46 -> 420325;
+    47 -> 1042989;
+    48 -> 479867;
+    49 -> 706539;
+    50 -> 941847;
+    51 -> 736519;
+    52 -> 237432;
+    53 -> 676498;
+    54 -> 960191;
+    55 -> 745393;
+    else -> 0

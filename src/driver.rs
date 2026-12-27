@@ -121,6 +121,8 @@ struct File {
     program: ast::Program,
     /// For each link, the file it links (an index into the files).
     targets: Vec<usize>,
+    /// Existing prelude functions also available through this module.
+    reexports: &'static [&'static str],
 }
 
 impl File {
@@ -215,6 +217,7 @@ fn frontend_project(
             base,
             program,
             targets: Vec::new(),
+            reexports: &[],
         });
         Ok::<usize, CompileError>(files.len() - 1)
     };
@@ -245,6 +248,15 @@ fn frontend_project(
                     let shown = folder.join(path).display().to_string();
                     found.push(add(&mut files, path.clone(), SourceFile::new(shown, text))?);
                 }
+            }
+            // Keep both project spellings (math.luna and math/math.luna)
+            // ahead of the built-in module. Reuse the ordinary file entry
+            // so every importer sees the same types, aliases and overloads.
+            if found.is_empty() && joined == "math" {
+                let source = SourceFile::new("std/math.luna", include_str!("std/math.luna"));
+                let j = add(&mut files, candidates[0].clone(), source)?;
+                files[j].reexports = &["sqrt", "abs", "min", "max", "floor", "round"];
+                found.push(j);
             }
             let error = |files: &[File], msg: String| {
                 let all = files.iter().map(|f| (f.base, &f.source)).collect();
@@ -464,6 +476,12 @@ fn file_names(
             .map(|d| &d.name)
             .chain(program.trails.iter().map(|t| &t.name))
             .map(|n| (n.clone(), files[j].global(j, n)))
+            .chain(files[j].reexports.iter().map(|&n| {
+                (
+                    n.to_owned(),
+                    renames.get(n).cloned().unwrap_or_else(|| n.to_owned()),
+                )
+            }))
             .collect()
     };
     let mut tables = Vec::new();

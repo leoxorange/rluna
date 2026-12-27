@@ -161,7 +161,7 @@ the backend, the linker and the runtime's OS layer.
 |          | `src/codegen/x86_64/`   | LIR → x86-64 machine code (Windows x64 calling convention)     |
 | link     | `src/link/macho.rs`     | Mach-O writer: segments, dyld binding, ad-hoc code signature   |
 |          | `src/link/pe.rs`        | PE32+ writer: sections, import table, relocations              |
-| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: maps, `gui.luna`: windows) |
+| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: maps, `gui.luna`: windows) and the opt-in [math module](math.md) |
 | runtime  | `src/runtime/core.lir`  | printing, strings, allocation, runtime type errors — in LIR    |
 |          | `src/runtime/gui.lir`   | windows: drawing, events, scaling — the same on every system   |
 |          | `src/runtime/<os>.lir`  | entry point, write, exit and memory for `macos` / `windows`    |

@@ -1,4 +1,0 @@
-| offline/offline
-
-# 独立的静态渲染入口，与 main.luna --still 使用同一管线。
-main = offline.cli

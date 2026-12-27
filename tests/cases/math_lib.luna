@@ -1,0 +1,70 @@
+# math 既支持命名空间，也支持按名称导入。局部同名函数不会改变模块内部的调用。
+| math > m
+| math#vec3, cross, dot, normalize
+
+sqrt x = x + 1
+
+# 用容差检查浮点结果，NaN 也必须触发失败。
+near a b =
+    if !(abs (a - b) <= 2e-14 * max 1.0 (abs b)):
+        echo (text a + " != " + text b)
+        exit 1
+
+# 传入运行时值，让普通调用路径也经过数值测试。
+main =
+    near (sqrt 9) 10
+    near (m.sqrt 9) 3
+    near (m.abs (-3)) 3
+    near (m.min 1 2) 1
+    near (m.max 3 4) 4
+    near (m.ceil (-1.8)) (-1)
+    near (m.floor (-1.8)) (-2)
+    near (m.round (-1.5)) (-1)
+    near (m.radians 180) PI
+    near (m.degrees m.tau) 360
+    near (m.clamp 3 0 2) 2
+    near (m.saturate (-0.5)) 0.0
+    near (m.lerp (-1e308) 1e308 0.5) 0.0
+    near (m.smoothstep 0 1 0.25) 0.15625
+    near (m.hypot 3e200 4e200) 5e200
+    near (m.sin (m.pi * 0.5)) 1.0
+    near (m.cos (-PI)) (-1.0)
+    near (m.tan (PI / 4)) 1.0
+    near (m.sin 1e20) (-0.6452512852657808)
+    near (m.cos 1e308) (-0.8913089376870335)
+    near (m.sin (-1e100)) 0.3806377310050287
+    near (m.asin 1) (PI / 2)
+    near (m.acos (-1)) PI
+    near (m.atan 1) (PI / 4)
+    near (m.atan2 (-1) (-1)) (-0.75 * PI)
+    near (m.atan2 0 0) 0.0
+    loop t in [-5.0, -1.0, -0.2, 0.0, 0.5, 1.2, 100.0]:
+        near (m.ln (m.exp t)) t
+        near (m.atan2 (m.sin t) (m.cos t)) (t - m.tau * round (t / m.tau))
+    near (m.log m.e) 1.0
+    near (m.log2 1024) 10.0
+    near (m.log10 0.001) (-3.0)
+    near (m.exp (-710) / 4.47628622567513e-309) 1.0
+    near (m.pow 0 0) 1.0
+    near (m.pow (-2) 5) (-32.0)
+    near (m.pow (-1) 9007199254740993) (-1.0)
+    near (m.pow 4 (-2)) 0.0625
+    near (m.pow 9 0.5) 3.0
+    echo (m.ln 0 == -infinite && m.exp 710 == infinite && m.exp (-800) == 0)
+    loop bad in [m.acos 1.1, m.asin (-2), m.sin infinite, m.log (-1), m.pow (-2) 0.5]:
+        if bad == bad:
+            exit 1
+    x = vec3 1 0 0
+    y = vec3 0 1 0
+    z = cross x y
+    near z.z 1.0
+    near (dot x z) 0.0
+    near (m.distance x y) (m.sqrt 2)
+    near (m.length_sq (m.add x y)) 2.0
+    near (m.length (normalize (vec3 0 0 0))) 0.0
+    near (m.length (normalize (vec3 1e-230 2e-230 0))) 1.0
+    near (m.length (normalize (vec3 1e308 1e308 1e308))) 1.0
+    near (m.length (m.min3 x y)) 0.0
+    near (dot (m.max3 x y) (m.lerp3 x y 0.5)) 1.0
+    near (dot (m.reflect (m.scale x 3) x) x) (-3.0)
+    echo "math passed"

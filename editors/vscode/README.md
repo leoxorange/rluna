@@ -1,6 +1,20 @@
 # Luna for Visual Studio Code
 
-Syntax highlighting for the Luna language (`.luna` files):
+## Go to Definition
+
+Place the cursor on a function name and press **F12**, or use Ctrl+click
+(Cmd+click on macOS). This works for calls, function values, and functions
+imported with `|`. For example, after `| entity#pred > previous`, F12 on
+`previous` opens the definition of `pred`. Overloads appear together.
+
+For projects with nested modules, open the folder containing the entry
+file in VS Code. The extension looks for linked files from the current
+directory up to the workspace folder, using the nearest match. It also
+includes the Luna standard library. Lookup uses names without type
+inference, so a method call can show several same-named methods in the
+current file.
+
+## Syntax highlighting
 
 - definitions (`sum a b = ...`), parameters, borrowed parameters (`@a`) and
   patterns (`(x:xs)`, `[]`);
@@ -41,13 +55,22 @@ Or build a package and install that:
 ```
 cd editors/vscode
 npx @vscode/vsce package --allow-missing-repository
-code --install-extension luna-0.1.0.vsix
+code --install-extension luna-0.2.0.vsix
 ```
 
 ## Files
 
-- `package.json`: the extension: the `luna` language and its grammar.
+- `package.json` registers the language and packages the standard library.
+- `extension.js` provides Go to Definition.
 - `syntaxes/luna.tmLanguage.json`: the TextMate grammar that colors the
   code. Scopes follow the usual names (`keyword.control`, `entity.name.type`,
   ...), so every color theme works with it.
 - `language-configuration.json`: comments, brackets and indentation.
+
+## Testing
+
+Run the definition tests from the repository root with VS Code installed.
+
+```
+code --extensionDevelopmentPath="$PWD/editors/vscode" --extensionTestsPath="$PWD/editors/vscode/test.js" "$PWD/tests/cases"
+```

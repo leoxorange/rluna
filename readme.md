@@ -794,6 +794,8 @@ main =
 
 ## chapter 4. standard library
 
+Use `| math` to access the bundled [math module](docs/math.md). It provides trigonometry, powers, logarithms, interpolation and 3D vectors. For example, `math.length (math.vec3 3 4 0)` returns `5.0`. Project files named `math.luna` or `math/math.luna` take precedence.
+
 These functions are written in luna itself (`src/std/std.luna`) and come with every program; only the ones a program uses end up in its executable. A program that defines a function with the same name uses its own definition instead.
 
 | function | what it gives | its array or string |

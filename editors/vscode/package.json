@@ -1,8 +1,8 @@
 {
   "name": "luna",
   "displayName": "Luna",
-  "description": "Syntax highlighting for the Luna language (.luna files)",
-  "version": "0.1.0",
+  "description": "Syntax highlighting and Go to Definition for Luna (.luna files)",
+  "version": "0.2.0",
   "publisher": "luna",
   "license": "MIT",
   "engines": {
@@ -10,6 +10,19 @@
   },
   "categories": [
     "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:luna"
+  ],
+  "scripts": {
+    "vscode:prepublish": "node -e \"require('node:fs').cpSync('../../src/std', 'std', { recursive: true })\""
+  },
+  "files": [
+    "extension.js",
+    "language-configuration.json",
+    "syntaxes/*.json",
+    "std/*.luna"
   ],
   "contributes": {
     "languages": [
