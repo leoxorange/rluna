@@ -1,0 +1,20 @@
+| links/visibility > v
+| links/visibility#public, values > compute, transform
+
+_helper n = n * 10
+sequence_get @xs i = -1
+gui_floor x = -1
+
+main =
+    _n = 4
+    echo helper _n
+    echo v.public _n
+    echo compute 1
+    echo transform [1, 2, 3]
+    c = v.Counter {_offset = 5}
+    echo c.advance 2
+    echo v.inside c
+    echo sequence_get [0..infinite] 2
+    echo ([0..infinite] !! 2)
+    echo gui_floor 3.5
+    echo floor 3.5

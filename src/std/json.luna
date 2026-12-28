@@ -26,7 +26,7 @@ field @name v :: String, Value -> Field = Field {name = copy name, value = v}
 object @fields :: [Field] -> Value =
     Value {kind = "object", keys = [copy f.name | f in @fields], children = [copy f.value | f in @fields]}
 
-invalid @message pos :: String, Int -> Value =
+_invalid @message pos :: String, Int -> Value =
     Value {kind = "error", error = message + " at byte " + text pos}
 
 get @v @key :: Value, String -> Value =
@@ -46,8 +46,8 @@ trail Parsed:
     node :: Value
     end :: Int
 
-bad @why i :: String, Int -> Parsed = Parsed {node = invalid why i, end = i}
-space p i =
+_bad @why i :: String, Int -> Parsed = Parsed {node = invalid why i, end = i}
+_space p i =
     loop step in [0..infinite]:
         b = dyn_read8 (p + i)
         if b != 32 && b != 10 && b != 13 && b != 9:
@@ -55,7 +55,7 @@ space p i =
         i = i + 1
     i
 
-hex4 p pos =
+_hex4 p pos =
     n = 0
     loop i in [pos..pos + 4]:
         b = dyn_read8 (p + i)
@@ -71,7 +71,7 @@ hex4 p pos =
                 n = n + b - 87
     n
 
-quoted p pos :: Int, Int -> Parsed =
+_quoted p pos :: Int, Int -> Parsed =
     i = pos + 1
     start = i
     parts = []
@@ -121,7 +121,7 @@ quoted p pos :: Int, Int -> Parsed =
         start = i
     bad "Invalid string" pos
 
-digits p i =
+_digits p i =
     loop step in [0..infinite]:
         c = dyn_read8 (p + i)
         if c < 48 || c > 57:
@@ -129,7 +129,7 @@ digits p i =
         i = i + 1
     i
 
-numeric p pos :: Int, Int -> Parsed =
+_numeric p pos :: Int, Int -> Parsed =
     i = pos
     if dyn_read8 (p + i) == 45:
         i = i + 1
@@ -160,7 +160,7 @@ numeric p pos :: Int, Int -> Parsed =
         void -> bad "Invalid number" pos;
         else -> Parsed {node = Value {kind = "number", value = raw}, end = i}
 
-parse_one p pos depth :: Int, Int, Int -> Parsed =
+_parse_one p pos depth :: Int, Int, Int -> Parsed =
     if depth > 96:
         ret bad "Nesting too deep" pos
     i = space p pos
@@ -225,7 +225,7 @@ parse @s :: String -> Value =
         ret invalid "Trailing input" end
     copy result.node
 
-quote @s :: String -> String =
+_quote @s :: String -> String =
     parts = ["\""]
     hex = "0123456789abcdef"
     loop c in @s:

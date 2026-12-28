@@ -1,7 +1,7 @@
 | path
 
 # Text operations validate the bytes before exposing them as characters.
-valid @p = p != "" && !contains p (gui_char 0)
+_valid @p = p != "" && !contains p (gui_char 0)
 
 read @p :: String -> Result =
     if !valid p:
@@ -30,7 +30,7 @@ write_async @p @data :: String, String -> Task =
     body = copy data
     async (\_ -> pack (write file body))
 
-pack @r :: Result -> String = check r.ok:
+_pack @r :: Result -> String = check r.ok:
     true -> "+" + r.value;
     false -> "-" + r.error
 
@@ -45,7 +45,7 @@ unpack @r :: Result -> Result =
 finish job :: Task -> Result = unpack (await job)
 finish job timeout :: Task, Int -> Result = unpack (await job timeout)
 
-library :: Int = check system_windows:
+_library :: Int = check system_windows:
     true -> dyn_open "kernel32.dll";
     false -> dyn_open "/usr/lib/libSystem.B.dylib"
 
@@ -90,7 +90,7 @@ rename @source @dest :: String, String -> Result =
 is_dir @p :: String -> Boolean = inspect p true
 exists @p :: String -> Boolean = inspect p false
 
-inspect @p directory =
+_inspect @p directory =
     if !valid p:
         ret false
     lib = library
@@ -113,7 +113,7 @@ inspect @p directory =
     dyn_close lib
     yes
 
-change @p @windows @mac =
+_change @p @windows @mac =
     if !valid p:
         ret failure "Invalid path"
     lib = library

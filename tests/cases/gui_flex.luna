@@ -1,5 +1,5 @@
 # Box geometry is deterministic even without an open window.
-box w h = sized w h (button "" gui_same)
+box w h = sized w h (button "" (\state -> state))
 
 bounds @widgets =
     loop w in @widgets:
@@ -8,7 +8,7 @@ bounds @widgets =
 main =
     # 180px of inner width less 10 gap, two bases of 25, 1:2 growth.
     root = flex (Flex {padding = 10, gap = 10, align = "center"}) [
-        grow 1 (box 25 20), on_key gui_same_with, grow 2 (box 25 40)]
+        grow 1 (box 25 20), on_key (\state x -> state), grow 2 (box 25 40)]
     bounds (gui_layout [root] 200 80)
     bounds (gui_layout [row 10 [box 100 20, box 50 20]] 100 50)
     bounds (gui_layout [row 0 [box 100 20, flex_item (FlexItem {shrink = 8}) (box 20 20)]] 60 20)
@@ -29,7 +29,7 @@ main =
     d = gui_animate items c 0 0 0 120 0
     echo (gui_levels (at d 0) 120 "linear").press
     options = ["a", "b", "c", "d", "e", "f", "g", "h"]
-    dropdown = place 12 160 (sized 150 36 (select options 1 gui_same_with))
+    dropdown = place 12 160 (sized 150 36 (select options 1 (\state x -> state)))
     p = gui_popup [dropdown] 0 7 0 220
     echo [p.visible, p.first, p.y, gui_option_at p 15 (p.y + 1)]
-    echo (gui_popup [select [] 0 gui_same_with] 0 0 0 100).target
+    echo (gui_popup [select [] 0 (\state x -> state)] 0 0 0 100).target

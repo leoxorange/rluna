@@ -24,13 +24,13 @@ trail Response follow Copy:
     error :: String = ""
     header @name :: String -> String = lookup headers name
 
-failure @why :: String -> Response = Response {status = 0, error = copy why}
+_failure @why :: String -> Response = Response {status = 0, error = copy why}
 
 reply status @body :: Int, String -> Response =
     Response {status = status, body = copy body}
 
 # Compare HTTP field names without depending on the system locale.
-lower @s :: String -> String =
+_lower @s :: String -> String =
     parts = []
     loop c in @s:
         index = index_of "ABCDEFGHIJKLMNOPQRSTUVWXYZ" c
@@ -40,14 +40,14 @@ lower @s :: String -> String =
         parts = parts ++ [letter]
     concat parts
 
-lookup @headers @name :: [Header], String -> String =
+_lookup @headers @name :: [Header], String -> String =
     key = lower name
     loop h in @headers:
         if lower h.name == key:
             ret copy h.value
     ""
 
-token @s :: String -> Boolean =
+_token @s :: String -> Boolean =
     if len s == 0:
         ret false
     loop c in @s:
@@ -55,13 +55,13 @@ token @s :: String -> Boolean =
             ret false
     true
 
-safe_value @s :: String -> Boolean =
+_safe_value @s :: String -> Boolean =
     loop c in @s:
         if (c < " " && c != "\t") || c == gui_char 127:
             ret false
     true
 
-trim @s :: String -> String =
+_trim @s :: String -> String =
     start = -1
     end = 0
     loop i, c in @s:
@@ -71,14 +71,14 @@ trim @s :: String -> String =
             end = i + 1
     slice s (max start 0) end
 
-position @s @ch :: String, String -> Int =
+_position @s @ch :: String, String -> Int =
     loop i, c in @s:
         if c == ch:
             ret i
     len s
 
 # Bound the value during conversion, before a long run of digits can wrap.
-number @s base limit :: String, Int, Int -> Int =
+_number @s base limit :: String, Int, Int -> Int =
     if len s == 0:
         ret -1
     value = 0
@@ -94,9 +94,9 @@ number @s base limit :: String, Int, Int -> Int =
             ret -1
     value
 
-max_body = 1048576
-max_header = 32768
-max_wire = 2097152
+_max_body = 1048576
+_max_header = 32768
+_max_wire = 2097152
 
 # The same reader handles complete strings and fragmented TCP streams.
 # The native buffer and byte count belong to the caller. Do not create
@@ -110,13 +110,13 @@ trail Reader:
 
 # Winsock returns int, Darwin recv/send return ssize_t. All transfers are
 # small, so both can be interpreted as signed 32-bit results.
-result code :: Int -> Int =
+_result code :: Int -> Int =
     low = code % 4294967296
     if low >= 2147483648:
         ret low - 4294967296
     low
 
-read_more @r :: Reader -> Int =
+_read_more @r :: Reader -> Int =
     if r.receive == 0:
         ret 0
     n = dyn_read r.used
@@ -127,7 +127,7 @@ read_more @r :: Reader -> Int =
         dyn_write r.used (n + got)
     got
 
-ensure @r count :: Reader, Int -> Boolean =
+_ensure @r count :: Reader, Int -> Boolean =
     if count > max_wire:
         ret false
     loop step in [0..infinite]:
@@ -138,7 +138,7 @@ ensure @r count :: Reader, Int -> Boolean =
     false
 
 # A line ends with CRLF. Reject bare line breaks and unbounded lines.
-line_end @r start :: Reader, Int -> Int =
+_line_end @r start :: Reader, Int -> Int =
     loop i in [start..start + 8192]:
         if !ensure r (i + 1):
             ret -1
@@ -159,14 +159,14 @@ trail Head:
     chunked :: Boolean = false
     error :: String = ""
 
-field @line :: String -> Header =
+_field @line :: String -> Header =
     colon = position line ":"
     name = slice line 0 colon
     if colon == len line || !token name || !safe_value line:
         ret Header {name = "", value = ""}
     Header {name = name, value = trim (slice line (colon + 1) (len line))}
 
-read_head @r start request :: Reader, Int, Boolean -> Head =
+_read_head @r start request :: Reader, Int, Boolean -> Head =
     end = line_end r start
     if end <= start:
         ret Head {error = "Missing or invalid start line"}
@@ -217,7 +217,7 @@ read_head @r start request :: Reader, Int, Boolean -> Head =
 
 # Compact chunks toward the beginning of the body. A multibyte character
 # can straddle two chunks, so decode only the assembled bytes.
-chunks @r offset :: Reader, Int -> Int =
+_chunks @r offset :: Reader, Int -> Int =
     pos = offset
     size = 0
     loop step in [0..65536]:
@@ -258,7 +258,7 @@ chunks @r offset :: Reader, Int -> Int =
         pos = after + 2
     -1
 
-read_body @r @head request :: Reader, Head, Boolean -> String? =
+_read_body @r @head request :: Reader, Head, Boolean -> String? =
     size = head.length
     if head.chunked:
         size = chunks r head.offset
@@ -277,9 +277,9 @@ read_body @r @head request :: Reader, Head, Boolean -> String? =
         ret void
     dyn_utf8 (r.data + head.offset) size
 
-version @s :: String -> Boolean = s == "HTTP/1.1" || s == "HTTP/1.0"
+_version @s :: String -> Boolean = s == "HTTP/1.1" || s == "HTTP/1.0"
 
-valid_target @s :: String -> Boolean =
+_valid_target @s :: String -> Boolean =
     if slice s 0 1 != "/":
         ret false
     loop c in @s:
@@ -287,7 +287,7 @@ valid_target @s :: String -> Boolean =
             ret false
     true
 
-read_request @r :: Reader -> Request =
+_read_request @r :: Reader -> Request =
     head = read_head r 0 true
     if head.error != "":
         ret Request {error = copy head.error}
@@ -304,7 +304,7 @@ read_request @r :: Reader -> Request =
         void -> Request {error = "Incomplete, oversized or invalid UTF-8 request body"};
         else -> Request {method = method, path = slice target 0 mark, query = slice target (mark + 1) (len target), headers = copy head.headers, body = body}
 
-read_response @r no_body :: Reader, Boolean -> Response =
+_read_response @r no_body :: Reader, Boolean -> Response =
     start = 0
     loop i in [0..9]:
         head = read_head r start false
@@ -351,7 +351,7 @@ parse_response @raw :: String -> Response =
 # -- Connection lifetime -----------------------------------------------------
 # One library reference per client exchange or listening server. Acquire
 # and release the matching Winsock reference on Windows.
-open_api :: Int =
+_open_api :: Int =
     path = check system_windows:
         true -> "ws2_32.dll";
         false -> "/usr/lib/libSystem.B.dylib"
@@ -379,17 +379,17 @@ open_api :: Int =
             ret 0
     lib
 
-release_api lib :: Int -> Void =
+_release_api lib :: Int -> Void =
     if system_windows:
         ignored = dyn_call (dyn_symbol lib "WSACleanup")
     dyn_close lib
 
-socket_id raw :: Int -> Int =
+_socket_id raw :: Int -> Int =
     if system_windows:
         ret raw
     result raw
 
-disconnect lib fd :: Int, Int -> Void =
+_disconnect lib fd :: Int, Int -> Void =
     name = check system_windows:
         true -> "closesocket";
         false -> "close"
@@ -398,7 +398,7 @@ disconnect lib fd :: Int, Int -> Void =
 
 # SO_SNDTIMEO and SO_RCVTIMEO take milliseconds on Winsock and a
 # timeval on Darwin. Suppress SIGPIPE when a peer disconnects on Darwin.
-configure lib fd :: Int, Int -> Boolean =
+_configure lib fd :: Int, Int -> Boolean =
     set = dyn_symbol lib "setsockopt"
     option = dyn_alloc 16
     size = 4
@@ -417,7 +417,7 @@ configure lib fd :: Int, Int -> Boolean =
 
 # Resolve IPv4 stream endpoints. The address and canonical-name pointers
 # have opposite order in the two platforms' 64-bit addrinfo layouts.
-connect_to lib @host port :: Int, String, Int -> Int =
+_connect_to lib @host port :: Int, String, Int -> Int =
     hints = dyn_alloc 48
     dyn_write32 (hints + 4) 2
     dyn_write32 (hints + 8) 1
@@ -454,7 +454,7 @@ connect_to lib @host port :: Int, String, Int -> Int =
     dyn_void (dyn_symbol lib "freeaddrinfo") first
     fd
 
-write_all lib fd @message :: Int, Int, String -> Boolean =
+_write_all lib fd @message :: Int, Int, String -> Boolean =
     send_bytes = dyn_symbol lib "send"
     size = utf8_size message
     data = dyn_cstr message
@@ -470,11 +470,11 @@ write_all lib fd @message :: Int, Int, String -> Boolean =
     dyn_free data
     pos == size
 
-socket_reader lib fd :: Int, Int -> Reader =
+_socket_reader lib fd :: Int, Int -> Reader =
     Reader {data = dyn_alloc max_wire, used = dyn_alloc 8, socket = fd,
         receive = dyn_symbol lib "recv", deadline = clock_us + 15000000}
 
-free_reader r :: Reader -> Void =
+_free_reader r :: Reader -> Void =
     dyn_free r.used
     dyn_free r.data
 
@@ -487,11 +487,13 @@ trail Endpoint:
     target :: String = ""
     error :: String = ""
 
-endpoint @url :: String -> Endpoint =
+_endpoint @url :: String -> Endpoint =
     secure = lower (slice url 0 8) == "https://"
     if !secure && lower (slice url 0 7) != "http://":
         ret Endpoint {error = "Expected an HTTP or HTTPS URL"}
-    start = gui_pick secure 8 7
+    start = check secure:
+        true -> 8;
+        false -> 7
     rest = slice url start (position url "#")
     cut = min (position rest "/") (position rest "?")
     authority = slice rest 0 cut
@@ -507,7 +509,9 @@ endpoint @url :: String -> Endpoint =
     loop c in @host:
         if !contains "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-" c:
             ret Endpoint {error = "Expected an IPv4 address or DNS name"}
-    port = gui_pick secure 443 80
+    port = check secure:
+        true -> 443;
+        false -> 80
     if colon < len authority:
         port = number (slice authority (colon + 1) (len authority)) 10 65535
         if port <= 0:
@@ -516,7 +520,7 @@ endpoint @url :: String -> Endpoint =
 
 # The library owns routing, framing and connection headers. A blank
 # result indicates a malformed field or conflicting framing.
-encode @start @headers @body @authority omit_length omit_body :: String, [Header], String, String, Boolean, Boolean -> String =
+_encode @start @headers @body @authority omit_length omit_body :: String, [Header], String, String, Boolean, Boolean -> String =
     size = utf8_size body
     if size > max_body || !safe_value start || utf8_size start >= 8192 || len headers > 96:
         ret ""
@@ -626,7 +630,7 @@ close server :: Server -> Void =
         release_api server.lib
     void
 
-reason_phrase code :: Int -> String = check code:
+_reason_phrase code :: Int -> String = check code:
     200 -> "OK";
     201 -> "Created";
     202 -> "Accepted";
@@ -644,7 +648,7 @@ reason_phrase code :: Int -> String = check code:
     503 -> "Service Unavailable";
     else -> ""
 
-encode_response @response head_only :: Response, Boolean -> String =
+_encode_response @response head_only :: Response, Boolean -> String =
     status = response.status
     if status < 200 || status > 599 || response.error != "":
         ret ""
@@ -691,7 +695,7 @@ serve port handler :: Int, Function -> Void =
     close server
 
 # System TLS. Keep the platform's normal certificate and hostname checks.
-win_https @dest @req :: Endpoint, Request -> Response =
+_win_https @dest @req :: Endpoint, Request -> Response =
     lib = dyn_open "winhttp.dll"
     if lib == 0:
         ret failure "WinHTTP unavailable"
@@ -717,7 +721,7 @@ win_https @dest @req :: Endpoint, Request -> Response =
     dyn_close lib
     answer
 
-win_exchange lib handle @req :: Int, Int, Request -> Response =
+_win_exchange lib handle @req :: Int, Int, Request -> Response =
     fields = concat [h.name + ": " + h.value + "\r\n" | h in @req.headers]
     n = utf8_size req.body
     if n > 0 && req.header "Content-Type" == "":
@@ -777,19 +781,19 @@ trail ObjC:
     cls :: Int
     sel :: Int
 
-objc_name fn @name =
+_objc_name fn @name =
     c = dyn_cstr name
     id = dyn_call fn c
     dyn_free c
     id
 
-ns @api @s =
+_ns @api @s =
     c = dyn_cstr s
     value = dyn_call api.msg (objc_name api.cls "NSString") (objc_name api.sel "stringWithUTF8String:") c
     dyn_free c
     value
 
-mac_https @request :: Request -> Response =
+_mac_https @request :: Request -> Response =
     foundation = dyn_open "/System/Library/Frameworks/Foundation.framework/Foundation"
     lib = dyn_open "/usr/lib/libobjc.A.dylib"
     if lib == 0 || foundation == 0:
@@ -804,7 +808,7 @@ mac_https @request :: Request -> Response =
     dyn_close foundation
     response
 
-mac_exchange @api @request :: ObjC, Request -> Response =
+_mac_exchange @api @request :: ObjC, Request -> Response =
     msg = api.msg
     url = dyn_call msg (objc_name api.cls "NSURL") (objc_name api.sel "URLWithString:") (ns api request.url)
     if url == 0:
@@ -849,7 +853,7 @@ mac_exchange @api @request :: ObjC, Request -> Response =
 
 # Task results cross the thread boundary as owned text. Reframe the
 # decoded body and preserve application headers, status and transport errors.
-pack @response :: Response -> String =
+_pack @response :: Response -> String =
     if response.error != "":
         ret "!" + response.error
     parts = ["HTTP/1.1 " + text response.status + " " + response.reason + "\r\n"]

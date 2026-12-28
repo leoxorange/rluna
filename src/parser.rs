@@ -209,6 +209,15 @@ impl Parser {
             defs.push(self.def()?);
             self.skip_newlines();
         }
+        // A call resolves to a whole overload group before type checking.
+        let mut visibility = std::collections::HashMap::new();
+        for d in &defs {
+            if let Some((private, first)) = visibility.insert(&d.name, (d.private, d.name_span))
+                && private != d.private
+            {
+                return Err(mixed_visibility(&d.name, d.name_span, first));
+            }
+        }
         Ok(Program {
             links,
             trails,
@@ -294,6 +303,11 @@ impl Parser {
                     self.peek(),
                     TokenKind::Ident(_) | TokenKind::At | TokenKind::LParen | TokenKind::LBracket
                 );
+            let (fname, private) = if is_function {
+                function_name(fname, span)?
+            } else {
+                (fname, false)
+            };
             if fields.iter().any(|f| f.name == fname)
                 || (!is_function && methods.iter().any(|m| m.name == fname))
             {
@@ -304,7 +318,13 @@ impl Parser {
                 ));
             }
             if is_function {
-                let mut m = self.method(fname, span, col)?;
+                if let Some(other) = methods
+                    .iter()
+                    .find(|m| m.name == fname && m.private != private)
+                {
+                    return Err(mixed_visibility(&fname, span, other.span));
+                }
+                let mut m = self.method(fname, private, span, col)?;
                 if native {
                     if m.body.is_some() || m.sig.as_ref().is_none_or(|s| s.ret.is_none()) {
                         return Err(Diagnostic::error(
@@ -362,7 +382,7 @@ impl Parser {
     /// A function of a trail, after its name: `p1 p2 [:: sig] [= body]`.
     /// The body is the rest of the line, or the lines below indented
     /// further than the name; without one, the trails that follow give it.
-    fn method(&mut self, name: String, span: Span, col: usize) -> PResult<Method> {
+    fn method(&mut self, name: String, private: bool, span: Span, col: usize) -> PResult<Method> {
         let mut params = Vec::new();
         while let Some(p) = self.param()? {
             if params.iter().any(|q: &Param| q.name == p.name) {
@@ -413,6 +433,7 @@ impl Parser {
         };
         Ok(Method {
             name,
+            private,
             span,
             params,
             sig,
@@ -511,6 +532,7 @@ impl Parser {
             unreachable!()
         };
         plain(&name, start)?;
+        let (name, private) = function_name(name, start)?;
         let mut generic = Vec::new();
         if self.eat(&TokenKind::Lt) {
             loop {
@@ -573,6 +595,7 @@ impl Parser {
         let variables = crate::generics::bind(&generic, sig.as_mut(), start)?;
         Ok(Def {
             variables,
+            private,
             name,
             name_span: start,
             params,
@@ -1720,6 +1743,32 @@ fn binary(op: BinOp, lhs: Expr, rhs: Expr) -> Expr {
         },
         span,
     }
+}
+
+/// Only function declarations interpret the first underscore as visibility.
+fn function_name(name: String, span: Span) -> PResult<(String, bool)> {
+    let Some(bare) = name.strip_prefix('_') else {
+        return Ok((name, false));
+    };
+    if !bare.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !matches!(TokenKind::word(bare), TokenKind::Ident(_))
+    {
+        return Err(Diagnostic::error(
+            ErrorKind::DefinitionError,
+            span,
+            "expected a valid function name after the private marker `_`",
+        ));
+    }
+    Ok((bare.to_owned(), true))
+}
+
+fn mixed_visibility(name: &str, span: Span, first: Span) -> Diagnostic {
+    Diagnostic::error(
+        ErrorKind::DefinitionError,
+        span,
+        format!("all definitions of `{name}` must have the same visibility"),
+    )
+    .with_note(first, "this definition has different visibility")
 }
 
 /// A name being defined has no `.`: `et.pred` names a definition of

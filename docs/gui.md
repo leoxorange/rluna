@@ -8,10 +8,11 @@ macOS (an AppKit window, whose pixels Metal puts on the screen, with
 letters from CoreText) and on Windows (a Win32 window, with letters from
 GDI).
 
-The compiler includes `gui.luna`, `gui_flex.luna` and `gui_style.luna` from
-`src/std`. Run `lunac samples/soft_gui.luna -r` to try the
-[interactive form](../samples/soft_gui.luna). Resize it, open the duration
-menu and switch Motion off to compare the transitions.
+The compiler includes four files from `src/std`. Widget constructors live
+in `gui_views.luna`, flex containers in `gui_flex.luna` and style options
+in `gui_style.luna`. The layout, event and drawing code in `gui.luna`
+shares file-private helpers. See [layout and animation examples](../tests/cases/gui_flex.luna)
+and [window interaction tests](../tests/cases/window_soft.luna).
 
 ![Luna form at 125% display scale with the duration menu open](soft-gui.png)
 
@@ -253,6 +254,14 @@ main =
   middle), `key` ("a", "enter", "left", "f1", ...), `typed` (the
   character typed, in any language), `delta` (of the wheel: 120 for one
   notch), `width` and `height` (of a resize).
+- `gui_layout widgets width height` returns the positioned widgets for a
+  logical viewport. For custom animation, `gui_progress elapsed duration easing`
+  gives progress in thousandths. `gui_animate widgets previous focus hover pressed now duration`
+  computes the next set of motions. Use `gui_levels motion now easing` to
+  sample one motion. Times and durations are in milliseconds.
+- `gui_popup widgets target current first height` computes a select menu's
+  visible rows and placement. `gui_option_at popup x y` gives the option
+  index under a point or -1 outside the menu.
 - `gui_depth_rows w.id left top rows` draws an array of scanlines at the
   given logical origin. Each row contains `DepthSpan` records covering
   `[first, last)`. At local column `x`, the largest positive `q + x * dx`

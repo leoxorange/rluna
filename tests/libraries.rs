@@ -132,6 +132,41 @@ fn graphics_presentation_is_optional() {
 }
 
 #[test]
+fn private_functions_cannot_be_exported() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let source = root.join("visibility.luna");
+    fs::write(
+        &source,
+        "_hidden x :: Int -> Int = x + 1\nvisible x :: Int -> Int = hidden x\n",
+    )
+    .unwrap();
+    let output = root.join("visibility.dll");
+    compile(&source, &output, &["--shared", "--target=windows-x64"]);
+    let bytes = fs::read(&output).unwrap();
+    assert!(bytes.windows(8).any(|s| s == b"visible\0"));
+    assert!(!bytes.windows(7).any(|s| s == b"hidden\0"));
+    for name in ["hidden", "_hidden"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_lunac"))
+            .arg(&source)
+            .args([
+                "--shared",
+                "--target=windows-x64",
+                &format!("--export={name}"),
+            ])
+            .arg("-o")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert!(!run.status.success());
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            stderr.contains("cannot export private function"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn reject_ambiguous_or_managed_exports() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let source = root.join("invalid-export.luna");

@@ -49,6 +49,7 @@ pub struct Trail {
 #[derive(Debug, Clone)]
 pub struct Method {
     pub name: String,
+    pub private: bool,
     pub span: Span,
     pub params: Vec<Param>,
     pub sig: Option<Signature>,
@@ -94,6 +95,8 @@ pub struct Def {
     /// Type parameters occurring in a parameter or result, with the
     /// number of enclosing array dimensions. The result is slot params.len().
     pub variables: Vec<(String, usize, usize)>,
+    /// The declaration's leading underscore is not part of the callable name.
+    pub private: bool,
     pub name: String,
     pub name_span: Span,
     pub params: Vec<Param>,
@@ -483,7 +486,8 @@ pub fn dump(program: &Program) -> String {
                 .iter()
                 .map(|p| format!("{}{}", if p.borrowed { "@" } else { "" }, p.name))
                 .collect();
-            write!(out, "\n  (fn {} ({})", m.name, params.join(" ")).unwrap();
+            let prefix = if m.private { "_" } else { "" };
+            write!(out, "\n  (fn {prefix}{} ({})", m.name, params.join(" ")).unwrap();
             if let Some(body) = &m.body {
                 out.push('\n');
                 dump_stmts(&mut out, &body.stmts, 4);
@@ -509,7 +513,8 @@ pub fn dump(program: &Program) -> String {
             .iter()
             .map(|p| format!("{}{}", if p.borrowed { "@" } else { "" }, p.name))
             .collect();
-        write!(out, "(def {} ({})", def.name, params.join(" ")).unwrap();
+        let prefix = if def.private { "_" } else { "" };
+        write!(out, "(def {prefix}{} ({})", def.name, params.join(" ")).unwrap();
         if let Some(sig) = &def.sig {
             let ps: Vec<String> = sig.params.iter().map(|t| t.to_string()).collect();
             write!(out, " :: ({})", ps.join(", ")).unwrap();
@@ -730,228 +735,6 @@ fn dump_expr(out: &mut String, e: &Expr, indent: usize) {
                 dump_expr(out, a, indent);
             }
             out.push(')');
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Renaming global references
-// ---------------------------------------------------------------------------
-
-/// Point the references in `def` to the global functions in `renames` at
-/// their new names. Used to keep the standard library calling its own
-/// functions when a program defines functions with the same names. A
-/// variable of the same name in `def` keeps its name: only calls, and bare
-/// names that are not variables there, are renamed.
-pub fn rename_globals(def: &mut Def, renames: &std::collections::HashMap<String, String>) {
-    let mut variables: Vec<String> = Vec::new();
-    for p in &def.params {
-        match &p.pattern {
-            None => variables.push(p.name.clone()),
-            Some(Pattern::Cons { heads, rest }) => {
-                variables.extend(heads.iter().chain([rest]).map(|(n, _)| n.clone()))
-            }
-            Some(Pattern::Empty) => {}
-        }
-    }
-    collect_variables(&def.body.stmts, &mut variables);
-    for stmt in &mut def.body.stmts {
-        rename_stmt(stmt, renames, &variables);
-    }
-}
-
-fn collect_variables(stmts: &[Stmt], out: &mut Vec<String>) {
-    for stmt in stmts {
-        match stmt {
-            Stmt::Let { name, value, .. } => {
-                out.push(name.clone());
-                collect_block_variables(value, out);
-            }
-            Stmt::Loop {
-                pos,
-                var,
-                source,
-                body,
-                ..
-            } => {
-                out.extend(pos.iter().map(|(p, _)| p.clone()));
-                out.push(var.clone());
-                collect_block_variables(source, out);
-                collect_variables(body, out);
-            }
-            Stmt::Expr(e) => collect_block_variables(e, out),
-        }
-    }
-}
-
-/// The variables made in the blocks of the `if`s in `e`.
-fn collect_block_variables(e: &Expr, out: &mut Vec<String>) {
-    let mut go = |e: &Expr| collect_block_variables(e, out);
-    match &e.kind {
-        ExprKind::Int(_)
-        | ExprKind::Float(_)
-        | ExprKind::Str(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Void
-        | ExprKind::Over
-        | ExprKind::Jump
-        | ExprKind::Name(_) => {}
-        ExprKind::Call { args, .. } | ExprKind::Array(args) => args.iter().for_each(go),
-        ExprKind::Binary { lhs, rhs, .. } | ExprKind::Range(lhs, rhs) => {
-            go(lhs);
-            go(rhs);
-        }
-        ExprKind::Neg(x) | ExprKind::Not(x) | ExprKind::Field(x, _, _) | ExprKind::Is(x, _) => {
-            go(x)
-        }
-        ExprKind::Ret(x) => x.iter().for_each(|x| go(x)),
-        ExprKind::Record(fields) => fields.iter().for_each(|(_, _, v)| go(v)),
-        ExprKind::Method { receiver, args, .. } => {
-            go(receiver);
-            args.iter().for_each(go);
-        }
-        ExprKind::Lambda { params, body } => {
-            out.extend(params.iter().map(|p| p.name.clone()));
-            collect_block_variables(body, out);
-        }
-        ExprKind::Apply { callee, args } => {
-            go(callee);
-            args.iter().for_each(go);
-        }
-        ExprKind::Comprehension { body, clauses } => {
-            go(body);
-            for c in clauses {
-                match c {
-                    Clause::Gen { source, .. } => go(source),
-                    Clause::Guard(g) => go(g),
-                }
-            }
-        }
-        ExprKind::Check {
-            scrutinee,
-            arms,
-            else_arm,
-        } => {
-            go(scrutinee);
-            for arm in arms {
-                go(&arm.pattern);
-                go(&arm.body);
-            }
-            if let Some(e) = else_arm {
-                go(e);
-            }
-        }
-        ExprKind::If {
-            cond,
-            then,
-            else_block,
-        } => {
-            go(cond);
-            collect_variables(then, out);
-            if let Some(block) = else_block {
-                collect_variables(block, out);
-            }
-        }
-    }
-}
-
-fn rename_stmt(
-    stmt: &mut Stmt,
-    renames: &std::collections::HashMap<String, String>,
-    vars: &[String],
-) {
-    match stmt {
-        Stmt::Let { value, .. } | Stmt::Expr(value) => rename_expr(value, renames, vars),
-        Stmt::Loop { source, body, .. } => {
-            rename_expr(source, renames, vars);
-            for s in body {
-                rename_stmt(s, renames, vars);
-            }
-        }
-    }
-}
-
-fn rename_expr(e: &mut Expr, renames: &std::collections::HashMap<String, String>, vars: &[String]) {
-    let go = |e: &mut Expr| rename_expr(e, renames, vars);
-    match &mut e.kind {
-        ExprKind::Int(_)
-        | ExprKind::Float(_)
-        | ExprKind::Str(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Over
-        | ExprKind::Jump
-        | ExprKind::Void => {}
-        ExprKind::Name(n) => {
-            if !vars.contains(n)
-                && let Some(new) = renames.get(n)
-            {
-                *n = new.clone();
-            }
-        }
-        ExprKind::Call { callee, args, .. } => {
-            // (A variable holding a function is called by its name too.)
-            if !vars.contains(callee)
-                && let Some(new) = renames.get(callee)
-            {
-                *callee = new.clone();
-            }
-            args.iter_mut().for_each(go);
-        }
-        ExprKind::Lambda { body, .. } => go(body),
-        ExprKind::Apply { callee, args } => {
-            go(callee);
-            args.iter_mut().for_each(go);
-        }
-        ExprKind::Binary { lhs, rhs, .. } => {
-            go(lhs);
-            go(rhs);
-        }
-        ExprKind::Range(a, b) => {
-            go(a);
-            go(b);
-        }
-        ExprKind::Neg(x) | ExprKind::Not(x) | ExprKind::Field(x, _, _) | ExprKind::Is(x, _) => {
-            go(x)
-        }
-        ExprKind::Record(fields) => fields.iter_mut().for_each(|(_, _, v)| go(v)),
-        ExprKind::Method { receiver, args, .. } => {
-            go(receiver);
-            args.iter_mut().for_each(go);
-        }
-        ExprKind::Ret(x) => x.iter_mut().for_each(|x| go(x)),
-        ExprKind::Array(items) => items.iter_mut().for_each(go),
-        ExprKind::Comprehension { body, clauses } => {
-            go(body);
-            for c in clauses {
-                match c {
-                    Clause::Gen { source, .. } => go(source),
-                    Clause::Guard(g) => go(g),
-                }
-            }
-        }
-        ExprKind::Check {
-            scrutinee,
-            arms,
-            else_arm,
-        } => {
-            go(scrutinee);
-            for arm in arms {
-                go(&mut arm.pattern);
-                go(&mut arm.body);
-            }
-            if let Some(e) = else_arm {
-                go(e);
-            }
-        }
-        ExprKind::If {
-            cond,
-            then,
-            else_block,
-        } => {
-            go(cond);
-            for s in then.iter_mut().chain(else_block.iter_mut().flatten()) {
-                rename_stmt(s, renames, vars);
-            }
         }
     }
 }

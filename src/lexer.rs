@@ -88,6 +88,24 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
+    pub(crate) fn word(word: &str) -> Self {
+        match word {
+            "check" => TokenKind::Check,
+            "if" => TokenKind::If,
+            "else" => TokenKind::Else,
+            "true" => TokenKind::True,
+            "false" => TokenKind::False,
+            "loop" => TokenKind::Loop,
+            "in" => TokenKind::In,
+            "ret" => TokenKind::Ret,
+            "over" => TokenKind::Over,
+            "jump" => TokenKind::Jump,
+            "trail" => TokenKind::Trail,
+            "native" => TokenKind::Native,
+            _ => TokenKind::Ident(word.to_string()),
+        }
+    }
+
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Int(v) => format!("number `{v}`"),
@@ -327,21 +345,7 @@ impl<'a> Lexer<'a> {
                     // Keywords are lexed exactly like names and then looked
                     // up in this table. That is why a keyword cannot be used
                     // as a variable name: it never becomes an `Ident`.
-                    let kind = match word {
-                        "check" => TokenKind::Check,
-                        "if" => TokenKind::If,
-                        "else" => TokenKind::Else,
-                        "true" => TokenKind::True,
-                        "false" => TokenKind::False,
-                        "loop" => TokenKind::Loop,
-                        "in" => TokenKind::In,
-                        "ret" => TokenKind::Ret,
-                        "over" => TokenKind::Over,
-                        "jump" => TokenKind::Jump,
-                        "trail" => TokenKind::Trail,
-                        "native" => TokenKind::Native,
-                        _ => TokenKind::Ident(word.to_string()),
-                    };
+                    let kind = TokenKind::word(word);
                     self.push(kind, start);
                 }
                 _ => {

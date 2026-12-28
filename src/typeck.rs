@@ -515,6 +515,7 @@ pub fn check(hir: &Hir) -> Result<Tir, Vec<Diagnostic>> {
 pub(crate) fn check_roots(hir: &Hir, roots: &[(FuncId, Vec<Ty>)]) -> Result<Tir, Vec<Diagnostic>> {
     let mut tc = Checker {
         hir,
+        current_file: 0,
         instances: Vec::new(),
         map: HashMap::new(),
         warnings: Vec::new(),
@@ -589,6 +590,8 @@ pub(crate) fn check_roots(hir: &Hir, roots: &[(FuncId, Vec<Ty>)]) -> Result<Tir,
 }
 
 struct Checker<'a> {
+    /// Method lookup happens after the receiver type becomes known.
+    current_file: usize,
     hir: &'a Hir,
     instances: Vec<Instance>,
     /// (function, argument types) -> instance. Memoizing here is what makes
@@ -727,6 +730,7 @@ impl<'a> Checker<'a> {
     fn check_instance(&mut self, id: InstId) -> Result<(Vec<TStmt>, Vec<Ty>, Ty), Diagnostic> {
         let hir = self.hir;
         let func = &hir.funcs[self.instances[id].func];
+        self.current_file = func.file;
         let params = &self.instances[id].params;
         // The parameters are the first variables, typed by this instance.
         let mut local_tys = params.clone();
@@ -1247,6 +1251,15 @@ impl<'a> Checker<'a> {
             };
             return Err(err(span, msg));
         };
+        if m.private_file.is_some_and(|file| file != self.current_file) {
+            return Err(err(
+                span,
+                format!(
+                    "function `{name}` is private to the file defining `{}`",
+                    shown_trail(&m.from)
+                ),
+            ));
+        }
         if !m.shapes.iter().any(|s| s.len() == nargs) {
             let counts: Vec<String> = m.shapes.iter().map(|s| s.len().to_string()).collect();
             return Err(err(
@@ -1746,12 +1759,8 @@ impl<'a> Checker<'a> {
                     });
                 }
                 if *op == BinOp::Index && lhs.ty.as_kind() == Some(Kind::Sequence) {
-                    let name = if self.hir.groups.contains_key("std.sequence_get") {
-                        "std.sequence_get"
-                    } else {
-                        "sequence_get"
-                    };
-                    return self.call_typed(name, vec![lhs, rhs], span);
+                    // The indexing operator always uses the private prelude implementation.
+                    return self.call_typed("std$std.sequence_get", vec![lhs, rhs], span);
                 }
                 if *op == BinOp::Concat {
                     self.concat(lhs, rhs, span)?

@@ -664,6 +664,24 @@ a few more rules:
 - a linked file can link other files too (its paths also start at the folder of main.luna), and files may link each other.
 - a name defined in a file cannot also be linked into it by name: give the linked one another name with `>`.
 
+#### File-private functions
+
+A leading `_` on a function declaration limits access to the defining file. Use the name without that marker for calls, recursion and function values.
+
+```luna
+# math_ops.luna
+_double x = x * 2
+quadruple x = double (double x)
+```
+
+```luna
+# main.luna
+| math_ops > ops
+main = echo (ops.quadruple 3)  # 12
+```
+
+The compiler rejects `ops.double`, `ops._double` and `| math_ops#double`, even with an alias. Private functions are excluded from shared library exports, including explicit `--export` requests. All overloads of a name must agree on visibility. The same rule applies to trail methods. Underscores in parameter, local variable and field names remain part of the name.
+
 ## chapter 2. internal values and functions
 
 since we have numeric, string and array, now we need some functions to help us do more things. They are written in luna itself, in the standard library (`src/std/std.luna`, see chapter 4), on top of a few primitives the compiler gives:

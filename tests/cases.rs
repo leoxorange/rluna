@@ -183,6 +183,57 @@ fn cases() {
 }
 
 #[test]
+fn standard_library_helpers_are_file_private() {
+    for name in [
+        "sequence_get",
+        "merge_runs",
+        "key_position",
+        "gui_same",
+        "gui_window_open",
+        "gui_pick",
+        "gui_draw",
+        "task_defer",
+        "task_status",
+    ] {
+        let src = SourceFile::new("main.luna", format!("main = echo {name}\n"));
+        let err = driver::compile(Input::Luna(&src), &Options::default())
+            .err()
+            .unwrap();
+        assert!(
+            err.message
+                .contains(&format!("cannot find symbol `{name}`")),
+            "{}",
+            err.message
+        );
+    }
+    for (module, name) in [
+        ("fs", "inspect"),
+        ("path", "last_at"),
+        ("json", "parse_one"),
+        ("http", "socket_reader"),
+        ("math", "quarter_turns"),
+    ] {
+        for link in [
+            format!("| {module}#{name} > f\nmain = echo 1"),
+            format!("| {module} > m\nmain = echo m.{name}"),
+        ] {
+            let src = SourceFile::new("main.luna", link);
+            let opts = Options {
+                files: Some(&|_| None),
+                ..Options::default()
+            };
+            let err = driver::compile(Input::Luna(&src), &opts).err().unwrap();
+            assert!(
+                err.message
+                    .contains(&format!("function `{name}` is private")),
+                "{}",
+                err.message
+            );
+        }
+    }
+}
+
+#[test]
 fn compile_errors() {
     let cases = [
         (
@@ -903,6 +954,76 @@ fn compile_errors() {
 #[test]
 fn link_errors() {
     let cases: &[(&[(&str, &str)], &str)] = &[
+        (
+            &[
+                ("main.luna", "| m#helper > alias\nmain = echo 1"),
+                ("m.luna", "_helper x = x"),
+            ],
+            "function `helper` is private to `m.luna`",
+        ),
+        (
+            &[
+                ("main.luna", "| m#_helper\nmain = echo 1"),
+                ("m.luna", "_helper x = x"),
+            ],
+            "function `_helper` is private to `m.luna`",
+        ),
+        (
+            &[
+                ("main.luna", "| m\nmain = echo (m.helper 1)"),
+                ("m.luna", "_helper x = x"),
+            ],
+            "function `helper` is private to `m.luna`",
+        ),
+        (
+            &[
+                ("main.luna", "| m > q\nmain = echo q._helper"),
+                ("m.luna", "_helper = 1"),
+            ],
+            "function `_helper` is private to `m.luna`",
+        ),
+        (
+            &[
+                ("main.luna", "| m > q\nmain = echo (map q.helper [1])"),
+                ("m.luna", "_helper x = x"),
+            ],
+            "function `helper` is private to `m.luna`",
+        ),
+        (
+            &[
+                ("main.luna", "| m\n_helper = 1\nmain = echo m.value"),
+                ("m.luna", "| main#helper\nvalue = helper"),
+            ],
+            "function `helper` is private to `main.luna`",
+        ),
+        (
+            &[
+                ("main.luna", "| m#Box\nmain = echo ((Box {}).step 1)"),
+                ("m.luna", "trail Box:\n    _step x = x"),
+            ],
+            "function `step` is private",
+        ),
+        (
+            &[
+                (
+                    "main.luna",
+                    "| m#Box\ntrail Child follow Box:\n    n = 0\nmain = echo ((Child {}).step 1)",
+                ),
+                ("m.luna", "trail Box:\n    _step x = x"),
+            ],
+            "function `step` is private",
+        ),
+        (
+            &[(
+                "main.luna",
+                "_f x :: Int = x\nf s :: String = s\nmain = echo 1",
+            )],
+            "all definitions of `f` must have the same visibility",
+        ),
+        (
+            &[("main.luna", "_ = 1\nmain = echo 1")],
+            "expected a valid function name",
+        ),
         (
             &[("main.luna", "| nothere\nmain = echo 1")],
             "cannot find the file `nothere.luna` or `nothere/nothere.luna`",

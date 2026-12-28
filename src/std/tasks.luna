@@ -12,17 +12,19 @@ failure @why :: String -> Result = Result {error = copy why}
 trail Task:
     id :: Int
 
-native task_defer @value :: String -> Int
-native task_timer deadline :: Int -> Int
-native task_pause ms :: Int -> Void
-native task_status id :: Int -> Int
-native task_take id :: Int -> String?
-native task_cancel id :: Int -> Void
+native _task_defer @value :: String -> Int
+native _task_timer deadline :: Int -> Int
+native _task_pause ms :: Int -> Void
+native _task_status id :: Int -> Int
+native _task_take id :: Int -> String?
+native _task_cancel id :: Int -> Void
 native task_cancelled :: Boolean
 
-task_invoke work :: Function -> String = work 0
+_task_invoke work :: Function -> String = work 0
 async work :: Function -> Task = Task {id = task_defer (task_invoke work)}
+# A cancelled or collected task is ready, but has no result to deliver.
 ready @job :: Task -> Boolean = task_status job.id != 0
+task_has_result @job :: Task -> Boolean = task_status job.id == 1
 cancel job :: Task -> Void = task_cancel job.id
 
 await job :: Task -> Result = await job (-1)

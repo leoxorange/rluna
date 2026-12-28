@@ -1,0 +1,16 @@
+_helper n :: Int -> Int = check n:
+    0 -> 0;
+    else -> 1 + helper (n - 1)
+_helper s :: String -> Int = len s
+_bias = 2
+_twice x = x * 2
+
+public n = helper n + helper "abc" + bias
+values xs = map twice xs
+
+trail Counter:
+    _offset :: Int
+    _step x = x + _offset
+    advance x = step x
+
+inside c = c.step 1

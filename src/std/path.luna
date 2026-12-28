@@ -1,5 +1,5 @@
 # Lexical operations return slash-separated paths on both hosts.
-slashes @s :: String -> String =
+_slashes @s :: String -> String =
     parts = []
     loop c in @s:
         if c == "\\":
@@ -8,7 +8,7 @@ slashes @s :: String -> String =
             parts = parts ++ [copy c]
     concat parts
 
-root @s :: String -> String =
+_root @s :: String -> String =
     if slice s 0 2 == "//":
         ret "//"
     if slice s 0 1 == "/":
@@ -22,7 +22,9 @@ absolute @s :: String -> Boolean = root (slashes s) != ""
 normalize @s :: String -> String =
     raw = slashes s
     prefix = root raw
-    protected = gui_pick (prefix == "//") 2 0
+    protected = check prefix:
+        "//" -> 2;
+        else -> 0
     parts = []
     loop part in split (slice raw (len prefix) (len raw)) "/":
         if part == "" || part == ".":
@@ -52,7 +54,7 @@ join @base @child :: String, String -> String =
         else -> "/"
     normalize (base + separator + child)
 
-last_at @s @sep =
+_last_at @s @sep =
     pos = -1
     loop i, c in @s:
         if c == sep:

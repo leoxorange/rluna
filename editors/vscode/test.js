@@ -51,6 +51,15 @@ exports.run = async () => {
   await check(main, '#greet, double', 'greet', [['util.luna', 6, 0, 'greet']]);
   await check(await open('links/geometry.luna'), 'double (w', 'double', [['util.luna', 5, 0, 'double']]);
   await check(await open('links/util/util.luna'), 'geo.area', 'area', [['geometry.luna', 4, 0, 'area']]);
+  const helpers = await open('links/visibility.luna');
+  await check(helpers, 'map twice', 'twice', [['visibility.luna', 6, 0, '_twice']]);
+  await check(helpers, 'advance x = step', 'step', [['visibility.luna', 13, 4, '_step']]);
+  const caller = await vscode.workspace.openTextDocument({
+    language: 'luna', content: '| links/visibility > v\n| links/visibility#twice > alias\nmain = v.twice 2'
+  });
+  await check(caller, '#twice', 'twice', []);
+  await check(caller, '> alias', 'alias', []);
+  await check(caller, 'v.twice', 'twice', []);
 
   const buffer = await vscode.workspace.openTextDocument({ language: 'luna', content: [
     'total [] = 0',
@@ -91,10 +100,15 @@ exports.run = async () => {
   await checkLibrary(std, 'm.clamp', 'clamp', 'math.luna', 1);
   await checkLibrary(std, 'echo', 'echo', 'std.luna', 2);
   const gui = await vscode.workspace.openTextDocument({
-    language: 'luna', content: 'view = row 12 [label "Hello", select ["A"] 0 gui_same_with]'
+    language: 'luna', content: 'view = row 12 [label "Hello", select ["A"] 0 (\\state x -> state)]'
   });
   await checkLibrary(gui, 'row 12', 'row', 'gui_flex.luna', 1);
-  await checkLibrary(gui, 'select [', 'select', 'gui.luna', 1);
+  await checkLibrary(gui, 'select [', 'select', 'gui_views.luna', 1);
+  const helpersHidden = await vscode.workspace.openTextDocument({
+    language: 'luna', content: '| http\nmain = echo (http.endpoint "x")\ntest = gui_pick true 1 0'
+  });
+  await check(helpersHidden, 'http.endpoint', 'endpoint', []);
+  await check(helpersHidden, 'gui_pick true', 'gui_pick', []);
   const web = await vscode.workspace.openTextDocument({
     language: 'luna', content: '| http\nmain = echo http.get "http://localhost/"'
   });

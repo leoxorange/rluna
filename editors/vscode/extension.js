@@ -69,7 +69,11 @@ function indexDocument(document) {
       const target = location(document, line, start, name);
       if (!indent || native || (trail && params)) {
         scope = { trail, indent: start, bindings: [] };
-        index.definitions.push({ name, trail: native ? undefined : trail, target });
+        const privateFunction = name.startsWith('_');
+        index.definitions.push({
+          name: privateFunction ? name.slice(1) : name, privateFunction,
+          trail: native ? undefined : trail, target
+        });
         for (const param of params.matchAll(identifier)) {
           const column = start + name.length + (types?.length ?? 0) + param.index;
           scope.bindings.push({ name: param[0], target: location(document, line, column, param[0]) });
@@ -84,8 +88,10 @@ function indexDocument(document) {
   return index;
 }
 
-function definitions(index, name, trail) {
-  return index.definitions.filter(d => d.name === name && d.trail === trail).map(d => d.target);
+function definitions(index, name, trail, external = false) {
+  return index.definitions.filter(d =>
+    d.name === name && d.trail === trail && !(external && d.privateFunction)
+  ).map(d => d.target);
 }
 
 function bindingAt(scope, name, position) {
@@ -120,7 +126,7 @@ async function linked(document, { module, name }, token) {
   while (folder && !token.isCancellationRequested) {
     for (const file of [module + '.luna', module + '/' + base + '.luna']) {
       const index = await open(vscode.Uri.joinPath(folder, file));
-      if (index) return definitions(index, name);
+      if (index) return definitions(index, name, undefined, true);
     }
     if (!root || folder.path === root.path) break;
     const parent = vscode.Uri.joinPath(folder, '..');
@@ -130,7 +136,7 @@ async function linked(document, { module, name }, token) {
   if (!['math', 'http', 'fs', 'path', 'json'].includes(module) || token.isCancellationRequested) return [];
   const file = module === 'math' && mathExports.has(name) ? 'std.luna' : module + '.luna';
   const index = await open(vscode.Uri.joinPath(std, file));
-  return index ? definitions(index, name) : [];
+  return index ? definitions(index, name, undefined, true) : [];
 }
 
 async function provideDefinition(document, position, token) {
@@ -180,7 +186,7 @@ async function provideDefinition(document, position, token) {
   for (const file of library) {
     if (token.isCancellationRequested) return;
     const other = await open(vscode.Uri.joinPath(std, file));
-    if (other) results.push(...definitions(other, name));
+    if (other) results.push(...definitions(other, name, undefined, true));
   }
   return results;
 }

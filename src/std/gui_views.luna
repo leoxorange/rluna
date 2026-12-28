@@ -1,3 +1,111 @@
+# -- widgets -----------------------------------------------------------------
+
+# One thing in the window of `run`. Its listeners are the functions `run`
+# calls when something happens to it; each takes the state, and gives the
+# new state:
+#
+#   on_click   (state)                  a button or choice was clicked,
+#                                       or Enter was pressed in an input
+#   on_select  (state, index)           a dropdown option was chosen
+#   on_text    (state, text)            the text of an input was changed
+#   on_key     (state, key)             a key went down (see Event)
+#   on_tick    (state)                  the time of `every` went by
+#   on_mouse   (state, kind, x, y)      the mouse went "down", "move"d or
+#                                       went "up" on a canvas, at x, y
+#
+# and `paint` (canvas, @state) draws a canvas. Widgets are made with the
+# functions below, not written out.
+trail Widget follow Copy:
+    kind :: String
+    caption :: String = ""
+    x :: Int = -1
+    y :: Int = -1
+    width :: Int = 0
+    height :: Int = 0
+    beside :: Boolean = false
+    checked :: Boolean = false
+    size :: Int = 16
+    interval :: Int = 0
+    children :: [Widget] = []
+    layout :: Flex = Flex {}
+    item :: FlexItem = FlexItem {}
+    style :: WidgetStyle = WidgetStyle {}
+    options :: [String] = []
+    selected :: Int = -1
+    details :: GuiDetails = GuiDetails {}
+    clip :: GuiClip = GuiClip {}
+    on_done :: Function = gui_same_with
+    on_select :: Function = gui_same_with
+    on_click :: Function = gui_same
+    on_text :: Function = gui_same_with
+    on_key :: Function = gui_same_with
+    on_tick :: Function = gui_same
+    on_mouse :: Function = gui_same_mouse
+    paint :: Function = gui_no_paint
+
+_gui_same state = state
+_gui_same_with state x = state
+_gui_same_mouse state kind x y = state
+_gui_no_paint c @state = void
+
+# A line of text.
+label @s :: String -> Widget = Widget {kind = "label", caption = copy s}
+
+# A line of large text.
+heading @s :: String -> Widget = Widget {kind = "label", caption = copy s, size = 24}
+
+# A button showing `s`; clicking it calls `on_click`.
+button @s on_click :: String, Function -> Widget =
+    Widget {kind = "button", caption = copy s, on_click = on_click}
+
+# A box to type a line of text in, showing `value`. Each change calls
+# `on_text` with the state and the new text: the listener keeps it in the
+# state, and the view shows it in the box again.
+input @value on_text :: String, Function -> Widget =
+    Widget {kind = "input", caption = copy value, on_text = on_text}
+
+# An input where Enter also calls `on_enter`.
+input @value on_text on_enter :: String, Function, Function -> Widget =
+    Widget {kind = "input", caption = copy value, on_text = on_text, on_click = on_enter}
+
+# A box that is ticked when `checked`, with `s` beside it; clicking it
+# calls `on_click`, which gives the state with the box ticked or not.
+checkbox @s checked on_click :: String, Boolean, Function -> Widget =
+    Widget {kind = "checkbox", caption = copy s, checked = checked, on_click = on_click}
+
+# A place of `width` x `height` pixels where `paint` (canvas, @state)
+# draws what it wants.
+canvas width height paint :: Int, Int, Function -> Widget =
+    Widget {kind = "canvas", width = width, height = height, paint = paint}
+
+# A canvas that also listens to the mouse: `on_mouse` (state, kind, x, y),
+# with x and y counted from the canvas.
+canvas width height paint on_mouse :: Int, Int, Function, Function -> Widget =
+    Widget {kind = "canvas", width = width, height = height, paint = paint, on_mouse = on_mouse}
+
+# Not shown: calls `listener` (state, key) for every key that goes down.
+on_key listener :: Function -> Widget = Widget {kind = "keys", on_key = listener}
+
+# Not shown: calls `listener` (state) every `ms` milliseconds.
+every ms listener :: Int, Function -> Widget =
+    Widget {kind = "timer", interval = max ms 1, on_tick = listener}
+
+# Radio buttons in a group read the same selection from the view state.
+radio @s checked on_click :: String, Boolean, Function -> Widget =
+    Widget {kind = "radio", caption = copy s, checked = checked, on_click = on_click}
+
+toggle @s checked on_click :: String, Boolean, Function -> Widget =
+    Widget {kind = "toggle", caption = copy s, checked = checked, on_click = on_click}
+
+# A controlled dropdown. The listener receives the zero-based option index.
+select @options selected on_select :: [String], Int, Function -> Widget =
+    caption = ""
+    if selected >= 0 && selected < len options:
+        caption = at options selected
+    Widget {kind = "select", caption = caption, options = copy options, selected = selected, on_select = on_select}
+
+# -- scrollable views, dialogs and tasks -------------------------------------
+
 # Controlled views use application state for selection, expansion and
 # scroll position. All geometry stays in logical pixels.
 trail GuiDetails follow Copy:
@@ -14,65 +122,8 @@ trail GuiClip follow Copy:
     width :: Int = 0
     height :: Int = 0
 
-gui_intersect @c x y width height :: GuiClip, Int, Int, Int, Int -> GuiClip =
-    if !c.active:
-        ret GuiClip {active = true, x = x, y = y, width = width, height = height}
-    left = max x c.x
-    top = max y c.y
-    GuiClip {active = true, x = left, y = top,
-        width = max 0 (min (x + width) (c.x + c.width) - left),
-        height = max 0 (min (y + height) (c.y + c.height) - top)}
-
-gui_inside @c x y :: GuiClip, Int, Int -> Boolean =
-    !c.active || (x >= c.x && x < c.x + c.width && y >= c.y && y < c.y + c.height)
-
-gui_visible @w :: Widget -> Boolean =
-    if !w.clip.active:
-        ret true
-    c = gui_intersect w.clip w.x w.y w.width w.height
-    c.width > 0 && c.height > 0
-
-gui_limit win @w x y width height =
-    c = gui_intersect w.clip x y width height
-    gui_clip win c.x c.y c.width c.height
-
 scroll_view height offset on_scroll child :: Int, Int, Function, Widget -> Widget =
     Widget {kind = "scroll", height = height, selected = offset, on_select = on_scroll, children = [child]}
-
-gui_viewport @w x y width height :: Widget, Int, Int, Int, Int -> [Widget] =
-    child = at w.children 0
-    inner = max 0 (width - 12)
-    size = gui_measure child inner
-    limit = max 0 (size.height - height)
-    offset = min limit (max 0 w.selected)
-    placed = [Widget {kind = "scroll", x = x, y = y, width = width, height = height,
-        selected = offset, details = GuiDetails {limit = limit}, on_select = copy w.on_select}]
-    loop item in gui_arrange child size x (y - offset) inner size.height:
-        clip = gui_intersect item.clip x y inner height
-        placed = placed ++ [gui_build item item.x item.y item.width item.height false item.item item.style [] clip]
-    placed
-
-gui_scroll @widgets modal x y delta state =
-    target = -1
-    loop i, w in @widgets:
-        if i > modal && w.kind == "scroll" && gui_inside w.clip x y && x >= w.x && x < w.x + w.width && y >= w.y && y < w.y + w.height:
-            target = i
-    loop i, w in @widgets:
-        if i == target:
-            step = gui_pick (delta > 0) (-1) 1 * max 1 (round (abs delta * 40 / 120))
-            offset = min w.details.limit (max 0 (w.selected + step))
-            if offset != w.selected:
-                state = w.on_select state offset
-    state
-
-gui_draw_scroll win @w =
-    if w.details.limit > 0:
-        x = w.x + w.width - 7
-        length = min w.height (max 18 (round (w.height * w.height / (w.height + w.details.limit))))
-        y = w.y + round ((w.height - length) * w.selected / w.details.limit)
-        gui_fill_round_rect win x w.y 5 w.height 3 gui_pressed
-        gui_fill_round_rect win x y 5 length 3 gui_muted
-    void
 
 # Dialogs are top-level overlays. Escape and the close button call
 # on_close. Pointer and keyboard navigation stay inside the top dialog.
@@ -80,23 +131,11 @@ dialog @title width children on_close :: String, Int, [Widget], Function -> Widg
     title_row = row 12 [grow 1 (heading title), button "Close" (copy on_close)]
     Widget {kind = "dialog", width = width, children = [title_row] ++ children, on_click = on_close}
 
-gui_modal @widgets :: [Widget] -> Int =
-    found = -1
-    loop i, w in @widgets:
-        if w.kind == "dialog":
-            found = i
-    found
-
 # The result is consumed on the window thread, never on a pool thread.
 on_task @job on_done :: Task, Function -> Widget =
     Widget {kind = "task", details = GuiDetails {job = job.id}, on_done = on_done}
 
-gui_complete @widgets state =
-    loop w in @widgets:
-        if w.kind == "task" && w.details.job > 0 && task_status w.details.job == 1:
-            outcome = await (Task {id = w.details.job})
-            state = w.on_done state outcome
-    state
+# -- tables and trees --------------------------------------------------------
 
 table @headers @rows selected on_choose :: [String], [[String]], Int, Function -> Widget =
     Widget {kind = "table", options = copy headers, details = GuiDetails {rows = copy rows},
@@ -108,7 +147,7 @@ trail TreeNode follow Copy:
     expanded :: Boolean = false
     children :: [TreeNode] = []
 
-gui_nodes @nodes depth :: [TreeNode], Int -> GuiDetails =
+_gui_nodes @nodes depth :: [TreeNode], Int -> GuiDetails =
     rows = []
     ids = []
     depths = []
@@ -130,72 +169,3 @@ gui_nodes @nodes depth :: [TreeNode], Int -> GuiDetails =
 
 tree @nodes selected on_choose :: [TreeNode], Int, Function -> Widget =
     Widget {kind = "tree", details = gui_nodes nodes 0, selected = selected, on_select = on_choose}
-
-gui_grid @kind = kind == "table" || kind == "tree"
-gui_row_id @w i =
-    if w.kind == "tree":
-        ret at w.details.ids i
-    i
-
-gui_grid_click @widgets target y state =
-    loop i, w in @widgets:
-        if i == target:
-            index = floor ((y - w.y) / 34) - gui_pick (w.kind == "table") 1 0
-            if index >= 0 && index < len w.details.rows:
-                state = w.on_select state (gui_row_id w index)
-    state
-
-gui_grid_key @widgets target @key state =
-    loop i, w in @widgets:
-        if i == target && len w.details.rows > 0:
-            n = len w.details.rows
-            index = -1
-            loop j in [0..n]:
-                if gui_row_id w j == w.selected:
-                    index = j
-            next = check key:
-                "up" -> max 0 (index - 1);
-                "down" -> min (n - 1) (index + 1);
-                "home" -> 0;
-                "end" -> n - 1;
-                "enter" -> index;
-                else -> -1
-            if next >= 0:
-                state = w.on_select state (gui_row_id w next)
-    state
-
-gui_draw_grid win @w @a =
-    gui_ring win w.x w.y w.width w.height 12 (gui_accent_of w) a.focus
-    gui_fill_round_rect win w.x w.y w.width w.height 12 gui_face
-    header = gui_pick (w.kind == "table") 1 0
-    columns = max 1 (len w.options)
-    size = gui_font_size w
-    top = gui_pick w.clip.active (max w.y w.clip.y) w.y
-    bottom = w.y + w.height
-    if w.clip.active:
-        bottom = min bottom (w.clip.y + w.clip.height)
-    start = floor ((top - w.y) / 34)
-    end = min (len w.details.rows + header) (floor ((bottom - w.y + 33) / 34))
-    loop i in [start..end]:
-        y = w.y + 34 * i
-        row_h = min 34 (bottom - y)
-        selected = i >= header && gui_row_id w (i - header) == w.selected
-        gui_limit win w w.x y w.width row_h
-        if selected || i < header:
-            face = gui_pick selected (gui_mix gui_face (gui_accent_of w) 155) gui_pressed
-            gui_fill_round_rect win (w.x + 2) (y + 1) (w.width - 4) 32 9 face
-        values = check i < header:
-            true -> copy w.options;
-            false -> at w.details.rows (i - header)
-        indent = 0
-        if w.kind == "tree":
-            indent = 18 * at w.details.depths i
-        loop j, cell in @values:
-            if j >= columns:
-                over
-            x = w.x + floor (j * w.width / columns) + 10 + indent
-            right = w.x + floor ((j + 1) * w.width / columns) - 6
-            gui_limit win w x y (max 0 (right - x)) row_h
-            ink = gui_pick selected (gui_accent_of w) (gui_ink_of w)
-            gui_text win x (y + round ((34 - gui_line_height size) / 2)) cell size ink
-    gui_clip_all win

@@ -31,6 +31,7 @@ Use `--shared` for a self-contained library of explicitly typed scalar
 functions. The built-in linkers produce Windows x64 DLLs, macOS arm64
 dylibs and Linux x64 shared objects. The Linux target currently covers
 library output only. Use `--export=add,scale` to select public symbols.
+Automatic exports skip private functions. Explicitly requesting one fails.
 
 The unsafe `dyn_open`, `dyn_symbol` and `dyn_close` functions wrap the
 platform loader. A native call through a function address lowers to
@@ -161,7 +162,7 @@ the backend, the linker and the runtime's OS layer.
 |          | `src/codegen/x86_64/`   | LIR → x86-64 machine code (Windows x64 calling convention)     |
 | link     | `src/link/macho.rs`     | Mach-O writer: segments, dyld binding, ad-hoc code signature   |
 |          | `src/link/pe.rs`        | PE32+ writer: sections, import table, relocations              |
-| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: maps, `gui.luna`: windows) and the opt-in [math module](math.md) |
+| std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: sorting and maps, `gui.luna`: windows) and the opt-in [math module](math.md) |
 | runtime  | `src/runtime/core.lir`  | printing, strings, allocation, runtime type errors — in LIR    |
 |          | `src/runtime/gui.lir`   | windows: drawing, events, scaling — the same on every system   |
 |          | `src/runtime/<os>.lir`  | entry point, write, exit and memory for `macos` / `windows`    |
@@ -494,6 +495,19 @@ file; `| path` lines at the top of a file link others (see the readme):
   file is read once, so files may link each other in any way, cycles
   included.
 
+**File visibility.** The parser treats the first underscore in a function
+or method declaration as a private marker. It stores the bare callable
+name and a visibility flag. All definitions in an overload group must agree.
+A file resolves its own `_helper` as `helper`. Both selective links and
+qualified names use `hir::FileExports`, which only supplies public symbols.
+The private names are kept separately for diagnostics. Files in the standard
+prelude also have independent private scopes. The driver assigns a private
+prelude function the internal symbol `std$<file>.<name>`. For example,
+sequence indexing uses `std$std.sequence_get` even when the application
+defines its own `sequence_get`. A private native wrapper keeps the runtime
+symbol `rt.<name>`. The shared sorting and map comparison lives with both
+callers in `stdd.luna`.
+
 The lexer reads `et.pred` as one name, and a `#` right after the path of a
 link line as `#` (anywhere else it starts a comment).
 
@@ -514,8 +528,10 @@ write (`/` is division), so files never clash. Each file also gets a table,
 - every other name is looked up as before (the library).
 
 Name resolution (`hir`) looks every global name up in the table of the
-file the definition came from (`Def::file`). After that, nothing knows
-there were several files: types, ownership and lowering see one program.
+file the definition came from (`Def::file`). Method lookup happens during
+type checking, so functions and lambdas retain their source file ID.
+Private methods keep their original file ID through inheritance. Ownership
+and lowering see one program.
 Symbols in LIR use `.` for `/` (`entity.try.pred`). Every file has its own
 range of byte offsets (`diag::Sources`), so errors point into the right
 file.
@@ -953,7 +969,10 @@ system, and each system only has to give a small layer.
 
 ```
 program (.luna)          widgets, listeners, or its own event loop
-std/gui.luna   (Luna)    widgets, layout, focus, the event loop calling listeners
+std/gui_views.luna       controls, listeners and default callbacks
+std/gui_flex.luna        flex containers and layout options
+std/gui_style.luna       per-widget style options
+std/gui.luna   (Luna)    layout, drawing, focus and event dispatch
 runtime/gui.lir (LIR)    pixels: rectangles, lines, circles, clipping, scaling,
                          the event queue                      ← every system
 runtime/<os>.lir         a window, its events, letters, a clock ← one per system

@@ -11,7 +11,8 @@ main =
     job = delay 500
     id = job.id
     cancel job
-    echo (task_status id)
+    expired = Task {id = id}
+    echo (ready expired && !task_has_result expired)
     timers = [delay 10000 | i in [0..200]]
     loop t in timers:
         cancel t

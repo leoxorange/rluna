@@ -330,9 +330,15 @@ fn frontend_project(
         trails: Vec::new(),
         defs: Vec::new(),
     };
-    for (base, file) in &std {
+    for (i, (base, file)) in std.iter().enumerate() {
         let tokens = lexer::lex_at(&file.text, *base).map_err(|d| fail(&[d]))?;
-        let part = parser::parse(tokens).map_err(|d| fail(&[d]))?;
+        let mut part = parser::parse(tokens).map_err(|d| fail(&[d]))?;
+        for d in &mut part.defs {
+            d.file = files.len() + i;
+        }
+        for t in &mut part.trails {
+            t.file = files.len() + i;
+        }
         library.trails.extend(part.trails);
         library.defs.extend(part.defs);
     }
@@ -348,7 +354,12 @@ fn frontend_project(
         .iter()
         .map(|d| d.name.as_str())
         .collect();
-    let library_names: HashSet<String> = library.defs.iter().map(|d| d.name.clone()).collect();
+    let library_names: HashSet<String> = library
+        .defs
+        .iter()
+        .filter(|d| !d.private)
+        .map(|d| d.name.clone())
+        .collect();
     let renames: HashMap<String, String> = library_names
         .iter()
         .filter(|n| own.contains(n.as_str()))
@@ -370,15 +381,29 @@ fn frontend_project(
             trail.name = new;
         }
     }
+    let mut names = file_names(&files, &library_names, &renames).map_err(|d| fail(&[d]))?;
+    // Prelude files share public functions, but each has its own private scope.
+    // Resolve shadowed names here too, after local variables have been bound.
+    names.extend(std.iter().map(|(_, file)| hir::FileNames {
+        file: file.name.clone(),
+        names: global_renames.clone(),
+        hidden: own.iter().map(|&n| (n.to_owned(), None)).collect(),
+        ..Default::default()
+    }));
     for def in &mut library.defs {
-        ast::rename_globals(def, &global_renames);
-        if let Some(new) = renames.get(&def.name) {
+        if def.private {
+            // Keep the file in the symbol, independent of the order in STD.
+            // '$' cannot be written in a Luna identifier.
+            let file = names[def.file].file.trim_end_matches(".luna");
+            let symbol = format!("std${file}.{}", def.name);
+            names[def.file]
+                .names
+                .insert(def.name.clone(), symbol.clone());
+            def.name = symbol;
+        } else if let Some(new) = renames.get(&def.name) {
             def.name = new.clone();
         }
-        def.file = files.len();
     }
-
-    let names = file_names(&files, &library_names, &renames).map_err(|d| fail(&[d]))?;
     let mut program = ast::Program {
         links: Vec::new(),
         trails: Vec::new(),
@@ -406,7 +431,6 @@ fn frontend_project(
     }
     program.defs.extend(library.defs);
     for mut trail in library.trails {
-        trail.file = files.len();
         // An embedded trail (`Show`, `Int`, ...) has no values of its own;
         // any other trail of the library (`Entry`) is a trail like the
         // program's.
@@ -428,7 +452,9 @@ fn frontend_project(
         use crate::types::Ty;
         let defs = &files[0].program.defs;
         if exports.is_empty() {
-            let typed = defs.iter().filter(|d| d.sig.is_some() && d.name != "main");
+            let typed = defs
+                .iter()
+                .filter(|d| !d.private && d.sig.is_some() && d.name != "main");
             exports.extend(typed.map(|d| d.name.clone()));
         }
         if exports.is_empty() {
@@ -444,7 +470,17 @@ fn frontend_project(
                     "invalid export `{name}`: use a unique, explicitly typed top-level function with Int or Float arguments and Int, Float or Void result"
                 ),
             };
-            let explicit = defs.iter().any(|d| &d.name == name && d.sig.is_some());
+            if defs
+                .iter()
+                .any(|d| d.private && (&d.name == name || name.strip_prefix('_') == Some(&d.name)))
+            {
+                return Err(CompileError {
+                    message: format!("cannot export private function `{name}`"),
+                });
+            }
+            let explicit = defs
+                .iter()
+                .any(|d| &d.name == name && !d.private && d.sig.is_some());
             let portable = name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
             if !explicit || !portable {
                 return Err(invalid());
@@ -491,11 +527,12 @@ fn file_names(
     renames: &HashMap<String, String>,
 ) -> Result<Vec<hir::FileNames>, Diagnostic> {
     // A file's definitions and trails share one set of names.
-    let defined = |j: usize| -> HashMap<String, String> {
+    let defined = |j: usize, public_only: bool| -> HashMap<String, String> {
         let program = &files[j].program;
         program
             .defs
             .iter()
+            .filter(|d| !public_only || !d.private)
             .map(|d| &d.name)
             .chain(program.trails.iter().map(|t| &t.name))
             .map(|n| (n.clone(), files[j].global(j, n)))
@@ -511,13 +548,23 @@ fn file_names(
     for (i, file) in files.iter().enumerate() {
         let mut table = hir::FileNames {
             file: file.path.clone(),
-            names: defined(i),
+            names: defined(i, false),
             ..Default::default()
         };
         // Where each name came from, for the error when two links clash.
         let mut linked_at: HashMap<String, Span> = HashMap::new();
         for (link, &j) in file.program.links.iter().zip(&file.targets) {
-            let theirs = defined(j);
+            let theirs = hir::FileExports {
+                file: files[j].path.clone(),
+                names: defined(j, true),
+                private: files[j]
+                    .program
+                    .defs
+                    .iter()
+                    .filter(|d| d.private)
+                    .map(|d| d.name.clone())
+                    .collect(),
+            };
             match &link.names {
                 None => {
                     let (alias, span) = link
@@ -534,17 +581,13 @@ fn file_names(
                             ),
                         ));
                     }
-                    table.files.insert(alias, (files[j].path.clone(), theirs));
+                    table.files.insert(alias, theirs);
                 }
                 Some(picked) => {
                     for (k, (name, span)) in picked.iter().enumerate() {
-                        let Some(global) = theirs.get(name) else {
-                            return Err(Diagnostic::error(
-                                ErrorKind::SymbolNotFoundError,
-                                *span,
-                                format!("`{}` has no definition `{name}`", files[j].path),
-                            ));
-                        };
+                        let global = theirs.lookup(name).map_err(|reason| {
+                            Diagnostic::error(ErrorKind::SymbolNotFoundError, *span, reason)
+                        })?;
                         let (local, local_span) = link.aliases.get(k).unwrap_or(&picked[k]);
                         if let Some(&before) = linked_at.get(local) {
                             if table.names[local] != *global {
@@ -640,6 +683,7 @@ fn intrinsics(library: &mut ast::Program) {
                 },
             );
             library.defs.push(ast::Def {
+                private: m.private,
                 variables: Vec::new(),
                 name: m.name.clone(),
                 name_span: m.span,
@@ -648,7 +692,7 @@ fn intrinsics(library: &mut ast::Program) {
                 body: ast::Block { stmts: Vec::new() },
                 span: m.span,
                 native: true,
-                file: 0,
+                file: trail.file,
                 intrinsic: Some(ast::Intrinsic {
                     trail: trail.name.clone(),
                     name: m.name,

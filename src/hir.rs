@@ -31,6 +31,31 @@ use crate::ast::{self, BinOp, ExprKind, Stmt, TypeName};
 use crate::diag::{Diagnostic, ErrorKind, Span};
 use crate::types::{Kind, Ty};
 
+/// Import lookup is shared by qualified references and selective links.
+/// Private names are retained only to explain rejected references.
+#[derive(Debug, Clone)]
+pub struct FileExports {
+    pub file: String,
+    pub names: HashMap<String, String>,
+    pub private: std::collections::HashSet<String>,
+}
+
+impl FileExports {
+    pub(crate) fn lookup(&self, name: &str) -> Result<&String, String> {
+        self.names.get(name).ok_or_else(|| {
+            if self.private.contains(name)
+                || name
+                    .strip_prefix('_')
+                    .is_some_and(|n| self.private.contains(n))
+            {
+                format!("function `{name}` is private to `{}`", self.file)
+            } else {
+                format!("`{}` has no definition `{name}`", self.file)
+            }
+        })
+    }
+}
+
 /// How the names written in one file reach the global definitions, in a
 /// program made of several files (see `driver`, which builds one table per
 /// file). Each file sees its own definitions, the ones it links, and the
@@ -49,22 +74,23 @@ pub struct FileNames {
     pub hidden: HashMap<String, Option<String>>,
     /// The files linked whole, by the name they are linked as: the file
     /// (for messages) and its definitions (name -> global name).
-    pub files: HashMap<String, (String, HashMap<String, String>)>,
+    pub files: HashMap<String, FileExports>,
 }
 
 impl FileNames {
     /// The global name `written` refers to in this file.
     fn global(&self, written: &str) -> Result<String, String> {
         if let Some((alias, member)) = written.split_once('.') {
-            let Some((file, defs)) = self.files.get(alias) else {
+            let Some(exports) = self.files.get(alias) else {
                 return Err(format!(
                     "cannot find symbol `{written}`: no file is linked as `{alias}` in `{}`",
                     self.file
                 ));
             };
-            return defs.get(member).cloned().ok_or_else(|| {
-                format!("cannot find symbol `{written}`: `{file}` has no definition `{member}`")
-            });
+            return exports
+                .lookup(member)
+                .cloned()
+                .map_err(|reason| format!("cannot find symbol `{written}`: {reason}"));
         }
         if let Some(global) = self.names.get(written) {
             return Ok(global.clone());
@@ -131,6 +157,8 @@ pub struct HTrail {
 #[derive(Debug, Clone)]
 pub struct HMethod {
     pub name: String,
+    /// Only this source file may call a private method, including inherited ones.
+    pub private_file: Option<usize>,
     pub span: Span,
     /// The function group that gives it (its first parameter is the value
     /// itself), or `None`: a trail that follows this one must give it.
@@ -189,6 +217,7 @@ pub enum FieldDefault {
 
 #[derive(Debug)]
 pub struct Func {
+    pub file: usize,
     pub variables: Vec<(String, usize, usize)>,
     pub name: String,
     pub name_span: Span,
@@ -688,6 +717,7 @@ fn build_trail(
             None => {
                 own.push(HMethod {
                     name: m.name.clone(),
+                    private_file: m.private.then_some(t.file),
                     span: m.span,
                     func: None,
                     from: name.to_string(),
@@ -722,6 +752,20 @@ fn build_trail(
         match methods.iter().position(|m| m.name == o.name) {
             Some(k) => {
                 let old = &methods[k];
+                if old.private_file != o.private_file {
+                    errors.push(
+                        Diagnostic::error(
+                            ErrorKind::DefinitionError,
+                            o.span,
+                            format!(
+                                "cannot change the visibility of inherited function `{}`",
+                                o.name
+                            ),
+                        )
+                        .with_note(old.span, "inherited function declared here"),
+                    );
+                    continue;
+                }
                 for shape in &old.shapes {
                     if let Some(s) = o.shapes.iter().find(|s| s.len() == shape.len()) {
                         if s != shape {
@@ -1345,6 +1389,7 @@ pub(crate) fn resolve_project(
             let field_ty = fields.iter().find(|g| g.name == f.name).and_then(|g| g.ty);
             let mut r = Resolver {
                 arities: &arities,
+                file: t.file,
                 names: files.get(t.file),
                 trails: &trails,
                 method_arities: &method_arities,
@@ -1398,6 +1443,7 @@ pub(crate) fn resolve_project(
         let borrowed: Vec<bool> = def.params.iter().map(|p| p.borrowed).collect();
         let mut r = Resolver {
             arities: &arities,
+            file: def.file,
             names: files.get(def.file),
             trails: &trails,
             method_arities: &method_arities,
@@ -1451,12 +1497,14 @@ pub(crate) fn resolve_project(
             match &def.intrinsic {
                 Some(i) => Native::Intrinsic(i.clone()),
                 None => {
-                    let written = def.name.strip_prefix("std.").unwrap_or(&def.name);
+                    // A private wrapper still calls the original runtime ABI.
+                    let written = def.name.rsplit('.').next().unwrap();
                     Native::Runtime(format!("rt.{written}"))
                 }
             }
         });
         funcs.push(Func {
+            file: def.file,
             variables: def.variables.clone(),
             name: def.name.clone(),
             name_span: def.name_span,
@@ -1494,6 +1542,7 @@ pub(crate) fn resolve_project(
             let params = uses[&fname].clone();
             let mut r = Resolver {
                 arities: &arities,
+                file: t.file,
                 names: files.get(t.file),
                 trails: &trails,
                 method_arities: &method_arities,
@@ -1534,6 +1583,7 @@ pub(crate) fn resolve_project(
             groups.entry(fname.clone()).or_default().push(funcs.len());
             let n = params.len();
             funcs.push(Func {
+                file: t.file,
                 variables: Vec::new(),
                 name: fname,
                 name_span: f.span,
@@ -1597,6 +1647,7 @@ pub(crate) fn resolve_project(
             borrowed.extend(m.params.iter().map(|p| p.borrowed));
             let mut r = Resolver {
                 arities: &arities,
+                file: t.file,
                 names: files.get(t.file),
                 trails: &trails,
                 method_arities: &method_arities,
@@ -1654,6 +1705,7 @@ pub(crate) fn resolve_project(
                 .and_then(|s| s.ret.as_ref())
                 .and_then(|a| fn_sig_of(a, &ann_ty, &trail_name, t.file));
             funcs.push(Func {
+                file: t.file,
                 variables: Vec::new(),
                 name: fname,
                 name_span: m.span,
@@ -1792,6 +1844,7 @@ fn has_patterns(def: &ast::Def) -> bool {
 
 /// Resolves the names in one function body.
 struct Resolver<'a> {
+    file: usize,
     arities: &'a HashMap<&'a str, Vec<usize>>,
     /// How this file's names reach the globals, in a program of several
     /// files.
@@ -2809,6 +2862,7 @@ impl<'a> Resolver<'a> {
         borrowed.extend(params.iter().map(|p| p.borrowed));
         self.lambdas.append(&mut r.lambdas);
         self.lambdas.push(Func {
+            file: self.file,
             variables: Vec::new(),
             name: name.clone(),
             name_span: span,
@@ -2873,6 +2927,7 @@ impl<'a> Resolver<'a> {
         );
         let mut r = Resolver {
             arities: self.arities,
+            file: self.file,
             names: self.names,
             trails: self.trails,
             method_arities: self.method_arities,
