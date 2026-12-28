@@ -85,7 +85,8 @@ pub(crate) fn lower_project(tir: &Tir, executable: bool) -> Module {
         let func = FnLower::new(tir, f, &mut strings, &mut fns).run();
         module.funcs.push(func);
     }
-    let names: Vec<String> = tir.funcs.iter().map(|f| f.name.clone()).collect();
+    let mut names: Vec<String> = tir.funcs.iter().map(|f| f.name.clone()).collect();
+    lir::tail::merge(&mut module.funcs, &mut names);
     guard_recursion(&mut module.funcs, &names, &mut strings);
 
     // A fixed-name wrapper around the user's `main`. The runtime always
@@ -358,6 +359,7 @@ struct Strings {
     data: Vec<Data>,
     /// The objects of the function values that capture nothing, by id.
     funcs: HashMap<i64, String>,
+    sequences: usize,
 }
 
 impl Strings {
@@ -444,6 +446,11 @@ struct Pending {
 enum IterKind {
     /// The counter is the number itself.
     Range { from: Value, to: Value },
+    Sequence {
+        object: Value,
+        next: Value,
+        slot: Value,
+    },
     /// The counter is the position of the element.
     Array { array: Value, len: Value },
     /// The counter is the byte position of the character.
@@ -667,6 +674,10 @@ impl<'a> FnLower<'a> {
                     .unwrap();
                 self.b.call_ptr(target, args[1..].to_vec(), ret)
             }
+            // An owned cursor can be advanced directly. Only borrowed prefix calls need a copy.
+            "rt.take" => self
+                .b
+                .call("rt.sequence_prefix", vec![args[1], args[0]], ret),
             "rt.sqrt" => ret.map(|_| self.b.fsqrt(self.b.param(0))),
             "rt.gui_floor" => ret.map(|_| self.b.floor_int(self.b.param(0))),
             _ => self.b.call(symbol, args, ret),
@@ -707,6 +718,10 @@ impl<'a> FnLower<'a> {
             this.b.call(f, args, Some(Type::I64)).unwrap()
         };
         let result = match (name, ty.elem()) {
+            ("prefix", _) => {
+                let n = self.b.param(1);
+                self.sequence_prefix(v, ty, n)
+            }
             ("copy", _) => self.fns.clone(&mut self.b, v, ty),
             ("text", _) => self.text(v, ty),
             ("len", None) => call(&mut self, "rt.str_chars", vec![v]),
@@ -1039,6 +1054,272 @@ impl<'a> FnLower<'a> {
 
     // -- going through ranges, arrays and strings -------------------------------
 
+    fn sequence_source(&mut self, e: &TExpr, borrowed: bool) -> Value {
+        let v = self.expr(e, if borrowed { Use::Borrow } else { Use::Move });
+        if borrowed && e.is_borrowed() {
+            let snapshot = self.fns.clone(&mut self.b, v, e.ty);
+            self.release(e);
+            snapshot
+        } else {
+            v
+        }
+    }
+
+    fn sequence_prefix(&mut self, source: Value, ty: Ty, count: Value) -> Value {
+        let cursor = self.fns.clone(&mut self.b, source, ty);
+        let array = self
+            .b
+            .call("rt.sequence_prefix", vec![cursor, count], Some(Type::I64))
+            .unwrap();
+        self.fns.drop(&mut self.b, cursor, ty);
+        array
+    }
+
+    /// A lazy comprehension owns an upstream iterator and snapshots of its free
+    /// variables. Each pull skips rejected inputs and yields one owned value.
+    /// The cursor never retains a pointer into a caller's stack.
+    fn lazy_comprehension(&mut self, body: &TExpr, clauses: &[TClause]) -> Value {
+        let [
+            TClause::Gen {
+                pos,
+                var,
+                source,
+                borrowed,
+            },
+            guards @ ..,
+        ] = clauses
+        else {
+            unreachable!()
+        };
+        let (source_ty, cursor) = match source {
+            LoopSource::Each(e) => (e.ty, self.sequence_source(e, *borrowed)),
+            LoopSource::Range(a, b) => {
+                let from = self.expr(a, Use::Borrow);
+                let to = self.expr(b, Use::Borrow);
+                let cursor = self
+                    .b
+                    .call("rt.lazy_range", vec![from, to], Some(Type::I64))
+                    .unwrap();
+                (Ty::sequence(Ty::INT), cursor)
+            }
+        };
+        let elem = source_ty
+            .sequence_elem()
+            .or_else(|| source_ty.elem())
+            .unwrap_or(Ty::STR);
+        let mut used = vec![false; self.locals.len()];
+        fn mark(e: &TExpr, used: &mut [bool]) {
+            if let TExprKind::Local(id) = e.kind {
+                used[id] = true;
+            }
+            visit_children(e, &mut |x| mark(x, used));
+        }
+        for g in guards.iter().flat_map(TClause::exprs) {
+            mark(g, &mut used);
+        }
+        mark(body, &mut used);
+        let captures: Vec<_> = used
+            .into_iter()
+            .enumerate()
+            .filter(|&(id, read)| {
+                read && id != *var && Some(id) != *pos && self.locals[id].is_some()
+            })
+            .map(|(id, _)| (id, self.local_tys[id]))
+            .collect();
+        self.strings.sequences += 1;
+        let name = format!("seq.{}", self.strings.sequences);
+        let (tests, rest) = guards.split_at(
+            guards
+                .iter()
+                .take_while(|g| matches!(g, TClause::Guard(_)))
+                .count(),
+        );
+        // After next/drop/copy, the frame keeps the source, position,
+        // optional active inner generator, and optional string byte offset.
+        let mut fields = vec![Ty::INT, Ty::INT, Ty::INT, source_ty, Ty::INT];
+        let child = if rest.is_empty() {
+            None
+        } else {
+            fields.push(Ty::sequence(body.ty));
+            Some(fields.len() - 1)
+        };
+        let bytes = if source_ty == Ty::STR {
+            fields.push(Ty::INT);
+            Some(fields.len() - 1)
+        } else {
+            None
+        };
+        let base = fields.len();
+        let size = base + captures.len();
+        let object = new_record(&mut self.b, size);
+        for (i, suffix) in ["next", "drop", "copy"].iter().enumerate() {
+            let addr = self.b.addr(&format!("{name}.{suffix}"));
+            store_field(&mut self.b, object, i, Ty::INT, addr);
+        }
+        store_field(&mut self.b, object, 3, source_ty, cursor);
+        let zero = self.b.iconst(0);
+        for k in 4..base {
+            store_field(&mut self.b, object, k, Ty::INT, zero);
+        }
+        for (i, &(id, ty)) in captures.iter().enumerate() {
+            let value = self.fns.clone(&mut self.b, self.locals[id].unwrap(), ty);
+            store_field(&mut self.b, object, i + base, ty, value);
+        }
+
+        // A borrowed traversal gets an independent copy, including upstream state.
+        let mut copy = FunctionBuilder::new(format!("{name}.copy"), &[Type::I64], Some(Type::I64));
+        let mut drop = FunctionBuilder::new(format!("{name}.drop"), &[Type::I64], None);
+        let (src, old) = (copy.param(0), drop.param(0));
+        let dst = new_record(&mut copy, size);
+        let types = fields.into_iter().chain(captures.iter().map(|&(_, t)| t));
+        for (i, t) in types.enumerate() {
+            let x = load_field(&mut copy, src, i, t);
+            let x = self.fns.clone(&mut copy, x, t);
+            store_field(&mut copy, dst, i, t, x);
+            if t.needs_drop() {
+                let x = load_field(&mut drop, old, i, t);
+                self.fns.drop(&mut drop, x, t);
+            }
+        }
+        copy.ret(Some(dst));
+        drop.call("rt.free", vec![old], None);
+        drop.ret(None);
+        self.fns.generated(copy.finish());
+        self.fns.generated(drop.finish());
+
+        // Only captured locals are visible in the generated pull function.
+        let mut g = FnLower::new(self.tir, self.f, self.strings, self.fns);
+        g.b = FunctionBuilder::new(
+            format!("{name}.next"),
+            &[Type::I64, Type::I64],
+            Some(Type::I1),
+        );
+        g.locals.fill(None);
+        g.owned.locals.fill(false);
+        g.lent.fill(false);
+        g.tail.clear();
+        g.restart = None;
+        let (ctx, out) = (g.b.param(0), g.b.param(1));
+        for (i, &(id, ty)) in captures.iter().enumerate() {
+            g.locals[id] = Some(load_field(&mut g.b, ctx, i + base, ty));
+            g.local_tys[id] = ty;
+            g.lent[id] = true;
+        }
+        let input = g.b.load(MemTy::I64, ctx, 24);
+        let first = g.b.load(MemTy::I64, input, 0);
+        let zero = g.b.iconst(0);
+        let slot = g.b.alloca(8);
+        let pull = g.b.new_block("pull");
+        let check = g.b.new_block("check");
+        let skip = g.b.new_block("skip");
+        let end = g.b.new_block("end");
+        let resume = child.map(|_| g.b.new_block("resume"));
+        let yield_value = g.b.new_block("yield");
+        if let Some(field) = child {
+            // Resume the inner generator before advancing its parent. It
+            // stays in the frame if the caller stops between two yields.
+            let resume_block = resume.unwrap();
+            g.b.jmp(resume_block, vec![]);
+            g.b.switch_to(resume_block);
+            let inner = load_field(&mut g.b, ctx, field, Ty::INT);
+            let active = g.b.icmp(ICond::Ne, inner, zero);
+            let advance = g.b.new_block("advance");
+            let release = g.b.new_block("release");
+            g.b.br(active, advance, vec![], pull, vec![]);
+            g.b.switch_to(advance);
+            let step = g.b.load(MemTy::I64, inner, 0);
+            let more =
+                g.b.call_ptr(step, vec![inner, out], Some(Type::I1))
+                    .unwrap();
+            g.b.br(more, yield_value, vec![], release, vec![]);
+            g.b.switch_to(release);
+            g.b.call("rt.sequence_drop", vec![inner], None);
+            store_field(&mut g.b, ctx, field, Ty::INT, zero);
+            g.b.jmp(pull, vec![]);
+        } else {
+            g.b.jmp(pull, vec![]);
+        }
+        g.b.switch_to(pull);
+        let index = g.b.load(MemTy::I64, ctx, 32);
+        let state = bytes
+            .map(|k| load_field(&mut g.b, ctx, k, Ty::INT))
+            .unwrap_or(index);
+        let kind = match source_ty.as_kind() {
+            Some(Kind::Sequence) => IterKind::Sequence {
+                object: input,
+                next: first,
+                slot,
+            },
+            Some(Kind::Array) => IterKind::Array {
+                array: input,
+                len: first,
+            },
+            Some(Kind::Str) => IterKind::Str {
+                s: input,
+                len: first,
+            },
+            _ => unreachable!(),
+        };
+        let it = Iter {
+            kind,
+            elem,
+            init: state,
+            moving: true,
+            owned: None,
+        };
+        let more = g.iter_more(&it, state);
+        g.b.br(more, check, vec![], end, vec![]);
+        g.b.switch_to(check);
+        let (x, next_state) = g.iter_step(&it, state);
+        if let Some(k) = bytes {
+            store_field(&mut g.b, ctx, k, Ty::INT, next_state);
+        }
+        g.locals[*var] = Some(x);
+        g.local_tys[*var] = elem;
+        g.owned.locals[*var] = elem.needs_drop();
+        if let Some(id) = pos {
+            g.locals[*id] = Some(index);
+            g.local_tys[*id] = Ty::INT;
+        }
+        if pos.is_some() || source_ty.as_kind() == Some(Kind::Array) {
+            let one = g.b.iconst(1);
+            let increment = g.b.ibin(IBinOp::Add, index, one);
+            g.b.store(MemTy::I64, ctx, 32, increment);
+        }
+        for guard in tests {
+            let TClause::Guard(test) = guard else {
+                unreachable!()
+            };
+            let pass = g.expr(test, Use::Borrow);
+            let keep = g.b.new_block("keep");
+            let reject = if g.owned.locals[*var] { skip } else { pull };
+            g.b.br(pass, keep, vec![], reject, vec![]);
+            g.b.switch_to(keep);
+        }
+        if let Some(field) = child {
+            let inner = g.lazy_comprehension(body, rest);
+            store_field(&mut g.b, ctx, field, Ty::INT, inner);
+        } else {
+            let v = g.expr(body, Use::Move);
+            store_field(&mut g.b, out, 0, body.ty, v);
+        }
+        if g.owned.locals[*var] {
+            g.fns.drop(&mut g.b, x, elem);
+        }
+        g.b.jmp(resume.unwrap_or(yield_value), vec![]);
+        g.b.switch_to(yield_value);
+        let yes = g.b.boolean(true);
+        g.b.ret(Some(yes));
+        g.b.switch_to(skip);
+        g.fns.drop(&mut g.b, x, elem);
+        g.b.jmp(pull, vec![]);
+        g.b.switch_to(end);
+        let no = g.b.boolean(false);
+        g.b.ret(Some(no));
+        g.fns.generated(g.b.finish());
+        object
+    }
+
     /// Start going through `source`: evaluate it, and find the first state
     /// of the counter (a number for a range, a position otherwise). The
     /// source moves into the loop, unless it is `borrowed` (`in @a`).
@@ -1062,13 +1343,30 @@ impl<'a> FnLower<'a> {
                     owned: None,
                 }
             }
+            LoopSource::Each(e) if e.ty.as_kind() == Some(Kind::Sequence) => {
+                let object = self.sequence_source(e, borrowed);
+                self.pending.push(Pending {
+                    key: e.as_ref(),
+                    value: object,
+                    ty: e.ty,
+                });
+                let next = self.b.load(MemTy::I64, object, 0);
+                let slot = self.b.alloca(8);
+                Iter {
+                    kind: IterKind::Sequence { object, next, slot },
+                    init: self.b.iconst(0),
+                    elem: e.ty.sequence_elem().unwrap(),
+                    moving: true,
+                    owned: Some(e),
+                }
+            }
             LoopSource::Each(e) => {
                 let usage = if borrowed { Use::Borrow } else { Use::Move };
                 let v = self.expr(e, usage);
                 let owned = !borrowed || !e.is_borrowed();
                 if owned {
                     self.pending.push(Pending {
-                        key: e,
+                        key: e.as_ref(),
                         value: v,
                         ty: e.ty,
                     });
@@ -1114,6 +1412,12 @@ impl<'a> FnLower<'a> {
     /// Whether `state` is still inside the source.
     fn iter_more(&mut self, it: &Iter, state: Value) -> Value {
         let end = match it.kind {
+            IterKind::Sequence { object, next, slot } => {
+                return self
+                    .b
+                    .call_ptr(next, vec![object, slot], Some(Type::I1))
+                    .unwrap();
+            }
             IterKind::Range { to, .. } => to,
             IterKind::Array { len, .. } | IterKind::Str { len, .. } => len,
         };
@@ -1123,6 +1427,7 @@ impl<'a> FnLower<'a> {
     /// The element at `state` (owned by the caller) and the next state.
     fn iter_step(&mut self, it: &Iter, state: Value) -> (Value, Value) {
         match it.kind {
+            IterKind::Sequence { slot, .. } => (load_field(&mut self.b, slot, 0, it.elem), state),
             IterKind::Range { .. } => {
                 let one = self.b.iconst(1);
                 (state, self.b.ibin(IBinOp::Add, state, one))
@@ -1165,6 +1470,7 @@ impl<'a> FnLower<'a> {
                 let keep = self.b.ibin(IBinOp::Xor, sign, all);
                 self.b.ibin(IBinOp::And, d, keep)
             }
+            IterKind::Sequence { .. } => unreachable!("a lazy sequence has no known length"),
             IterKind::Array { len, .. } => len,
             IterKind::Str { s, .. } => self
                 .b
@@ -2190,7 +2496,19 @@ impl<'a> FnLower<'a> {
                 }
                 array
             }
+            TExprKind::Range(start, end) if e.ty.as_kind() == Some(Kind::Sequence) => {
+                let from = self.expr(start, Use::Borrow);
+                let to = self.expr(end, Use::Borrow);
+                self.b
+                    .call("rt.lazy_range", vec![from, to], Some(Type::I64))
+                    .unwrap()
+            }
             TExprKind::Range(start, end) => self.range_array(start, end),
+            TExprKind::Comprehension { body, clauses }
+                if e.ty.as_kind() == Some(Kind::Sequence) =>
+            {
+                self.lazy_comprehension(body, clauses)
+            }
             TExprKind::Comprehension { body, clauses } => match &clauses[..] {
                 // One generator (without a position) and guards: the array
                 // can be allocated at its largest size up front.
@@ -2206,7 +2524,7 @@ impl<'a> FnLower<'a> {
                     let guards: Vec<&TExpr> = rest
                         .iter()
                         .map(|c| match c {
-                            TClause::Guard(g) => g,
+                            TClause::Guard(g) => g.as_ref(),
                             TClause::Gen { .. } => unreachable!(),
                         })
                         .collect();

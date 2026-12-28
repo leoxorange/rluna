@@ -1,0 +1,29 @@
+even_loop n :: Int -> Boolean = check n:
+    0 -> true;
+    else -> odd_loop (n - 1)
+
+odd_loop n :: Int -> Boolean =
+    if n == 0:
+        ret false
+    even_loop (n - 1)
+
+left n acc :: Int, Float -> Float =
+    if n == 0:
+        ret acc
+    right (acc + 0.5) (n - 1) 1
+
+right x n step :: Float, Int, Int -> Float = check n:
+    0 -> x;
+    else -> left (n - step) (x + 0.5)
+
+non_tail n =
+    if n == 0:
+        ret 0
+    1 + other (n - 1)
+other n = non_tail n
+
+main =
+    echo even_loop 1000000
+    echo odd_loop 1000000
+    echo left 200000 0.0
+    echo non_tail 20

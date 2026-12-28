@@ -156,6 +156,7 @@ pub fn embedded_kind(name: &str) -> Option<Kind> {
         "Boolean" => Kind::Bool,
         "Void" => Kind::Void,
         "Array" => Kind::Array,
+        "Sequence" => Kind::Sequence,
         "Function" => Kind::Func,
         _ => return None,
     })

@@ -1,7 +1,7 @@
 //! Luna's type lattice.
 //!
-//! Every runtime value has one of eight concrete *kinds*: int, float,
-//! string, boolean, void, array, record (a value of a trail the program
+//! Every runtime value has one of nine concrete *kinds*: int, float,
+//! string, boolean, void, array, lazy sequence, record (a value of a trail the program
 //! defines, such as `Fruit`) and function. A static type is a set of kinds:
 //! `Numeric` = {int, float}, `Any` = all kinds, and the empty set (`Never`)
 //! is the type of expressions that never produce a value. An array type also
@@ -54,10 +54,11 @@ pub enum Kind {
     /// A function used as a value: `double` in `map double xs`, or a lambda
     /// `\x -> x * 2`.
     Func,
+    Sequence,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Int,
         Kind::Float,
         Kind::Str,
@@ -66,6 +67,7 @@ impl Kind {
         Kind::Array,
         Kind::Record,
         Kind::Func,
+        Kind::Sequence,
     ];
 
     /// Runtime tag stored in boxed values. When a value's kind is only known
@@ -82,6 +84,7 @@ impl Kind {
             Kind::Array => 6,
             Kind::Record => 7,
             Kind::Func => 8,
+            Kind::Sequence => 9,
         }
     }
 
@@ -95,10 +98,11 @@ impl Kind {
             Kind::Array => "Array",
             Kind::Record => "Record",
             Kind::Func => "Function",
+            Kind::Sequence => "Sequence",
         }
     }
 
-    fn bit(self) -> u8 {
+    fn bit(self) -> u16 {
         1 << (self.tag() - 1)
     }
 }
@@ -125,8 +129,9 @@ impl Kind {
 /// knows which functions it may be.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ty {
-    kinds: u8,
+    kinds: u16,
     elem: Option<&'static Ty>,
+    seq: Option<&'static Ty>,
     trail: Option<&'static str>,
     funcs: Option<&'static FnSet>,
 }
@@ -222,9 +227,10 @@ fn intern_name(name: &str) -> &'static str {
     stored
 }
 
-const ARRAY_BIT: u8 = 32;
-const RECORD_BIT: u8 = 64;
-const FUNC_BIT: u8 = 128;
+const SEQUENCE_BIT: u16 = 256;
+const ARRAY_BIT: u16 = 32;
+const RECORD_BIT: u16 = 64;
+const FUNC_BIT: u16 = 128;
 
 impl Ty {
     pub const NEVER: Ty = Ty::bits(0);
@@ -236,18 +242,20 @@ impl Ty {
     pub const NUMERIC: Ty = Ty::bits(1 | 2);
     /// Any array.
     pub const ARRAY: Ty = Ty::bits(ARRAY_BIT);
-    /// Strings and arrays: what `len`, `head`, loops ... can go through.
-    pub const ITERABLE: Ty = Ty::bits(4 | ARRAY_BIT);
-    pub const ANY: Ty = Ty::bits(255);
+    /// Values that a loop can consume.
+    pub const ITERABLE: Ty = Ty::bits(4 | ARRAY_BIT | SEQUENCE_BIT);
+    pub const ANY: Ty = Ty::bits(511);
+    pub const SEQUENCE: Ty = Ty::bits(SEQUENCE_BIT);
     /// A value of any trail the program defines.
     pub const ANY_RECORD: Ty = Ty::bits(RECORD_BIT);
     /// Any function: the trail `Function`.
     pub const FUNC: Ty = Ty::bits(FUNC_BIT);
 
-    const fn bits(kinds: u8) -> Ty {
+    const fn bits(kinds: u16) -> Ty {
         Ty {
             kinds,
             elem: None,
+            seq: None,
             trail: None,
             funcs: None,
         }
@@ -258,9 +266,35 @@ impl Ty {
         Ty {
             kinds: ARRAY_BIT,
             elem: Some(intern(elem)),
+            seq: None,
             trail: None,
             funcs: None,
         }
+    }
+
+    pub fn sequence(elem: Ty) -> Ty {
+        Self {
+            seq: Some(intern(elem)),
+            ..Self::SEQUENCE
+        }
+    }
+
+    // Pull callbacks write exactly the element representation they were
+    // compiled for. Joining incompatible sequences would require an adapter.
+    pub fn sequence_conflict(self, other: Ty) -> bool {
+        match (self.seq, other.seq) {
+            (Some(a), Some(b)) if a != b && !a.is_never() && !b.is_never() => true,
+            _ => matches!((self.elem, other.elem), (Some(a), Some(b)) if a.sequence_conflict(*b)),
+        }
+    }
+
+    pub fn holds_sequences(self) -> bool {
+        self.contains(Kind::Sequence) || self.elem.is_some_and(|t| t.holds_sequences())
+    }
+
+    pub fn sequence_elem(self) -> Option<Ty> {
+        self.contains(Kind::Sequence)
+            .then(|| self.seq.copied().unwrap_or(Ty::ANY))
     }
 
     /// A value of the trail with this global name.
@@ -268,6 +302,7 @@ impl Ty {
         Ty {
             kinds: RECORD_BIT,
             elem: None,
+            seq: None,
             trail: Some(intern_name(trail)),
             funcs: None,
         }
@@ -278,6 +313,7 @@ impl Ty {
         Ty {
             kinds: FUNC_BIT,
             elem: None,
+            seq: None,
             trail: None,
             funcs: Some(intern_fns(vec![f])),
         }
@@ -305,7 +341,7 @@ impl Ty {
     /// and in its elements): what a field declared `Function` accepts.
     pub fn erase_funcs(self) -> Ty {
         let elem = self.elem.map(|e| intern(e.erase_funcs()));
-        Ty::make(self.kinds, elem, self.trail, None)
+        Ty::make(self.kinds, elem, self.trail, None, self.seq)
     }
 
     /// The type with the functions of `stored` added where it names
@@ -325,7 +361,7 @@ impl Ty {
             (Some(e), Some(s)) => Some(intern(e.fill_funcs(*s))),
             (e, _) => e,
         };
-        Ty::make(self.kinds, elem, self.trail, funcs)
+        Ty::make(self.kinds, elem, self.trail, funcs, self.seq.or(stored.seq))
     }
 
     /// How deeply function types nest in this type, through the values
@@ -342,7 +378,7 @@ impl Ty {
             .map(|t| t.depth() + 1)
             .max()
             .unwrap_or(0);
-        elem.max(funcs)
+        elem.max(funcs).max(self.seq.map_or(0, |t| 1 + t.depth()))
     }
 
     /// A text that tells all types apart (`Display` shows every function
@@ -351,6 +387,9 @@ impl Ty {
         let mut s = format!("{:x}", self.kinds);
         if let Some(e) = self.elem {
             s += &format!("[{}]", e.key());
+        }
+        if let Some(t) = self.seq {
+            s += &format!("seq[{}]", t.key());
         }
         if let Some(t) = self.trail {
             s += &format!("<{t}>");
@@ -402,15 +441,16 @@ impl Ty {
 
     /// A type with the given kinds, array element type, trail and functions.
     fn make(
-        kinds: u8,
+        kinds: u16,
         elem: Option<&'static Ty>,
         trail: Option<&'static str>,
         funcs: Option<&'static FnSet>,
+        seq: Option<&'static Ty>,
     ) -> Ty {
         Ty {
             kinds,
-            // Only an array type has an element type, only a record type a
-            // trail, and only a function type functions.
+            // Keep only metadata for kinds present in the result.
+            seq: if kinds & SEQUENCE_BIT != 0 { seq } else { None },
             elem: if kinds & ARRAY_BIT != 0 { elem } else { None },
             trail: if kinds & RECORD_BIT != 0 { trail } else { None },
             funcs: if kinds & FUNC_BIT != 0 { funcs } else { None },
@@ -419,7 +459,7 @@ impl Ty {
 
     /// The function part of `self`, as its own type (never, if none).
     fn func_part(self) -> Ty {
-        Ty::make(self.kinds & FUNC_BIT, None, None, self.funcs)
+        Ty::make(self.kinds & FUNC_BIT, None, None, self.funcs, None)
     }
 
     pub fn of(kind: Kind) -> Ty {
@@ -435,6 +475,7 @@ impl Ty {
             TypeName::Boolean => Ty::BOOL,
             TypeName::Void => Ty::VOID,
             TypeName::Array => Ty::ARRAY,
+            TypeName::Sequence => Ty::SEQUENCE,
             TypeName::Iterable => Ty::ITERABLE,
             TypeName::Any => Ty::ANY,
             TypeName::Function => Ty::FUNC,
@@ -463,7 +504,12 @@ impl Ty {
             _ if both_funcs => None,
             (a, b) => a.or(b),
         };
-        Ty::make(self.kinds | other.kinds, elem, trail, funcs)
+        let seq = match (self.seq, other.seq) {
+            (Some(a), Some(b)) => Some(intern(a.union(*b))),
+            _ if self.contains(Kind::Sequence) && other.contains(Kind::Sequence) => None,
+            (a, b) => a.or(b),
+        };
+        Ty::make(self.kinds | other.kinds, elem, trail, funcs, seq)
     }
 
     pub fn intersect(self, other: Ty) -> Ty {
@@ -472,6 +518,9 @@ impl Ty {
             (a, b) => a.or(b),
         };
         let mut kinds = self.kinds & other.kinds;
+        if self.sequence_conflict(other) {
+            kinds &= !SEQUENCE_BIT;
+        }
         // Records of two different trails have nothing in common.
         if matches!((self.trail(), other.trail()), (Some(a), Some(b)) if a != b) {
             kinds &= !RECORD_BIT;
@@ -488,13 +537,27 @@ impl Ty {
             }
             (a, b) => a.or(b),
         };
-        Ty::make(kinds, elem, self.trail().or(other.trail()), funcs)
+        Ty::make(
+            kinds,
+            elem,
+            self.trail().or(other.trail()),
+            funcs,
+            self.seq.or(other.seq),
+        )
     }
 
     /// The kinds of `self` that are not in `other`. An array part is removed
     /// only if `other` accepts every array `self` may hold.
     pub fn without(self, other: Ty) -> Ty {
         let mut kinds = self.kinds & !other.kinds;
+        if self.contains(Kind::Sequence)
+            && other.contains(Kind::Sequence)
+            && !self
+                .only(Kind::Sequence)
+                .is_subset(other.only(Kind::Sequence))
+        {
+            kinds |= SEQUENCE_BIT;
+        }
         if self.contains(Kind::Array)
             && other.contains(Kind::Array)
             && !self.array_part().is_subset(other.array_part())
@@ -513,17 +576,23 @@ impl Ty {
         {
             kinds |= FUNC_BIT;
         }
-        Ty::make(kinds, self.elem, self.trail, self.funcs)
+        Ty::make(kinds, self.elem, self.trail, self.funcs, self.seq)
     }
 
     fn array_part(self) -> Ty {
-        Ty::make(self.kinds & ARRAY_BIT, self.elem, None, None)
+        Ty::make(self.kinds & ARRAY_BIT, self.elem, None, None, None)
     }
 
     /// Every value of `self` is also a value of `other`: no kind of `self`
     /// is outside `other`, and arrays hold elements `other` accepts.
     pub fn is_subset(self, other: Ty) -> bool {
         if self.kinds & !other.kinds != 0 {
+            return false;
+        }
+        if self.contains(Kind::Sequence)
+            && let Some(expected) = other.seq
+            && self.seq.is_none_or(|actual| !actual.is_subset(*expected))
+        {
             return false;
         }
         // Records fit if `other` takes any trail, or theirs.
@@ -584,7 +653,7 @@ impl Ty {
     /// The part of this type of one kind: `Ty::of(kind)`, but keeping the
     /// element type of arrays.
     pub fn only(self, kind: Kind) -> Ty {
-        Ty::make(kind.bit(), self.elem, self.trail, self.funcs)
+        Ty::make(kind.bit(), self.elem, self.trail, self.funcs, self.seq)
     }
 
     pub fn kinds(self) -> impl Iterator<Item = Kind> {
@@ -601,7 +670,10 @@ impl Ty {
     /// program's data, never freed.
     pub fn needs_drop(self) -> bool {
         self == Ty::STR
-            || matches!(self.as_kind(), Some(Kind::Array | Kind::Record))
+            || matches!(
+                self.as_kind(),
+                Some(Kind::Array | Kind::Record | Kind::Sequence)
+            )
             || (self.as_kind() == Some(Kind::Func) && !self.funcs_copy())
             || self.is_union()
     }
@@ -625,6 +697,7 @@ impl Ty {
     pub fn is_copy(self) -> bool {
         !self.contains(Kind::Str)
             && !self.contains(Kind::Array)
+            && !self.contains(Kind::Sequence)
             && !self.contains(Kind::Record)
             && (!self.contains(Kind::Func) || self.funcs_copy())
     }
@@ -641,7 +714,8 @@ impl Ty {
     /// is (`Function`), here or in the elements (`[Any]`). A field declared
     /// so has as type what the program stores in it (see `typeck`).
     pub fn is_open(self) -> bool {
-        (self.contains(Kind::Record) && self.trail.is_none())
+        (self.contains(Kind::Sequence) && self.seq.is_none())
+            || (self.contains(Kind::Record) && self.trail.is_none())
             || (self.contains(Kind::Array) && self.elem.is_none())
             || (self.contains(Kind::Func) && self.funcs.is_none())
             || self.elem.is_some_and(|e| e.is_open())
@@ -684,6 +758,9 @@ impl fmt::Display for Ty {
                     .kinds()
                     .map(|k| match (k, t.elem, t.trail) {
                         (Kind::Array, Some(e), _) => format!("[{e}]"),
+                        (Kind::Sequence, _, _) if t.seq.is_some() => {
+                            format!("Sequence[{}]", t.seq.unwrap())
+                        }
                         (Kind::Record, _, Some(name)) => name.to_string(),
                         _ => k.name().to_string(),
                     })
@@ -754,6 +831,20 @@ mod tests {
         assert_eq!(ints.union(Ty::VOID).to_string(), "[Int]?");
         assert_eq!(ints.union(Ty::INT).without(Ty::ARRAY), Ty::INT);
         assert_eq!(ints.union(Ty::INT).only(Kind::Array), ints);
+    }
+
+    #[test]
+    fn sequences() {
+        let ints = Ty::sequence(Ty::INT);
+        let floats = Ty::sequence(Ty::FLOAT);
+        assert!(ints.is_subset(Ty::ITERABLE) && !ints.is_subset(Ty::ARRAY));
+        assert!(ints.is_subset(Ty::ANY) && ints.needs_drop());
+        assert!(ints.intersect(floats).is_never());
+        assert_eq!(Ty::SEQUENCE.intersect(ints), ints);
+        assert_eq!(ints.union(Ty::VOID).without(Ty::VOID), ints);
+        assert_eq!(ints.union(Ty::ANY), Ty::ANY);
+        assert_eq!(ints.without(floats), ints);
+        assert!(Ty::array(ints).sequence_conflict(Ty::array(floats)));
     }
 
     #[test]

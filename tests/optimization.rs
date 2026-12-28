@@ -180,3 +180,36 @@ fn reject_invalid_thread_limits() {
         assert!(err.message.contains("--threads"));
     }
 }
+
+#[test]
+fn mutual_tail_edges_become_jumps_and_non_tail_calls_stay_guarded() {
+    let src = include_str!("cases/mutual_tail.luna");
+    for target in Target::ALL {
+        let ir = compile(src, target, 1, false).ir.unwrap();
+        let groups: Vec<_> = ir
+            .split("func @tail.group.")
+            .skip(1)
+            .map(|s| s.split_once("\n}").unwrap().0)
+            .collect();
+        assert_eq!(groups.len(), 2);
+        for group in groups {
+            assert!(
+                !group.contains("call ") && !group.contains("stack_limit"),
+                "{group}"
+            );
+            assert!(group.contains("jmp f"), "{group}");
+        }
+        assert!(body(&ir, "non_tail").contains("rt.stack_limit"));
+    }
+}
+
+#[test]
+fn lazy_producers_remain_lazy_across_function_boundaries() {
+    let src = include_str!("cases/sequences.luna");
+    for target in Target::ALL {
+        let ir = compile(src, target, 1, false).ir.unwrap();
+        assert!(ir.contains("doubles(Int) -> Sequence[Int]"));
+        assert!(!body(&ir, "doubles").contains("rt.array_new"));
+        assert!(ir.contains("callptr i1"));
+    }
+}

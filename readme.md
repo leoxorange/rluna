@@ -116,7 +116,23 @@ flat = [y | part in [[1, 2], [3]], y in part] # [1, 2, 3]: a later generator can
 firsts = [x | i, x in [5, 6, 7, 8], i < 2] # [5, 6]: `i, x` also names the position of x
 chars = [c | c in "héllo"] # ["h", "é", "l", "l", "o"]: a string is a sequence of characters
 ```
-For now a list comprehension builds the whole array at once. Lazy lists, whose elements are only computed when they are needed, will come later.
+#### Lazy sequences
+
+Ordinary ranges and comprehensions build arrays immediately. `[a..infinite]` and `lazy_range a b` produce a `Sequence`. The latter stops before `b`. A comprehension becomes lazy if any generator uses a sequence.
+
+```luna
+main =
+    odds = [x * x | x in [1..infinite], x % 2 == 1]
+    echo prefix odds 2                # [1, 9]
+    echo take 4 odds                  # [1, 9, 25, 49]
+    echo take 3 (lazy_range 10 12)    # [10, 11]
+```
+
+The first source is evaluated once and captured values are saved when the sequence is created. Each traversal evaluates guards and results on demand, in generator order. An infinite inner generator can keep the outer one from advancing.
+
+`take n xs` consumes the sequence and returns an array. `prefix xs n` borrows it. Each traversal starts over and repeats any side effects. Results are not cached. A nonpositive count requests no elements.
+
+`map`, `filter` and `drop` preserve laziness. Use `head`, `xs !! i`, `loop`, `any`, `all` or `find` to stop early. A filter that never matches can keep searching indefinitely. Use `fold` only when the input ends.
 
 array internal functions see the next chapter.
 
@@ -239,7 +255,7 @@ main =
 ```
 - `over` and `jump` work anywhere in the body, also inside a `check` or an `if`, but not in a list comprehension, which is not a loop.
 - a variable from outside that the body changes keeps the value it has at the `over` or `jump`.
-- `[0..infinite]` never ends, so only a loop can go through it, and the loop needs an `over` or a `ret` to finish. It is not an array: `xs = [0..infinite]`, or a list comprehension over it, is an error.
+- You can save `[0..infinite]` in a variable. A direct `loop` over that range uses a counter. Use `over` or `ret` to stop early. The exclusive upper bound is the largest signed 64-bit integer.
 
 ### function definition and call
 
@@ -314,7 +330,7 @@ main =
     echo (depth 1000000) # StackOverflowError: the calls of `depth` went too deep
 ```
 - tail positions are the last line of the function and a `ret` value, and inside those: the arms of a `check`, the last line of an `if` block, and the right side of `&&` and `||`.
-- only a call of the same definition starts it again. In `sum_list (x:xs) acc = sum_list xs (acc + x)`, the call starts that definition again while `xs` has elements, and calls `sum_list [] acc` at the end. A call of another function in tail position is an ordinary call.
+- Tail recursion can also span several functions. The compiler turns eligible cycles into jumps, so the stack stays constant. The result must pass through unchanged, with no pending cleanup or dependence on local stack storage. Other calls use the ordinary calling convention.
 - an argument the function borrows must be a parameter the function borrows itself (or part of one), a number or a literal; otherwise the call is an ordinary one, as what the argument borrows from must live until the call returns.
 
 ### functions as values
@@ -443,7 +459,8 @@ a trail describes a kind of value: what it holds, and what it can do. luna has n
 we now have these embedded trails:
 
 - Any (this is the basic trail, all other trails follow it implicitly)
-- Iterable (String, Array or Vector(come later))
+- Iterable (String, Array or Sequence)
+- Sequence (lazy traversal, follows Iterable and Copy)
 - Show (printable, it contains a textualize function and echo will call this function to get a printable String)
 - Compare (contains a compare function for compare use)
 - Copy (a pass for `copy`: only a value whose trail follows Copy can be copied with `copy x`)

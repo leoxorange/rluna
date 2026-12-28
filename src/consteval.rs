@@ -316,7 +316,7 @@ impl Interp<'_> {
                 } => {
                     // A range is counted as it goes: `[0..infinite]` with an
                     // `over` ends, and the fuel stops one without.
-                    let elements = match &**source {
+                    let elements = match source {
                         LoopSource::Range(start, end) => {
                             let (Const::Int(from), Const::Int(to)) =
                                 (self.expr(start, frame)?, self.expr(end, frame)?)
@@ -399,6 +399,9 @@ impl Interp<'_> {
     }
 
     fn expr(&mut self, e: &TExpr, frame: &mut Frame) -> Eval<Const> {
+        if e.ty.contains(crate::types::Kind::Sequence) {
+            return Err(NotConstant);
+        }
         self.fuel = self.fuel.checked_sub(1).ok_or(NotConstant)?;
         Ok(match &e.kind {
             // Values of trails are made while the program runs, and so are

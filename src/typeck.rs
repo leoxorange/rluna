@@ -118,7 +118,7 @@ pub enum TStmt {
     Loop {
         pos: Option<usize>,
         var: usize,
-        source: Box<LoopSource>,
+        source: LoopSource,
         /// `in @source`: the source is borrowed and `var` is a borrowed
         /// element; otherwise the source moves into the loop.
         borrowed: bool,
@@ -136,9 +136,9 @@ pub enum TStmt {
 #[derive(Debug)]
 pub enum LoopSource {
     /// `[start..end]` (ints): counted directly, without building an array.
-    Range(TExpr, TExpr),
-    /// The elements of an array, or the characters of a string.
-    Each(TExpr),
+    Range(Box<TExpr>, Box<TExpr>),
+    /// Elements of an array or sequence, or characters of a string.
+    Each(Box<TExpr>),
 }
 
 /// A clause of a list comprehension.
@@ -149,12 +149,12 @@ pub enum TClause {
     Gen {
         pos: Option<usize>,
         var: usize,
-        source: Box<LoopSource>,
+        source: LoopSource,
         /// `in @source`, as for `TStmt::Loop`.
         borrowed: bool,
     },
     /// Keeps only the combinations for which it is true.
-    Guard(TExpr),
+    Guard(Box<TExpr>),
 }
 
 impl TClause {
@@ -520,6 +520,7 @@ pub(crate) fn check_roots(hir: &Hir, roots: &[(FuncId, Vec<Ty>)]) -> Result<Tir,
         warnings: Vec::new(),
         stored: HashMap::new(),
         grew: false,
+        unresolved_source: None,
         announced: HashMap::new(),
     };
     // Start from `main`: only code reachable from it is compiled. Calls found
@@ -539,6 +540,7 @@ pub(crate) fn check_roots(hir: &Hir, roots: &[(FuncId, Vec<Ty>)]) -> Result<Tir,
         let mut errors = Vec::new();
         // Only the last round's warnings count, as for errors.
         tc.warnings.clear();
+        tc.unresolved_source = None;
         let mut i = 0;
         while i < tc.instances.len() {
             match tc.check_instance(i) {
@@ -573,6 +575,12 @@ pub(crate) fn check_roots(hir: &Hir, roots: &[(FuncId, Vec<Ty>)]) -> Result<Tir,
                 });
                 return Err(errors);
             }
+            if let Some(span) = tc.unresolved_source {
+                return Err(vec![err(
+                    span,
+                    "cannot infer the iterable type of this generator",
+                )]);
+            }
             break;
         }
     }
@@ -593,6 +601,8 @@ struct Checker<'a> {
     stored: HashMap<(String, usize), Ty>,
     /// `stored` or `announced` grew in this round of the fixpoint.
     grew: bool,
+    /// Report an unresolved generator only after recursive return types stabilize.
+    unresolved_source: Option<Span>,
     /// For each lambda, the trails of functions declared where it went
     /// (a function's declared result or parameter, `adder n :: Int -> (Int
     /// -> Int)`): a field declared with one of them takes it.
@@ -631,6 +641,12 @@ fn err(span: Span, msg: impl Into<String>) -> Diagnostic {
 /// `a ∪ b`, unless that mixes values of two trails, which one value cannot
 /// be (for now).
 fn join(a: Ty, b: Ty, span: Span, what: &str) -> Result<Ty, Diagnostic> {
+    if a.sequence_conflict(b) {
+        return Err(err(
+            span,
+            format!("{what} give incompatible sequence element types in {a} and {b}"),
+        ));
+    }
     if a.clashes(b) {
         return Err(err(
             span,
@@ -645,14 +661,6 @@ fn join(a: Ty, b: Ty, span: Span, what: &str) -> Result<Ty, Diagnostic> {
 /// `infinite` as the end of a range: `[0..infinite]`.
 fn is_infinite(end: &HExpr) -> bool {
     matches!(end.kind, HExprKind::Float(v) if v == f64::INFINITY)
-}
-
-/// `[0..infinite]` anywhere but as what a loop goes through.
-fn endless_range(span: Span) -> Diagnostic {
-    err(
-        span,
-        "a range that never ends (`[0..infinite]`) can only be what a `loop` goes through: an array or a list comprehension would never be finished",
-    )
 }
 
 /// A side of `&&` or `||` that is not a boolean.
@@ -728,6 +736,13 @@ impl<'a> Checker<'a> {
         // (`at`, a character of a string).
         if let Some(native) = &func.native {
             let ret = match native {
+                Native::Runtime(n) if n == "rt.lazy_range" => Ty::sequence(Ty::INT),
+                Native::Runtime(n) if n == "rt.take" => {
+                    Ty::array(params[1].sequence_elem().unwrap())
+                }
+                Native::Intrinsic(i) if i.trail == "Sequence" && i.name == "prefix" => {
+                    Ty::array(params[0].sequence_elem().unwrap())
+                }
                 Native::Intrinsic(i) if i.ret == IntrinsicRet::Receiver => params[0],
                 Native::Intrinsic(i) if i.ret == IntrinsicRet::Element => {
                     params[0].elem().unwrap_or(Ty::STR)
@@ -964,7 +979,7 @@ impl<'a> Checker<'a> {
                     break TStmt::Loop {
                         pos: pos.map(|(p, _)| p),
                         var: *var,
-                        source: Box::new(source),
+                        source,
                         borrowed: *borrowed,
                         body: checked,
                         carried: carried.iter().copied().zip(header).collect(),
@@ -995,15 +1010,15 @@ impl<'a> Checker<'a> {
                     TClause::Gen {
                         pos: *pos,
                         var: *var,
-                        source: Box::new(source),
+                        source,
                         borrowed: *borrowed,
                     }
                 }
                 HClause::Guard(g) => {
                     let g = self.expr(cx, g)?;
-                    TClause::Guard(self.narrow(g, Ty::BOOL, || {
+                    TClause::Guard(Box::new(self.narrow(g, Ty::BOOL, || {
                         "a condition in a list comprehension must be a boolean".into()
-                    })?)
+                    })?))
                 }
             });
         }
@@ -1019,6 +1034,9 @@ impl<'a> Checker<'a> {
         source: &HExpr,
     ) -> Result<(LoopSource, Ty), Diagnostic> {
         if let HExprKind::Range(start, end) = &source.kind {
+            if cx.in_comprehension > 0 && is_infinite(end) {
+                return Ok((LoopSource::Each(Box::new(self.expr(cx, source)?)), Ty::INT));
+            }
             let start = self.expr(cx, start)?;
             let start = self.narrow(start, Ty::INT, || {
                 "the start of a range must be an int".into()
@@ -1027,39 +1045,37 @@ impl<'a> Checker<'a> {
             // leaves it (`over`, `ret`). The count stops at the largest
             // int, 2^63 - 1 steps away: centuries, in practice never.
             if is_infinite(end) {
-                if cx.in_comprehension > 0 {
-                    return Err(endless_range(source.span));
-                }
                 let end = TExpr {
                     kind: TExprKind::Int(i64::MAX),
                     ty: Ty::INT,
                     span: end.span,
                 };
-                return Ok((LoopSource::Range(start, end), Ty::INT));
+                return Ok((LoopSource::Range(Box::new(start), Box::new(end)), Ty::INT));
             }
             let end = self.expr(cx, end)?;
             let end = self.narrow(end, Ty::INT, || "the end of a range must be an int".into())?;
-            return Ok((LoopSource::Range(start, end), Ty::INT));
+            return Ok((LoopSource::Range(Box::new(start), Box::new(end)), Ty::INT));
         }
         let e = self.expr(cx, source)?;
         let e = self.narrow(e, Ty::ITERABLE, || {
-            "a loop goes through a range, an array or a string".into()
+            "a loop goes through a range, an array, a string or a sequence".into()
         })?;
         let var_ty = match e.ty.as_kind() {
             Some(Kind::Array) => e.ty.elem().unwrap_or(Ty::NEVER),
+            Some(Kind::Sequence) => e.ty.sequence_elem().unwrap(),
             Some(Kind::Str) => Ty::STR,
             _ if e.ty.is_never() => Ty::NEVER,
             _ => {
                 return Err(err(
                     e.span,
                     format!(
-                        "a loop goes through an array or a string, but this may be either ({})",
+                        "a loop needs a single kind of iterable, but this is {}",
                         e.ty
                     ),
                 ));
             }
         };
-        Ok((LoopSource::Each(e), var_ty))
+        Ok((LoopSource::Each(Box::new(e)), var_ty))
     }
 
     /// The type of `[items...]`: all elements have the same type (a value
@@ -1171,7 +1187,7 @@ impl<'a> Checker<'a> {
     /// `a !! i`: an element (or a character), or void when `i` is out of
     /// range; void flows through.
     fn index(&mut self, a: TExpr, i: TExpr) -> Result<(TExprKind, Ty), Diagnostic> {
-        if !a.ty.is_subset(Ty::ITERABLE.union(Ty::VOID)) {
+        if !a.ty.is_subset(Ty::STR.union(Ty::ARRAY).union(Ty::VOID)) {
             let hint = if a.ty.contains(Kind::Record) {
                 " (a field of a trail's value is read with `.`: `t.name`)"
             } else {
@@ -1729,6 +1745,14 @@ impl<'a> Checker<'a> {
                         span,
                     });
                 }
+                if *op == BinOp::Index && lhs.ty.as_kind() == Some(Kind::Sequence) {
+                    let name = if self.hir.groups.contains_key("std.sequence_get") {
+                        "std.sequence_get"
+                    } else {
+                        "sequence_get"
+                    };
+                    return self.call_typed(name, vec![lhs, rhs], span);
+                }
                 if *op == BinOp::Concat {
                     self.concat(lhs, rhs, span)?
                 } else if *op == BinOp::ElemMul {
@@ -1786,7 +1810,12 @@ impl<'a> Checker<'a> {
                     None => None,
                 };
                 if !cx.discard {
-                    cx.ret_ty = cx.ret_ty.union(value.as_ref().map_or(Ty::VOID, |v| v.ty));
+                    cx.ret_ty = join(
+                        cx.ret_ty,
+                        value.as_ref().map_or(Ty::VOID, |v| v.ty),
+                        span,
+                        "the return values",
+                    )?;
                 }
                 // The expression itself never produces a value: control
                 // leaves the function.
@@ -1799,7 +1828,21 @@ impl<'a> Checker<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 self.array_literal(items)?
             }
-            HExprKind::Range(_, end) if is_infinite(end) => return Err(endless_range(span)),
+            HExprKind::Range(start, end) if is_infinite(end) => {
+                let start = self.expr(cx, start)?;
+                let start = self.narrow(start, Ty::INT, || {
+                    "the start of a range must be an int".into()
+                })?;
+                let limit = TExpr {
+                    kind: TExprKind::Int(i64::MAX),
+                    ty: Ty::INT,
+                    span: end.span,
+                };
+                (
+                    TExprKind::Range(Box::new(start), Box::new(limit)),
+                    Ty::sequence(Ty::INT),
+                )
+            }
             HExprKind::Range(start, end) => {
                 let start = self.expr(cx, start)?;
                 let start = self.narrow(start, Ty::INT, || {
@@ -1820,7 +1863,34 @@ impl<'a> Checker<'a> {
                     .and_then(|clauses| Ok((clauses, self.expr(cx, body)?)));
                 cx.in_comprehension -= 1;
                 let (clauses, body) = checked?;
-                let ty = Ty::array(body.ty);
+                // A call used as a generator may still have an unknown return
+                // type in the first inference round. Don't prematurely commit
+                // the enclosing function to an eager array.
+                let mut lazy = false;
+                let mut unknown = false;
+                for clause in &clauses {
+                    if let TClause::Gen {
+                        source: LoopSource::Each(e),
+                        ..
+                    } = clause
+                    {
+                        lazy |= e.ty.as_kind() == Some(Kind::Sequence);
+                        if e.ty.is_never() {
+                            self.unresolved_source = Some(e.span);
+                            unknown = true;
+                        }
+                    }
+                }
+                let ty = if unknown {
+                    Ty::NEVER
+                } else if lazy {
+                    if body.ty.depth() >= MAX_FN_DEPTH {
+                        return Err(err(span, "the element type of this sequence keeps nesting"));
+                    }
+                    Ty::sequence(body.ty)
+                } else {
+                    Ty::array(body.ty)
+                };
                 (
                     TExprKind::Comprehension {
                         body: Box::new(body),
@@ -1970,6 +2040,12 @@ impl<'a> Checker<'a> {
                 // `div` (Numeric), and `mod` when the trail gives it.
                 if !lhs.ty.trails().is_empty() || !rhs.ty.trails().is_empty() {
                     return self.trail_operator(*op, lhs, rhs, span);
+                }
+                if lhs.ty.holds_sequences() || rhs.ty.holds_sequences() {
+                    return Err(err(
+                        span,
+                        "use `take` to compare finite prefixes of lazy sequences",
+                    ));
                 }
                 if let Some(f) = [&lhs, &rhs].into_iter().find(|x| x.ty.holds_funcs()) {
                     return Err(err(
@@ -2194,6 +2270,9 @@ impl<'a> Checker<'a> {
                 for (pat, body) in arms {
                     cx.local_tys.clone_from(&start);
                     let pat = self.expr(cx, pat)?;
+                    if pat.ty.holds_sequences() {
+                        return Err(err(pat.span, "a lazy sequence cannot be used as a pattern"));
+                    }
                     if pat.ty.holds_funcs() {
                         return Err(err(
                             pat.span,
@@ -2910,6 +2989,15 @@ impl<'a> Checker<'a> {
             && i.trail == "Copy"
         {
             self.copyable(args[0].ty, args[0].span, &mut Vec::new())?;
+        }
+        if let Some(Native::Intrinsic(i)) = &hir.funcs[chosen].native
+            && i.name == "text"
+            && args[0].ty.holds_sequences()
+        {
+            return Err(err(
+                args[0].span,
+                "a lazy sequence may never end; use `take n xs` before printing it",
+            ));
         }
         self.check_fn_args(chosen, &args, name)?;
         let param_tys = hir.funcs[chosen].param_tys.clone();

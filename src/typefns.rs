@@ -181,6 +181,10 @@ impl TypeFns {
     }
 
     /// Add the generated functions to the module.
+    pub fn generated(&mut self, f: crate::lir::Function) {
+        self.funcs.push(f);
+    }
+
     pub fn finish(self, module: &mut Module) {
         module.funcs.extend(self.funcs);
     }
@@ -224,6 +228,10 @@ impl TypeFns {
     /// Free `v` of type `ty`, and everything it owns.
     pub fn drop(&mut self, b: &mut FunctionBuilder, v: Value, ty: Ty) {
         if !ty.needs_drop() {
+            return;
+        }
+        if ty.as_kind() == Some(Kind::Sequence) {
+            b.call("rt.sequence_drop", vec![v], None);
             return;
         }
         if ty == Ty::STR {
@@ -295,6 +303,11 @@ impl TypeFns {
     pub fn clone(&mut self, b: &mut FunctionBuilder, v: Value, ty: Ty) -> Value {
         if !ty.needs_drop() {
             return v;
+        }
+        if ty.as_kind() == Some(Kind::Sequence) {
+            return b
+                .call("rt.sequence_copy", vec![v], Some(Type::I64))
+                .unwrap();
         }
         if ty == Ty::STR {
             return b.call("rt.str_copy", vec![v], Some(Type::I64)).unwrap();
@@ -407,9 +420,8 @@ impl TypeFns {
                             f.jmp(end, vec![]);
                         }
                         f.switch_to(end);
-                    } else if ty.as_kind() == Some(Kind::Func) {
-                        // A function does not follow Show: its trail's name.
-                        for byte in "Function".bytes() {
+                    } else if matches!(ty.as_kind(), Some(Kind::Func | Kind::Sequence)) {
+                        for byte in ty.as_kind().unwrap().name().bytes() {
                             let c = f.iconst(byte as i64);
                             f.call("rt.out_byte", vec![c], None);
                         }

@@ -38,6 +38,7 @@ pub mod parse;
 pub mod print;
 pub mod profile;
 mod propagate;
+pub(crate) mod tail;
 pub mod verify;
 
 mod types;

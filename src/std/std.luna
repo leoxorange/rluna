@@ -77,6 +77,9 @@ trail Void follow Show, Copy:
 # `\x -> x * 2`): it is called with arguments, `f x`. A copy of one copies
 # what it captured.
 trail Function follow Copy:
+# A sequence produces owned elements on demand. Borrow it to start a fresh traversal.
+trail Sequence follow Copy, Iterable:
+    native prefix n :: Int -> Array
 trail Array follow Show, Copy, Iterable:
     # How many elements it has.
     native len :: Int
@@ -92,6 +95,19 @@ trail Array follow Show, Copy, Iterable:
     # ["c", "a", "b"]. `order` must name every position exactly once (the
     # program stops with a ValueError otherwise).
     native arrange @order :: [Int] -> Self
+
+# A finite lazy range, with the same exclusive upper bound as [from..to].
+native lazy_range from to :: Int, Int -> Sequence
+
+sequence_get @xs n :: Sequence, Int =
+    if n < 0:
+        ret void
+    loop i, x in @xs:
+        if i == n:
+            ret x
+    void
+
+head @xs :: Sequence = sequence_get xs 0
 
 # -- values ------------------------------------------------------------------
 
@@ -233,20 +249,24 @@ index_of @a @x :: Iterable, Any =
     void
 
 # The elements of `a` that are not equal to `x`.
+remove a @x :: Sequence, Any -> Sequence = [y | y in a, y != x]
 remove a @x :: Iterable, Any -> Array = [y | y in a, y != x]
 
 # -- building arrays ---------------------------------------------------------
 
 # The first `n` elements (all of them if there are fewer).
+native take n a :: Int, Sequence -> Array
 take n a :: Int, Array -> Array = [x | i, x in a, i < n]
 
 # The elements after the first `n`.
+drop n a :: Int, Sequence -> Sequence = [x | i, x in a, i >= n]
 drop n a :: Int, Array -> Array = [x | i, x in a, i >= n]
 
 # The arrays in `a` joined into one: `flatten [[1], [2, 3]]` is [1, 2, 3].
 flatten a :: Array -> Array = [x | part in a, x in part]
 
 # Whether an array or a string has no elements.
+is_empty @a :: Sequence -> Boolean = len (prefix a 1) == 0
 is_empty @a :: Iterable -> Boolean = len a == 0
 
 # -- functions as values ----------------------------------------------------
@@ -259,10 +279,12 @@ is_empty @a :: Iterable -> Boolean = len a == 0
 
 # `f` applied to every element: `map double [1, 2]` is [2, 4]. (The
 # elements move into `f`, so it takes `a`.)
+map f a :: Function, Sequence -> Sequence = [f x | x in a]
 map f a :: Function, Iterable -> Array = [f x | x in a]
 
 # The elements for which `p` is true: `filter (\x -> x > 1) [1, 2, 3]` is
 # [2, 3].
+filter p a :: Function, Sequence -> Sequence = [x | x in a, p x]
 filter p a :: Function, Array -> Array = [x | x in a, p x]
 
 # `f` applied to the result so far and each element in turn, starting from

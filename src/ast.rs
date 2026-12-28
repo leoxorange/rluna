@@ -171,6 +171,7 @@ pub enum TypeName {
     Boolean,
     Void,
     Array,
+    Sequence,
     Iterable,
     Any,
     /// Any function used as a value.
@@ -189,6 +190,7 @@ impl TypeName {
             "Boolean" | "boolean" => TypeName::Boolean,
             "Void" | "void" => TypeName::Void,
             "Array" | "array" => TypeName::Array,
+            "Sequence" | "sequence" => TypeName::Sequence,
             "Iterable" | "iterable" => TypeName::Iterable,
             "Any" | "any" => TypeName::Any,
             "Function" | "function" => TypeName::Function,
@@ -205,6 +207,7 @@ impl TypeName {
             TypeName::Boolean => "Boolean",
             TypeName::Void => "Void",
             TypeName::Array => "Array",
+            TypeName::Sequence => "Sequence",
             TypeName::Iterable => "Iterable",
             TypeName::Any => "Any",
             TypeName::Function => "Function",

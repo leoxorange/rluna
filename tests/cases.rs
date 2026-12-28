@@ -210,13 +210,18 @@ fn compile_errors() {
             "main =\n    loop i in [0..3]:\n        echo [jump | x in [0..3]]",
             "`jump` goes on with a loop's next round, but this is not inside a `loop`",
         ),
-        (
-            "main =\n    xs = [0..infinite]",
-            "a range that never ends (`[0..infinite]`) can only be what a `loop` goes through",
-        ),
+        ("main =\n    xs = [0..infinite]\n    echo len xs", "len"),
         (
             "main =\n    echo [x | x in [0..infinite]]",
-            "a range that never ends",
+            "a lazy sequence may never end",
+        ),
+        (
+            "choose flag = check flag:\n    true -> [0..infinite];\n    false -> [x + 0.5 | x in [0..infinite]]\nmain = echo take 2 (choose true)",
+            "incompatible sequence element types",
+        ),
+        (
+            "forever n = forever (n + 1)\nmain = echo [x | x in forever 0]",
+            "cannot infer the iterable type of this generator",
         ),
         (
             "take s = s\nmain =\n    s = \"a\"\n    loop i in [0..3]:\n        take s\n        if i == 1:\n            over\n        s = \"b\"",

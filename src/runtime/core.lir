@@ -22,7 +22,7 @@
 ;   string: { len: i64, bytes[len] }
 ;           Storing the length up front (instead of ending with a 0 byte
 ;           like C) makes length O(1) and lets strings contain any byte.
-;   box:    { tag: i64, payload: i64 }   tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array, 7 record, 8 function
+;   box:    { tag: i64, payload: i64 }   tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array, 7 record, 8 function, 9 sequence
 ;   array:  { len: i64, elements[len] }  8 bytes per element
 ;   record: { fields... }                8 bytes per field, in the order the
 ;           trail lists them (the compiler knows which trail it is)
@@ -2273,4 +2273,108 @@ entry:
   %zero = iconst 0
   store u8 %end, 0, %zero
   ret %c
+}
+
+; Lazy iterators own their input and captures. The first three words are
+; next(iterator, out), destroy(iterator), and clone(iterator). Only a
+; traversal's private copy advances when a sequence is borrowed.
+func @rt.lazy_range(%start: i64, %end: i64) -> i64 {
+entry:
+  %size = iconst 40
+  %s = call i64 @rt.alloc(%size)
+  %next = addr @rt.range_next
+  %drop = addr @rt.free
+  %copy = addr @rt.range_copy
+  store i64 %s, 0, %next
+  store i64 %s, 8, %drop
+  store i64 %s, 16, %copy
+  store i64 %s, 24, %start
+  store i64 %s, 32, %end
+  ret %s
+}
+
+func @rt.range_next(%s: i64, %out: i64) -> i1 {
+entry:
+  %i = load i64 %s, 24
+  %end = load i64 %s, 32
+  %more = icmp slt %i, %end
+  br %more, deliver, done
+deliver:
+  %one = iconst 1
+  %next = iadd %i, %one
+  store i64 %s, 24, %next
+  store i64 %out, 0, %i
+  jmp done
+done:
+  ret %more
+}
+
+func @rt.range_copy(%s: i64) -> i64 {
+entry:
+  %i = load i64 %s, 24
+  %end = load i64 %s, 32
+  %copy = call i64 @rt.lazy_range(%i, %end)
+  ret %copy
+}
+
+func @rt.sequence_drop(%s: i64) {
+entry:
+  %null = iconst 0
+  %empty = icmp eq %s, %null
+  br %empty, done, check
+check:
+  ; Moved-out slots in an array hold an immortal empty object.
+  %header = load i64 %s, -8
+  %zero = iconst 0
+  %immortal = icmp slt %header, %zero
+  br %immortal, done, release
+release:
+  %drop = load i64 %s, 8
+  callptr void %drop(%s)
+  jmp done
+done:
+  ret
+}
+
+func @rt.sequence_copy(%s: i64) -> i64 {
+entry:
+  %null = iconst 0
+  %empty = icmp eq %s, %null
+  br %empty, absent, clone
+absent:
+  ret %null
+clone:
+  %copy = load i64 %s, 16
+  %result = callptr i64 %copy(%s)
+  ret %result
+}
+
+; Grow by actual demand so a short finite source with a large limit is cheap.
+func @rt.sequence_prefix(%s: i64, %limit: i64) -> i64 {
+entry:
+  %cell = alloca 24
+  %slot = alloca 8
+  %zero = iconst 0
+  store i64 %slot, 0, %zero
+  %empty = call i64 @rt.array_new(%zero)
+  store i64 %cell, 0, %empty
+  store i64 %cell, 8, %zero
+  store i64 %cell, 16, %zero
+  %next = load i64 %s, 0
+  jmp check
+check:
+  %len = load i64 %cell, 8
+  %more = icmp slt %len, %limit
+  br %more, pull, done
+pull:
+  %present = callptr i1 %next(%s, %slot)
+  br %present, push, done
+push:
+  %value = load i64 %slot, 0
+  call void @rt.vec_push(%cell, %value)
+  jmp check
+done:
+  %array = load i64 %cell, 0
+  store i64 %array, 0, %len
+  ret %array
 }

@@ -1,0 +1,63 @@
+# The start is evaluated once. Projections run only for requested results.
+seen x =
+    echo x
+    x * x
+
+squares n = [seen x | x in [n..infinite], x % 2 == 1]
+
+labels pre = [pre + text x | x in [1..infinite]]
+
+first_large @s :: Sequence =
+    loop x in @s:
+        if x > 20:
+            ret x
+    0
+
+numbers n = [n..infinite]
+doubles n = [x * 2 | x in numbers n]
+
+offset n = map (\x -> x + n) [0..infinite]
+
+main =
+    xs = squares 2
+    echo "ready"
+    echo prefix xs 0
+    echo take 3 xs
+    ys = [n + 1 | n in [0..infinite]]
+    echo head ys
+    echo (ys !! 7)
+    echo (ys !! (-1))
+    echo first_large ys
+    echo take 2 (drop 3 ys)
+    echo take 4 (map (\x -> x * 2) (filter (\x -> x % 3 == 1) [0..infinite]))
+    echo take 8 (lazy_range 5 7)
+    echo take 2 (lazy_range 4 1)
+    echo take (-1) [2..infinite]
+    echo take 4 [i + x | i, x in [8..infinite], i % 2 == 0]
+    echo take 2 [x + 0.5 | x in [3..infinite]]
+    echo take 3 [x == 0 | x in [0..infinite]]
+    echo take 2 (labels "n")
+    loop i, s in (labels "id"):
+        if i == 1:
+            jump
+        echo s
+        if i == 2:
+            over
+    echo take 6 [x * 100 + y | x in [0..infinite], y in [0..x], y % 2 == 0]
+    echo take 3 [s + text n | s in ["a", "b"], n in [0..infinite]]
+    echo take 4 [text n + s | n in [0..infinite], s in "中a"]
+    echo take 2 [text n + s | n in [0..infinite], s in ["x", "y", "z"]]
+    echo take 2 [i + j + k | i in [1..infinite], j in [0..2], k in [0..4]]
+    echo take 2 (doubles 1)
+    echo any (\x -> x == 7) [0..infinite]
+    echo all (\x -> x < 6) [0..infinite]
+    echo find (\x -> x > 10) [0..infinite]
+    echo fold (\s x -> s + x) 0 (lazy_range 0 10)
+    echo take 3 (offset 7)
+    strings = [text x | x in [0..infinite]]
+    echo take 2 [x | x in strings, x != "0"]
+    echo is_empty (lazy_range 10 8)
+    echo take 3 (remove [1..infinite] 2)
+    replay = [seen x | x in [3..infinite]]
+    echo prefix replay 1
+    echo take 2 replay

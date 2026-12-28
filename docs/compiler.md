@@ -197,10 +197,20 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   (`loop_depth` starts again from 0 in it). What the carried variables hold
   at an `over` or a `jump` reaches the top of the loop or its end, so typeck
   joins those types into the loop's widening too (`Ctx::loop_exits`).
-- **`[a..infinite]`** is a range without an end, only for a `loop` (typeck
-  makes its end `i64::MAX`). An array or a comprehension over one would
-  never be finished, so they are a `TypeError`. Constant evaluation counts
-  a range as it goes, so such a loop with an `over` can still be constant.
+- **Lazy sequences.** A direct loop over `[a..infinite]` still counts up to
+  the exclusive bound `i64::MAX` without allocating a sequence. As a value,
+  this range and the finite `lazy_range a b` use `rt.lazy_range`. A
+  comprehension with any sequence source returns a `Sequence` with a
+  statically inferred element type. Ordinary finite ranges remain arrays.
+  `src/lower.rs` emits a pull function and matching copy and drop
+  functions for each generator. Its frame owns the source, position and
+  captured snapshots, plus a child cursor for nested generators and a byte
+  offset for strings when needed. `next(ctx, out) -> i1` skips rejected
+  inputs and writes one owned result on success. An active child resumes
+  before its parent advances. Dropping the frame releases unfinished work.
+  Borrowed traversals copy the cursor and recompute results on demand.
+  `rt.sequence_prefix` grows an array with `rt.vec_push`, stopping as soon
+  as it has enough elements or the source ends.
 - **Top level** holds only definitions; executable code goes in `main`
   (`main = ...`, no arguments, required).
 - **Application** binds tighter than operators (`sum a 9 + 1` is
@@ -412,9 +422,9 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   generator's source is evaluated once; a later one's once per element of
   the generator before it, so it may only move that generator's variables
   (`part` in `y in part`). The body may only move the
-  last generator's variables (the others are reused). With one generator the
-  result is allocated up front; otherwise it grows in a buffer that doubles
-  (`rt.vec_push`).
+  last generator's variables (the others are reused). For eager arrays,
+  one generator without a position allows allocation up front. Other
+  eager results grow in a buffer that doubles (`rt.vec_push`).
 - **Positions.** `loop i, x in a:` and `[… | i, x in a]` name each
   element's position (0, 1, …) along with the element: the character
   position for a string, the index for a range. The position is an int and
@@ -448,8 +458,14 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   function's (`lower::tail_calls`, `reuses_frame`). A borrowed argument must
   outlive the frame, so it must be a number, a string literal, or a `@`
   parameter of this function (or a part of one) that the body never gives a
-  new value, already of the parameter's type. Calls of other functions are
-  ordinary calls (no mutual recursion).
+  new value, already of the parameter's type.
+  Before stack guards are inserted, `lir::tail::merge` finds strongly
+  connected components of direct tail calls. The result must reach the
+  return unchanged, possibly through empty join blocks. A pending drop or
+  stack allocation in the caller prevents the rewrite. Each component
+  becomes a single LIR function. Wrappers select the initial entry once.
+  Within the group, jumps pass arguments as block parameters, even across
+  different signatures. Remaining recursive calls keep their stack guards.
 - **Stack overflow.** A function that can call itself again, directly or
   through others (a cycle in the LIR call graph, `lower::guard_recursion`),
   first compares the address of a slot in its frame with `rt.stack_limit`
@@ -1082,10 +1098,11 @@ defaults.
 | arrays (`[int]`, …)           | pointer to `{ len: i64, elements... }`, 8 bytes each    |
 | records (`Fruit`)             | pointer to `{ fields... }`, 8 bytes each                |
 | functions                     | pointer to `{ id: i64, captures... }` (see Function values) |
+| sequences                     | pointer to `{ next, drop, copy, state... }`             |
 | unions (`numeric`, `int?`, …) | pointer to a box `{ tag: i64, payload: i64 }`           |
 
 Box tags: 1 int, 2 float, 3 string, 4 boolean, 5 void, 6 array, 7 record,
-8 function. Every boxed
+8 function, 9 sequence. Every boxed
 void is the same immortal box in the runtime's data (`rt.void_box`): there
 is one void, and it is never allocated or freed. Freeing, copying, printing
 and comparing an array or a box depend on what it holds, so the compiler
@@ -1355,10 +1372,7 @@ to the window's is tested without the user's mouse or keyboard.
   the scratch area, caller-saved registers for values that live across
   no call
 - more of the standard library
-- lazy list comprehensions (infinite lists such as `[x | x in [0..infinite]]`)
-- tail calls between different functions (mutual recursion), and a
-  borrowed argument made inside the function (it would need to be dropped
-  after the call)
+- tail calls that require cleaning up a borrowed temporary after the call
 - maybe types of a program's trails in signatures (`-> Fruit?`)
 - running the Windows I/O layer in CI: it is only linked, not run, on
   other systems
