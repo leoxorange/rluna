@@ -363,6 +363,7 @@ repeat @s n :: String, Int -> String =
 # Monotonic microseconds. Subtract readings to measure an interval.
 native clock_us :: Int
 native system_windows :: Boolean
+native system_linux :: Boolean
 # The number of UTF-8 bytes. len counts characters.
 native utf8_size @s :: String -> Int
 

@@ -8,7 +8,7 @@
 //! 2. *Relocation*: patch every placeholder the code generator left (see
 //!    `codegen::Reloc`) with the real address or distance.
 //! 3. *Format*: wrap everything in the headers the OS loader expects (PE
-//!    on Windows, Mach-O on macOS). They tell the loader which bytes to map
+//!    on Windows, ELF on Linux, Mach-O on macOS). They tell the loader which bytes to map
 //!    where, with which permissions, which libraries to load, and where
 //!    execution starts.
 //!

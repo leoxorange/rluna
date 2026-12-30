@@ -1730,3 +1730,9 @@ entry:
   %ignored = call i64 @libSystem.usleep(%us)
   ret
 }
+
+func @rt.system_linux() -> i1 {
+entry:
+  %no = iconst i1 0
+  ret %no
+}

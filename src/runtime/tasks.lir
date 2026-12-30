@@ -2,8 +2,9 @@
 ; execution, its output until take/cancel, and its formatting scratch.
 ; next, id, entry, closure, thread, string, detached, stack limit,
 ; capture (16), output (4104), file buffer (4096).
-data @rt.task_gate = { i64 0 }
-data @rt.task_heap = { i64 0 }
+; Reserve 40 bytes for a zero-initialized Linux pthread_mutex_t.
+data @rt.task_gate = { i64 0, i64 0, i64 0, i64 0, i64 0 }
+data @rt.task_heap = { i64 0, i64 0, i64 0, i64 0, i64 0 }
 data @rt.task_list = { i64 0, i64 0 }
 
 func @rt.task_alloc(%size: i64) -> i64 {

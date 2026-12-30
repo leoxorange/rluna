@@ -726,6 +726,9 @@ impl Asm {
     }
 
     /// Indirect call through a function pointer in RAX.
+    pub fn call_r11(&mut self) {
+        self.encoded(&[0x41, 0xff, 0xd3], "call r11".into());
+    }
     pub fn call_rax(&mut self) {
         self.encoded(&[0xff, 0xd0], "call rax".into());
     }

@@ -14,11 +14,14 @@ luna is a haskell-like language. The key concept of luna is to use as few keywor
 lunac hello.luna                       # builds the executable `hello`
 lunac hello.luna -o out -r             # builds `out` and runs it
 lunac sum.luna -r -- a.txt b.txt       # runs it with the arguments a.txt and b.txt
+lunac hello.luna --target=linux-x64    # builds an ELF executable for 64-bit Linux
 lunac hello.luna --target=windows-x64  # builds hello.exe for 64-bit Windows
 lunac hello.luna --emit=ast,ir,asm     # also writes the syntax tree, the IR and the machine code
 ```
 
-The targets are `macos-arm64` (Apple silicon Macs) and `windows-x64`. Without `--target`, lunac builds for the system it runs on.
+The targets are `linux-x64` (glibc 2.34 or newer), `macos-arm64` (Apple silicon Macs), and `windows-x64`. Without `--target`, lunac builds for the system it runs on.
+
+Linux supports console programs, files, async tasks, parallel maps, shared libraries, and plain HTTP. Desktop windows and HTTPS are unavailable on Linux.
 
 Use `--cpu=native` to optimize for the current CPU. The default build is portable within its target. See [numeric code generation](docs/compiler.md#numeric-code-generation) for SIMD, FMA and benchmark instructions.
 

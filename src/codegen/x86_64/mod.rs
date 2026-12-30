@@ -1,9 +1,9 @@
-//! x86-64 code generation from LIR (Windows x64 calling convention).
+//! x86-64 code generation from LIR (Windows x64 and System V).
 //!
 //! Persistent values use callee-saved integer registers and xmm6..15.
 //! Spills use 8-byte stack slots. Scratch registers are caller-saved.
 //!
-//! Frame layout (rbp-relative, growing down):
+//! Windows frame layout (rbp-relative, growing down):
 //!
 //! ```text
 //!   [rbp + 16 + 8*i]   incoming stack arguments (i >= 4)
@@ -54,56 +54,50 @@ pub fn compile_module(m: &Module) -> Vec<CodeFunc> {
 }
 
 pub fn compile_for(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
+    compile_abi(m, cpu, false)
+}
+
+pub fn compile_sysv(m: &Module, cpu: Cpu) -> Vec<CodeFunc> {
+    compile_abi(m, cpu, true)
+}
+
+fn compile_abi(m: &Module, cpu: Cpu, sysv: bool) -> Vec<CodeFunc> {
     let externs: HashMap<&str, ()> = m.externs.iter().map(|e| (e.name.as_str(), ())).collect();
     m.funcs
         .iter()
-        .map(|f| compile_function(&crate::lir::legalize(f), &externs, cpu))
+        .map(|f| compile_function(&crate::lir::legalize(f), &externs, cpu, sysv))
         .collect()
 }
 
-/// The freestanding Linux library exports SysV entry points. Internal
-/// calls retain Luna's x64 convention. Spill first to avoid argument
-/// shuffles clobbering still-live integer and floating-point inputs.
-pub fn sysv_entry(f: &Function) -> CodeFunc {
-    let mut a = Asm::default();
-    a.push_rbp();
-    a.mov_rr(RBP, RSP);
-    a.sub_rsp((f.params.len().max(4) * 8).next_multiple_of(16) as i32);
-    let regs = [Reg(7), Reg(6), RDX, RCX, R8, R9];
-    let (mut int, mut float, mut stack) = (0usize, 0u8, 16);
-    for (i, ty) in f.params.iter().enumerate() {
-        let off = 8 * i as i32;
-        match *ty {
-            Type::I64 if int < regs.len() => {
-                a.store(RSP, off, regs[int]);
-                int += 1;
+// System V counts integer and floating-point arguments independently.
+// Only overflow arguments occupy stack slots, in source order.
+#[derive(Default)]
+struct SysvArgs {
+    integer: usize,
+    float: u8,
+    stack: i32,
+}
+
+enum Arg {
+    Integer(Reg),
+    Float(Xmm),
+    Stack(i32),
+}
+
+impl SysvArgs {
+    fn next(&mut self, ty: Type) -> Arg {
+        const REGS: [Reg; 6] = [Reg(7), Reg(6), RDX, RCX, R8, R9];
+        if ty == Type::F64 {
+            if self.float < 8 {
+                self.float += 1;
+                return Arg::Float(Xmm(self.float - 1));
             }
-            Type::F64 if float < 8 => {
-                a.store_sd(RSP, off, Xmm(float));
-                float += 1;
-            }
-            _ => {
-                a.load(RAX, RBP, stack);
-                a.store(RSP, off, RAX);
-                stack += 8;
-            }
+        } else if self.integer < REGS.len() {
+            self.integer += 1;
+            return Arg::Integer(REGS[self.integer - 1]);
         }
-    }
-    for (i, ty) in f.params.iter().take(4).enumerate() {
-        match *ty {
-            Type::F64 => a.load_sd(Xmm(i as u8), RSP, 8 * i as i32),
-            _ => a.load(ARG_REGS[i], RSP, 8 * i as i32),
-        }
-    }
-    a.call(&f.name);
-    a.mov_rr(RSP, RBP);
-    a.pop_rbp();
-    a.ret();
-    CodeFunc {
-        name: format!("abi.{}", f.name),
-        code: a.code,
-        relocs: a.relocs,
-        listing: a.listing,
+        self.stack += 8;
+        Arg::Stack(self.stack - 8)
     }
 }
 
@@ -122,15 +116,15 @@ struct Frame {
 /// convention, so calls keep them.
 const SAVED_REGS: [Reg; 7] = [
     Reg(3),  // rbx
-    Reg(6),  // rsi
-    Reg(7),  // rdi
     Reg(12), // r12
     Reg(13), // r13
     Reg(14), // r14
     Reg(15), // r15
+    Reg(6),  // rsi (Windows only)
+    Reg(7),  // rdi (Windows only)
 ];
 
-fn layout(f: &Function, alloc: &Allocation) -> Frame {
+fn layout(f: &Function, alloc: &Allocation, sysv: bool) -> Frame {
     let mut offset = 0i32;
     let mut slots = Vec::with_capacity(f.values.len());
     for v in 0..f.values.len() {
@@ -140,7 +134,7 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
         slots.push(-offset);
     }
     let mut allocas = HashMap::new();
-    let mut max_call_args = 0usize;
+    let mut outgoing = if sysv { 0 } else { 32 };
     let mut max_block_args = 0usize;
     for b in &f.blocks {
         for inst in &b.insts {
@@ -150,7 +144,17 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
                     allocas.insert(inst.result.unwrap(), -offset);
                 }
                 Op::Call(_, args) | Op::CallPtr(_, args) => {
-                    max_call_args = max_call_args.max(args.len())
+                    let bytes = if sysv {
+                        let mut abi = SysvArgs::default();
+                        for &v in args {
+                            abi.next(f.value_ty(v));
+                        }
+                        abi.stack
+                    } else {
+                        // Windows reserves at least four slots for shadow space.
+                        8 * args.len() as i32
+                    };
+                    outgoing = outgoing.max(bytes);
                 }
                 _ => {}
             }
@@ -169,8 +173,6 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
     let saved = -offset;
     offset += 16 * alloc.used_float as i32;
     let saved_xmm = -offset;
-    // Shadow space plus arguments 5, 6, ...; sized for the largest call.
-    let outgoing = 32 + 8 * max_call_args.saturating_sub(4) as i32;
     // The ABI requires rsp to be 16-byte aligned at every `call`. On entry
     // rsp is 8 off (the return address was pushed); `push rbp` fixes that,
     // so the frame size itself must be a multiple of 16.
@@ -186,6 +188,7 @@ fn layout(f: &Function, alloc: &Allocation) -> Frame {
 }
 
 struct Emitter<'a> {
+    sysv: bool,
     f: &'a Function,
     alloc: Allocation,
     cpu: Cpu,
@@ -195,10 +198,16 @@ struct Emitter<'a> {
     externs: &'a HashMap<&'a str, ()>,
 }
 
-fn compile_function(f: &Function, externs: &HashMap<&str, ()>, cpu: Cpu) -> CodeFunc {
-    let alloc = regalloc::allocate(f, SAVED_REGS.len(), 10);
-    let frame = layout(f, &alloc);
+fn compile_function(f: &Function, externs: &HashMap<&str, ()>, cpu: Cpu, sysv: bool) -> CodeFunc {
+    // SysV has five allocatable nonvolatile GPRs and no nonvolatile XMMs.
+    let alloc = if sysv {
+        regalloc::allocate(f, 5, 0)
+    } else {
+        regalloc::allocate(f, SAVED_REGS.len(), 10)
+    };
+    let frame = layout(f, &alloc, sysv);
     let mut e = Emitter {
+        sysv,
         f,
         alloc,
         cpu,
@@ -325,8 +334,18 @@ impl<'a> Emitter<'a> {
         }
         self.preserve_xmm(false);
         let params = self.f.blocks[0].params.clone();
+        let mut sysv = SysvArgs::default();
         for (i, &p) in params.iter().enumerate() {
-            if i < 4 {
+            if self.sysv {
+                match sysv.next(self.ty(p)) {
+                    Arg::Integer(r) => self.st(p, r),
+                    Arg::Float(x) => self.stx(p, x),
+                    Arg::Stack(off) => {
+                        self.a.load(RAX, RBP, 16 + off);
+                        self.st(p, RAX);
+                    }
+                }
+            } else if i < 4 {
                 match self.ty(p) {
                     Type::F64 => self.stx(p, Xmm(i as u8)),
                     _ => self.st(p, ARG_REGS[i]),
@@ -681,18 +700,42 @@ impl<'a> Emitter<'a> {
                 self.st(d.unwrap(), RAX);
             }
             Op::Call(_, args) | Op::CallPtr(_, args) => {
-                // Stack arguments first (they use rax), then register arguments.
-                for (i, &arg) in args.iter().enumerate().skip(4) {
-                    self.ld(RAX, arg);
-                    self.a.store(RSP, 32 + 8 * (i as i32 - 4), RAX);
-                }
-                for (i, &arg) in args.iter().enumerate().take(4) {
-                    match self.ty(arg) {
-                        Type::F64 => self.ldx(Xmm(i as u8), arg),
-                        _ => self.ld(ARG_REGS[i], arg),
+                if self.sysv {
+                    let mut abi = SysvArgs::default();
+                    for &arg in args {
+                        match abi.next(self.ty(arg)) {
+                            Arg::Integer(r) => self.ld(r, arg),
+                            Arg::Float(x) => self.ldx(x, arg),
+                            Arg::Stack(off) => {
+                                self.ld(RAX, arg);
+                                self.a.store(RSP, off, RAX);
+                            }
+                        }
+                    }
+                    // Variadic callees read the number of vector arguments in AL.
+                    if matches!(op, Op::CallPtr(..))
+                        || matches!(op, Op::Call(name, _) if self.externs.contains_key(name.as_str()))
+                    {
+                        self.a.mov_imm(RAX, abi.float.into());
+                    }
+                } else {
+                    // Stack arguments first (they use rax), then register arguments.
+                    for (i, &arg) in args.iter().enumerate().skip(4) {
+                        self.ld(RAX, arg);
+                        self.a.store(RSP, 32 + 8 * (i as i32 - 4), RAX);
+                    }
+                    for (i, &arg) in args.iter().enumerate().take(4) {
+                        match self.ty(arg) {
+                            Type::F64 => self.ldx(Xmm(i as u8), arg),
+                            _ => self.ld(ARG_REGS[i], arg),
+                        }
                     }
                 }
                 match op {
+                    Op::CallPtr(ptr, _) if self.sysv => {
+                        self.ld(Reg(11), *ptr);
+                        self.a.call_r11();
+                    }
                     Op::CallPtr(ptr, _) => {
                         self.ld(RAX, *ptr);
                         self.a.call_rax();

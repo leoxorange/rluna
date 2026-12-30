@@ -7,7 +7,7 @@
 //! ```
 //!
 //! The machine code and executable format depend on the `Target`:
-//! x86-64 + PE for Windows, AArch64 + Mach-O for macOS.
+//! x86-64 + PE for Windows, x86-64 + ELF for Linux, AArch64 + Mach-O for macOS.
 //!
 //! The pipeline splits into a *frontend* (source → LIR, knows Luna but no
 //! machine) and a *backend* (LIR → executable, knows the machine but not
@@ -800,6 +800,11 @@ pub fn backend(
     ));
     let module = &module;
     let (code, image) = match opts.target {
+        Target::LinuxX64 => {
+            let code = codegen::x86_64::compile_sysv(module, opts.cpu);
+            let image = crate::link::elf::executable(module, &code, RUNTIME_ENTRY);
+            (code, image)
+        }
         Target::WindowsX64 => {
             let code = codegen::x86_64::compile_for(module, opts.cpu);
             let subsystem = if gui {
@@ -813,7 +818,7 @@ pub fn backend(
         Target::MacosArm64 => {
             if matches!(opts.cpu.simd, codegen::Simd::Avx2 | codegen::Simd::Avx512) {
                 return Err(CompileError {
-                    message: "AVX targets require windows-x64".into(),
+                    message: "AVX targets require windows-x64 or linux-x64".into(),
                 });
             }
             let code = codegen::aarch64::compile_for(module, opts.cpu);
@@ -882,18 +887,14 @@ pub fn compile_library(
     lir::verify::verify_module(&module).map_err(|message| CompileError { message })?;
     artifacts.ir = Some(lir::print::print_module(&module));
     let (code, image) = match target {
-        LibraryTarget::Native(Target::WindowsX64) | LibraryTarget::LinuxX64 => {
-            let mut code = codegen::x86_64::compile_for(&module, opts.cpu);
-            let image = if target == LibraryTarget::LinuxX64 {
-                for f in &module.funcs {
-                    if exports.binary_search(&f.name).is_ok() {
-                        code.push(codegen::x86_64::sysv_entry(f));
-                    }
-                }
-                crate::link::elf::library(&code, &exports)
-            } else {
-                pe::library(&module, &code, opts.name, &exports)
-            };
+        LibraryTarget::Native(Target::LinuxX64) => {
+            let code = codegen::x86_64::compile_sysv(&module, opts.cpu);
+            let image = crate::link::elf::library(&code, &exports);
+            (code, image)
+        }
+        LibraryTarget::Native(Target::WindowsX64) => {
+            let code = codegen::x86_64::compile_for(&module, opts.cpu);
+            let image = pe::library(&module, &code, opts.name, &exports);
             (code, image)
         }
         LibraryTarget::Native(Target::MacosArm64) => {

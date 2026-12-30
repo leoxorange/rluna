@@ -64,11 +64,9 @@ private x :: Int -> Int = x
 "#,
     )
     .unwrap();
-    let lib = root.join(if host == Target::WindowsX64 {
-        "test-abi.dll"
-    } else {
-        "test-abi.dylib"
-    });
+    let lib = root
+        .join("test-abi")
+        .with_extension(rluna::target::LibraryTarget::Native(host).extension());
     compile(&source, &lib, &["--shared", "--export=scale,sum9,add"]);
     let consumer = root.join("client.luna");
     fs::write(
@@ -183,5 +181,41 @@ fn reject_ambiguous_or_managed_exports() {
             .unwrap();
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains("invalid export"));
+    }
+}
+
+#[test]
+fn linux_executable_and_glibc_abi() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let source = root.join("linux-runtime.luna");
+    fs::write(
+        &source,
+        r#"
+main =
+    lib = dyn_open "libc.so.6"
+    format = dyn_cstr "%.2f %ld %ld %ld %ld %.1f"
+    buffer = dyn_alloc 128
+    count = dyn_call (dyn_symbol lib "snprintf") buffer 128 format 2.25 10 20 30 40 1.5
+    echo (dyn_text buffer)
+    echo (at args 0)
+    dyn_free buffer
+    dyn_free format
+    dyn_close lib
+"#,
+    )
+    .unwrap();
+    let exe = root.join("linux-runtime");
+    compile(&source, &exe, &["--target=linux-x64"]);
+    let bytes = fs::read(&exe).unwrap();
+    assert_eq!(&bytes[..6], b"\x7fELF\x02\x01");
+    assert_eq!(&bytes[16..20], &[3, 0, 62, 0]);
+    assert_ne!(&bytes[24..32], &[0; 8]);
+    if Target::host() == Some(Target::LinuxX64) {
+        let run = Command::new(exe).arg("🌙").output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(
+            String::from_utf8(run.stdout).unwrap(),
+            "2.25 10 20 30 40 1.5\n🌙\n"
+        );
     }
 }

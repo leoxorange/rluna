@@ -355,6 +355,8 @@ _open_api :: Int =
     path = check system_windows:
         true -> "ws2_32.dll";
         false -> "/usr/lib/libSystem.B.dylib"
+    if system_linux:
+        path = "libc.so.6"
     lib = dyn_open path
     if lib == 0:
         ret 0
@@ -403,6 +405,12 @@ _configure lib fd :: Int, Int -> Boolean =
     option = dyn_alloc 16
     size = 4
     ok = true
+    if system_linux:
+        dyn_write option 5
+        send_ok = result (dyn_call set fd 1 21 option 16) == 0
+        recv_ok = result (dyn_call set fd 1 20 option 16) == 0
+        dyn_free option
+        ret send_ok && recv_ok
     if system_windows:
         dyn_write32 option 5000
     else:
@@ -456,6 +464,10 @@ _connect_to lib @host port :: Int, String, Int -> Int =
 
 _write_all lib fd @message :: Int, Int, String -> Boolean =
     send_bytes = dyn_symbol lib "send"
+    # MSG_NOSIGNAL prevents a disconnected peer from raising SIGPIPE.
+    flags = check system_linux:
+        true -> 16384;
+        false -> 0
     size = utf8_size message
     data = dyn_cstr message
     pos = 0
@@ -463,7 +475,7 @@ _write_all lib fd @message :: Int, Int, String -> Boolean =
     loop step in [0..infinite]:
         if pos >= size || clock_us > deadline:
             over
-        sent = result (dyn_call send_bytes fd (data + pos) (size - pos) 0)
+        sent = result (dyn_call send_bytes fd (data + pos) (size - pos) flags)
         if sent <= 0:
             over
         pos = pos + sent
@@ -562,6 +574,8 @@ send @request :: Request -> Response =
     if dest.secure:
         if system_windows:
             ret win_https dest request
+        if system_linux:
+            ret failure "HTTPS unavailable on Linux"
         ret mac_https request
     lib = open_api
     if lib == 0:
@@ -602,7 +616,7 @@ listen port :: Int -> Server =
         release_api lib
         ret Server {error = "Could not create socket"}
     # sockaddr_in. Darwin puts the length before its one-byte family.
-    family = check system_windows:
+    family = check (system_windows || system_linux):
         true -> 2;
         false -> 528
     address = dyn_alloc 16

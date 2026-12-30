@@ -77,6 +77,7 @@ fn map_selection_and_fusion() {
     for (target, api) in [
         (Target::WindowsX64, "CreateThreadpoolWork"),
         (Target::MacosArm64, "dispatch_apply_f"),
+        (Target::LinuxX64, "pthread_create"),
     ] {
         let serial = compile(MAPS, target, 1, false);
         let ir = serial.ir.unwrap();

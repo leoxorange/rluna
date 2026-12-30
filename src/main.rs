@@ -19,7 +19,7 @@ Options:
   --target=<name>   Compile for another system (default: this one):
                       macos-arm64   Apple silicon Mac (Mach-O)
                       windows-x64   64-bit Windows (PE .exe)
-                      linux-x64     ELF shared libraries only
+                      linux-x64     64-bit Linux (ELF, glibc)
   --shared          Build a scalar C ABI library (.dll, .dylib, .so)
   --export=<names>  Comma-separated public functions (default all typed functions)
   --cpu=<mode>      generic (default SSE2/NEON), scalar, or native
@@ -47,7 +47,6 @@ struct Options {
     target: Target,
     cpu: Cpu,
     shared: bool,
-    library_target: LibraryTarget,
     exports: Vec<String>,
     profile: bool,
     threads: usize,
@@ -71,7 +70,6 @@ fn parse_args() -> Result<Option<Options>, String> {
         target: Target::default(),
         cpu: Cpu::default(),
         shared: false,
-        library_target: LibraryTarget::Native(Target::default()),
         exports: Vec::new(),
         profile: false,
         threads: 4,
@@ -123,13 +121,8 @@ fn parse_args() -> Result<Option<Options>, String> {
             }
             _ if arg.starts_with("--target=") => {
                 let name = &arg["--target=".len()..];
-                opts.library_target = if name == "linux-x64" {
-                    LibraryTarget::LinuxX64
-                } else {
-                    opts.target = Target::from_name(name)
-                        .ok_or_else(|| format!("unknown target `{name}`"))?;
-                    LibraryTarget::Native(opts.target)
-                };
+                opts.target =
+                    Target::from_name(name).ok_or_else(|| format!("unknown target `{name}`"))?;
             }
             _ if arg.starts_with("--emit=") => {
                 for kind in arg["--emit=".len()..].split(',') {
@@ -151,9 +144,8 @@ fn parse_args() -> Result<Option<Options>, String> {
         }
     }
     opts.input = input.ok_or("no input file")?;
-    if !opts.shared && (opts.library_target == LibraryTarget::LinuxX64 || !opts.exports.is_empty())
-    {
-        return Err("--target=linux-x64 and --export require --shared".into());
+    if !opts.shared && !opts.exports.is_empty() {
+        return Err("--export requires --shared".into());
     }
     if opts.shared
         && (opts.run || opts.profile || opts.input.extension().is_some_and(|e| e == "lir"))
@@ -165,19 +157,13 @@ fn parse_args() -> Result<Option<Options>, String> {
     opts.cpu = match cpu_mode.as_deref() {
         None | Some("--cpu=generic") => Cpu {
             simd: Simd::Baseline,
-            contract: fast && opts.library_target == LibraryTarget::Native(Target::MacosArm64),
+            contract: fast && opts.target == Target::MacosArm64,
         },
         Some("--cpu=scalar") => Cpu {
             simd: Simd::Scalar,
             contract: false,
         },
-        Some("--cpu=native")
-            if Target::host().map(LibraryTarget::Native) == Some(opts.library_target)
-                || (opts.library_target == LibraryTarget::LinuxX64
-                    && cfg!(all(target_os = "linux", target_arch = "x86_64"))) =>
-        {
-            Cpu::native(fast)
-        }
+        Some("--cpu=native") if Target::host() == Some(opts.target) => Cpu::native(fast),
         Some("--cpu=native") => return Err("--cpu=native requires the host target".into()),
         Some(mode) => {
             let features = mode
@@ -189,7 +175,7 @@ fn parse_args() -> Result<Option<Options>, String> {
                 _ => return Err(format!("unsupported features {features}")),
             };
             let contract = fast && features.ends_with(",fma");
-            if opts.run && opts.target == Target::WindowsX64 && Target::host() == Some(opts.target)
+            if opts.run && opts.target != Target::MacosArm64 && Target::host() == Some(opts.target)
             {
                 let host = Cpu::native(true);
                 if (simd == Simd::Avx512 && host.simd != Simd::Avx512)
@@ -225,7 +211,7 @@ fn run() -> Result<ExitCode, String> {
     let text = std::fs::read_to_string(&opts.input)
         .map_err(|e| format!("cannot read {}: {e}", opts.input.display()))?;
     let extension = if opts.shared {
-        opts.library_target.extension()
+        LibraryTarget::Native(opts.target).extension()
     } else {
         opts.target.exe_extension()
     };
@@ -277,7 +263,12 @@ fn run() -> Result<ExitCode, String> {
         console: opts.console || opts.profile,
     };
     let compiled = if opts.shared {
-        driver::compile_library(&source, &compile_opts, &opts.exports, opts.library_target)
+        driver::compile_library(
+            &source,
+            &compile_opts,
+            &opts.exports,
+            LibraryTarget::Native(opts.target),
+        )
     } else {
         driver::compile(input, &compile_opts)
     };

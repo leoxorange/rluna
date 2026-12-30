@@ -9,27 +9,32 @@ pub enum Target {
     WindowsX64,
     /// AArch64 code in a signed Mach-O executable, importing from libSystem.
     MacosArm64,
+    /// System V AMD64 in an ELF PIE, importing from glibc.
+    LinuxX64,
 }
 
 /// A library can use a platform ABI without needing the process runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryTarget {
     Native(Target),
-    LinuxX64,
 }
 
 impl LibraryTarget {
+    /// Compatibility with callers that used the library-only target.
+    #[allow(non_upper_case_globals)]
+    pub const LinuxX64: Self = Self::Native(Target::LinuxX64);
+
     pub fn extension(self) -> &'static str {
         match self {
             Self::Native(Target::WindowsX64) => "dll",
             Self::Native(Target::MacosArm64) => "dylib",
-            Self::LinuxX64 => "so",
+            Self::Native(Target::LinuxX64) => "so",
         }
     }
 }
 
 impl Target {
-    pub const ALL: [Target; 2] = [Target::WindowsX64, Target::MacosArm64];
+    pub const ALL: [Target; 3] = [Target::WindowsX64, Target::MacosArm64, Target::LinuxX64];
 
     /// The target matching the machine the compiler runs on, if supported.
     pub fn host() -> Option<Target> {
@@ -37,6 +42,12 @@ impl Target {
             Some(Target::WindowsX64)
         } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             Some(Target::MacosArm64)
+        } else if cfg!(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            target_env = "gnu"
+        )) {
+            Some(Target::LinuxX64)
         } else {
             None
         }
@@ -46,6 +57,7 @@ impl Target {
         match self {
             Target::WindowsX64 => "windows-x64",
             Target::MacosArm64 => "macos-arm64",
+            Target::LinuxX64 => "linux-x64",
         }
     }
 
@@ -57,7 +69,7 @@ impl Target {
     pub fn exe_extension(self) -> &'static str {
         match self {
             Target::WindowsX64 => "exe",
-            Target::MacosArm64 => "",
+            Target::MacosArm64 | Target::LinuxX64 => "",
         }
     }
 
@@ -68,6 +80,7 @@ impl Target {
     pub fn gui(self) -> bool {
         match self {
             Target::WindowsX64 | Target::MacosArm64 => true,
+            Target::LinuxX64 => false,
         }
     }
 
@@ -75,6 +88,7 @@ impl Target {
     pub fn runtime_os_lir(self) -> &'static str {
         match self {
             Target::WindowsX64 => include_str!("runtime/windows.lir"),
+            Target::LinuxX64 => include_str!("runtime/linux.lir"),
             Target::MacosArm64 => include_str!("runtime/macos.lir"),
         }
     }

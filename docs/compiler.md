@@ -4,6 +4,7 @@
 
 | Target         | Machine code | Executable              | Program depends on        |
 |----------------|--------------|-------------------------|---------------------------|
+| `linux-x64`    | x86-64       | ELF64 PIE               | glibc 2.34+ and `/lib64/ld-linux-x86-64.so.2` |
 | `macos-arm64`  | AArch64      | Mach-O, ad-hoc signed   | `/usr/lib/libSystem.B.dylib` (and `libobjc`, AppKit, Metal, QuartzCore, CoreText, CoreGraphics, CoreFoundation with windows) |
 | `windows-x64`  | x86-64       | PE32+ `.exe`            | `kernel32.dll` (and `user32`, `gdi32` with windows) |
 
@@ -29,8 +30,7 @@ lunac app.luna --console               # a program with windows keeps its consol
 
 Use `--shared` for a self-contained library of explicitly typed scalar
 functions. The built-in linkers produce Windows x64 DLLs, macOS arm64
-dylibs and Linux x64 shared objects. The Linux target currently covers
-library output only. Use `--export=add,scale` to select public symbols.
+dylibs and Linux x64 shared objects. Use `--export=add,scale` to select public symbols.
 Automatic exports skip private functions. Explicitly requesting one fails.
 
 The unsafe `dyn_open`, `dyn_symbol` and `dyn_close` functions wrap the
@@ -41,7 +41,7 @@ lifetime. See [library examples and ABI limits](libraries.md).
 
 ## Numeric code generation
 
-The default executable uses SSE2 on Windows x64 and NEON on Apple silicon.
+The default executable uses SSE2 on Windows and Linux x64 and NEON on Apple silicon.
 Use `--cpu=native` to select the widest supported backend on the build host.
 This selects instructions at compile time. Distribute the generic build
 when the destination CPU is unknown.
@@ -51,8 +51,8 @@ when the destination CPU is unknown.
 | `--cpu=scalar` | 1, useful for measuring the effect of vectorization |
 | `--cpu=generic` (default) | 2 |
 | `--cpu=native` | 2, 4 or 8 depending on the host |
-| `--features=avx2` | 4, Windows x64 only |
-| `--features=avx512f` | 8, Windows x64 only |
+| `--features=avx2` | 4, Windows and Linux x64 |
+| `--features=avx512f` | 8, Windows and Linux x64 |
 
 Choose one CPU option. Explicit features allow cross-compilation.
 `-r` checks the host before running an explicitly targeted build. Running
@@ -120,7 +120,8 @@ A map needs at least `max(262144, N * 65536)` elements to launch tasks.
 The owner allocates the output and waits for all contiguous slices.
 Workers have disjoint writes and perform only numeric operations. The
 Windows thread pool and macOS dispatch queue choose how many tasks run
-at once. If scheduling resources are unavailable, the map runs locally.
+at once. On Linux the caller runs one slice and joins pthreads for the
+others. The caller handles any slices it cannot schedule.
 The GUI depth pass uses the same task limit for independent groups of eight scanlines. It joins before returning to the caller.
 General loops with I/O, shared state or dependencies stay sequential.
 Emitted LIR already contains the selected dispatch and profiling code.
@@ -159,8 +160,9 @@ the backend, the linker and the runtime's OS layer.
 | typefns  | `src/typefns.rs`        | per-type LIR functions: free, copy, print, compare             |
 | lir      | `src/lir/`              | IR data structures, printer, parser, verifier, optimizations   |
 | codegen  | `src/codegen/aarch64/`  | LIR → AArch64 machine code (Apple arm64 calling convention)    |
-|          | `src/codegen/x86_64/`   | LIR → x86-64 machine code (Windows x64 calling convention)     |
+|          | `src/codegen/x86_64/`   | LIR → x86-64 machine code (Windows x64 and System V ABIs)     |
 | link     | `src/link/macho.rs`     | Mach-O writer: segments, dyld binding, ad-hoc code signature   |
+|          | `src/link/elf.rs`       | ELF64 executables and shared objects |
 |          | `src/link/pe.rs`        | PE32+ writer: sections, import table, relocations              |
 | std      | `src/std/`              | the standard library, in Luna (`std.luna`, `stdd.luna`: sorting and maps, `gui.luna`: windows) and the opt-in [math module](math.md) |
 | runtime  | `src/runtime/core.lir`  | printing, strings, allocation, runtime type errors — in LIR    |
@@ -473,7 +475,7 @@ These are choices made where `readme.md` leaves room; they are easy to revisit.
   and calls `rt.stack_overflow` below it, which prints `StackOverflowError:
   the calls of `f` went too deep …` and exits with 1. Other functions are
   bounded in depth and pay nothing. `rt.start` sets the limit 256 KB above
-  the end of the stack, leaving room to print the error: on macOS the stack
+  the end of the stack, leaving room to print the error: on macOS and Linux the stack
   is `RLIMIT_STACK` (8 MB if unlimited) below `rt.start`'s frame, on Windows
   `GetCurrentThreadStackLimits` gives it.
 - **Redefinition.** A later definition with the same name, arity and
@@ -1269,9 +1271,9 @@ The runtime is LIR, compiled together with every program. `core.lir` is the
 same for every target; it reaches the operating system only through the
 functions that each `<os>.lir` provides:
 
-| Function                         | macOS (libSystem)      | Windows (kernel32)          |
+| Function                         | macOS (libSystem) and Linux (glibc) | Windows (kernel32)          |
 |----------------------------------|------------------------|-----------------------------|
-| `@rt.start()` — entry point      | called by dyld as `main(argc, argv)` | PE entry point |
+| `@rt.start()` — entry point      | called as `main(argc, argv)` | PE entry point |
 | `@rt.sys_write(stream, p, n)`    | `write`, looped         | `WriteFile` on std handles |
 | `@rt.sys_exit(code)`             | `exit`                  | `ExitProcess`              |
 | `@rt.sys_alloc(size) -> ptr/0`   | `mmap`                  | `VirtualAlloc`             |
@@ -1282,8 +1284,9 @@ functions that each `<os>.lir` provides:
 | `@rt.sys_close(h) -> ok`         | `close`                 | `CloseHandle`              |
 | `@rt.sys_args() -> [string]`     | `argv` from `rt.start`  | `CommandLineToArgvW` (shell32), to UTF-8 |
 
-They also give the seven window functions `runtime/gui.lir` asks for (see
-Windows on the desktop).
+Windows and macOS implement desktop windows. On Linux, opening a window
+raises `GuiError`. The HTTP module supports plain HTTP on Linux and returns
+an error for HTTPS requests.
 
 Stream 1 is stdout and 2 is stderr; handle 0 is stdin. On macOS all
 system calls go through libSystem, as Apple requires; there is no C
@@ -1317,6 +1320,10 @@ interoperate:
   Values get x19–x28 and d8–d15.
   Data addresses use `adrp` + `add`; imported functions are called through
   the GOT.
+- **x86-64** (`linux-x64`) uses the System V ABI. The first six integer
+  arguments go in rdi, rsi, rdx, rcx, r8 and r9. Floating-point arguments
+  use xmm0–7 independently. Overflow arguments occupy 8-byte stack slots.
+  The allocator uses rbx and r12–r15 and spills floating-point values.
 - **x86-64** (`windows-x64`): the Windows x64 convention (rcx, rdx, r8, r9 /
   xmm0–3 by position, 32 bytes of shadow space). Data addresses are
   RIP-relative; imported functions are called through the import address
@@ -1332,6 +1339,13 @@ maps).
 `--emit=asm` writes a listing with addresses, bytes and mnemonics.
 
 ## Executables
+
+**ELF (Linux).** The built-in linker emits a position-independent executable.
+The loader resolves `libc.*` imports through the global offset table and
+protects that table with GNU RELRO. The entry stub passes the initial
+argument vector to `__libc_start_main`, which invokes `rt.start`. The
+runtime uses glibc for POSIX I/O, memory mapping, monotonic time, dynamic
+loading and pthreads. Shared objects remain freestanding.
 
 **Mach-O (macOS).** `__PAGEZERO`, then `__TEXT` (header, load commands,
 code), `__DATA` (data objects and the GOT) and `__LINKEDIT` (bind opcodes,
@@ -1395,8 +1409,6 @@ to the window's is tested without the user's mouse or keyboard.
 - maybe types of a program's trails in signatures (`-> Fruit?`)
 - running the Windows I/O layer in CI: it is only linked, not run, on
   other systems
-- a Linux (ELF) target; most of the work is an ELF writer and a
-  `runtime/linux.lir` making system calls directly
 - windows on Linux, through Wayland or X11, with a font library; input
   methods on macOS (a content view of a class made at run time that
   follows `NSTextInputClient`)

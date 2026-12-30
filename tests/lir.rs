@@ -180,7 +180,7 @@ fn vector_roundtrip_and_targets() {
             print_module(&parse_module(&print_module(&m)).unwrap())
         );
         let asm = build.asm.unwrap();
-        assert!(asm.contains(if target == Target::WindowsX64 {
+        assert!(asm.contains(if target != Target::MacosArm64 {
             "cvtsd2ss"
         } else {
             "fcvt s0, d0"

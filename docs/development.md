@@ -1,6 +1,6 @@
 # Luna 应用开发指南
 
-从仓库根目录运行 `cargo build --release`。下文用 `lunac` 代指 Windows 上的 `.\target\release\lunac.exe` 或 macOS 上的 `./target/release/lunac`。源代码和示例使用 UTF-8。
+从仓库根目录运行 `cargo build --release`。下文用 `lunac` 代指 Windows 上的 `.\target\release\lunac.exe` 或 macOS、Linux 上的 `./target/release/lunac`。源代码和示例使用 UTF-8。
 
 ## 任务、超时和取消
 

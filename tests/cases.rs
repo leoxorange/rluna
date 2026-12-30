@@ -1145,6 +1145,7 @@ fn all_targets_link() {
         let exe = artifacts.exe.unwrap();
         let magic: &[u8] = match target {
             Target::WindowsX64 => b"MZ",
+            Target::LinuxX64 => b"\x7fELF",
             Target::MacosArm64 => &[0xCF, 0xFA, 0xED, 0xFE],
         };
         assert!(exe.starts_with(magic), "{target}: wrong file format");

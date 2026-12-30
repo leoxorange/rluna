@@ -1,0 +1,438 @@
+; Linux x86-64, glibc 2.34 or newer. All calls use the System V ABI.
+; glibc provides the POSIX, dynamic loader and pthread interfaces.
+
+extern @libc.write(i64, i64, i64) -> i64
+extern @libc.read(i64, i64, i64) -> i64
+extern @libc.open(i64, i64) -> i64
+extern @libc.creat(i64, i64) -> i64
+extern @libc.close(i64) -> i64
+extern @libc.exit(i64)
+extern @libc.mmap(i64, i64, i64, i64, i64, i64) -> i64
+extern @libc.munmap(i64, i64) -> i64
+extern @libc.getrlimit(i64, i64) -> i64
+
+func @rt.dyn_os_string(%s: i64) -> i64 {
+entry:
+  %ptr = call i64 @rt.cstr(%s)
+  ret %ptr
+}
+func @rt.dyn_os_text(%address: i64) -> i64 {
+entry:
+  %s = call i64 @rt.dyn_text(%address)
+  ret %s
+}
+func @rt.system_windows() -> i1 {
+entry:
+  %no = iconst i1 0
+  ret %no
+}
+
+func @rt.system_linux() -> i1 {
+entry:
+  %yes = iconst i1 1
+  ret %yes
+}
+
+; __libc_start_main calls rt.start as main(argc, argv).
+data @rt.argc = { i64 0 }
+data @rt.argv = { i64 0 }
+
+func @rt.start(%argc_int: i64, %argv: i64) {
+entry:
+  %thirty_two = iconst 32
+  %argc_high = shl %argc_int, %thirty_two
+  %argc = sar %argc_high, %thirty_two
+  %argc_slot = addr @rt.argc
+  store i64 %argc_slot, 0, %argc
+  %argv_slot = addr @rt.argv
+  store i64 %argv_slot, 0, %argv
+  ; The main thread's stack is as big as the soft limit RLIMIT_STACK (3)
+  ; says, starting about here. Unlimited, or unknown: assume the usual 8 MB.
+  %top = alloca 8
+  %rlimit = alloca 16
+  %three = iconst 3
+  %failed = call i64 @libc.getrlimit(%three, %rlimit)
+  %soft = load i64 %rlimit, 0
+  %usual = iconst 8388608
+  %zero = iconst 0
+  %ok = icmp eq %failed, %zero
+  br %ok, got, guess
+got:
+  %most = iconst 1073741824
+  %sane = icmp ult %soft, %most
+  br %sane, limit(%soft), limit(%usual)
+guess:
+  jmp limit(%usual)
+limit(%size: i64):
+  call void @rt.stack_set(%top, %size)
+  call void @luna.main()
+  call void @rt.exit(%zero)
+  unreachable
+}
+
+func @rt.sys_exit(%code: i64) {
+entry:
+  call void @libc.exit(%code)
+  unreachable
+}
+
+; Streams 1 and 2 are the file descriptors of stdout and stderr.
+func @rt.sys_write(%stream: i64, %p: i64, %n: i64) {
+entry:
+  %ok = call i1 @rt.sys_write_file(%stream, %p, %n)
+  ret
+}
+
+; write(2) may write less than asked (e.g. to a pipe), so loop until done.
+func @rt.sys_write_file(%fd: i64, %p: i64, %n: i64) -> i1 {
+entry:
+  %zero = iconst 0
+  jmp loop(%p, %n)
+loop(%at: i64, %left: i64):
+  %more = icmp sgt %left, %zero
+  br %more, write, done
+write:
+  %written = call i64 @libc.write(%fd, %at, %left)
+  %failed = icmp sle %written, %zero
+  br %failed, fail, advance
+advance:
+  %next = iadd %at, %written
+  %rest = isub %left, %written
+  jmp loop(%next, %rest)
+fail:
+  %no = iconst i1 0
+  ret %no
+done:
+  %one = iconst i1 1
+  ret %one
+}
+
+; Handle 0 is stdin's file descriptor already.
+func @rt.sys_read(%fd: i64, %p: i64, %n: i64) -> i64 {
+entry:
+  %got = call i64 @libc.read(%fd, %p, %n)
+  ret %got
+}
+
+func @rt.sys_open(%path: i64, %write: i1) -> i64 {
+entry:
+  %c = call i64 @rt.cstr(%path)
+  br %write, create, open
+open:
+  %read_only = iconst 0
+  %r = call i64 @libc.open(%c, %read_only)
+  jmp done(%r)
+create:
+  %rw_r_r = iconst 420
+  %w = call i64 @libc.creat(%c, %rw_r_r)
+  jmp done(%w)
+done(%result: i64):
+  call void @rt.free(%c)
+  %thirty_two = iconst 32
+  %high = shl %result, %thirty_two
+  %fd = sar %high, %thirty_two
+  ret %fd
+}
+
+func @rt.sys_close(%fd: i64) -> i1 {
+entry:
+  %r = call i64 @libc.close(%fd)
+  %thirty_two = iconst 32
+  %high = shl %r, %thirty_two
+  %low = sar %high, %thirty_two
+  %zero = iconst 0
+  %ok = icmp eq %low, %zero
+  ret %ok
+}
+
+; argv[1 ..] (argv[0] is the program itself), as strings.
+func @rt.sys_args() -> i64 {
+entry:
+  %argc_slot = addr @rt.argc
+  %argc = load i64 %argc_slot, 0
+  %argv_slot = addr @rt.argv
+  %argv = load i64 %argv_slot, 0
+  %zero = iconst 0
+  %one = iconst 1
+  %three = iconst 3
+  %n_raw = isub %argc, %one
+  %none = icmp slt %n_raw, %zero
+  br %none, sized(%zero), sized(%n_raw)
+sized(%n: i64):
+  %a = call i64 @rt.array_new(%n)
+  jmp loop(%zero)
+loop(%i: i64):
+  %more = icmp slt %i, %n
+  br %more, body, done
+body:
+  %k = iadd %i, %one
+  %k_off = shl %k, %three
+  %arg_slot = iadd %argv, %k_off
+  %arg = load i64 %arg_slot, 0
+  %s = call i64 @rt.str_from_cstr(%arg)
+  %i_off = shl %i, %three
+  %elem = iadd %a, %i_off
+  store i64 %elem, 8, %s
+  %next = iadd %i, %one
+  jmp loop(%next)
+done:
+  ret %a
+}
+
+func @rt.sys_alloc(%size: i64) -> i64 {
+entry:
+  %null = iconst 0
+  %prot_read_write = iconst 3
+  %map_private_anon = iconst 34
+  %no_fd = iconst -1
+  %mem = call i64 @libc.mmap(%null, %size, %prot_read_write, %map_private_anon, %no_fd, %null)
+  %map_failed = icmp eq %mem, %no_fd
+  br %map_failed, failed, mapped
+failed:
+  ret %null
+mapped:
+  ret %mem
+}
+
+func @rt.sys_free(%p: i64, %size: i64) {
+entry:
+  %ok = call i64 @libc.munmap(%p, %size)
+  ret
+}
+
+extern @libc.dlopen(i64,i64) -> i64
+extern @libc.dlsym(i64,i64) -> i64
+extern @libc.dlclose(i64) -> i64
+
+; Resolve symbols eagerly and keep them local to this handle.
+func @rt.dyn_open(%path: i64) -> i64 {
+entry:
+  %flags = iconst 2
+  %name = call i64 @rt.cstr(%path)
+  %lib = call i64 @libc.dlopen(%name, %flags)
+  call void @rt.free(%name)
+  ret %lib
+}
+
+func @rt.dyn_lookup(%lib: i64, %name: i64) -> i64 {
+entry:
+  %p = call i64 @libc.dlsym(%lib, %name)
+  ret %p
+}
+
+func @rt.dyn_release(%lib: i64) {
+entry:
+  %code = call i64 @libc.dlclose(%lib)
+  ret
+}
+func @rt.gui_depth_callback(%ctx: i64, %index: i64) {
+entry:
+  call void @rt.gui_depth_worker(%ctx, %index)
+  ret
+}
+
+extern @libc.clock_gettime(i64, i64) -> i64
+extern @libc.usleep(i64) -> i64
+extern @libc.pthread_mutex_lock(i64) -> i64
+extern @libc.pthread_mutex_unlock(i64) -> i64
+extern @libc.pthread_self() -> i64
+extern @libc.pthread_getattr_np(i64, i64) -> i64
+extern @libc.pthread_attr_getstack(i64, i64, i64) -> i64
+extern @libc.pthread_attr_destroy(i64) -> i64
+extern @libc.pthread_create(i64, i64, i64, i64) -> i64
+extern @libc.pthread_detach(i64) -> i64
+extern @libc.pthread_join(i64, i64) -> i64
+
+func @rt.clock_us() -> i64 {
+entry:
+  %ts = alloca 16
+  %monotonic = iconst 1
+  %status = call i64 @libc.clock_gettime(%monotonic, %ts)
+  %sec = load i64 %ts, 0
+  %ns = load i64 %ts, 8
+  %million = iconst 1000000
+  %thousand = iconst 1000
+  %whole = imul %sec, %million
+  %part = udiv %ns, %thousand
+  %us = iadd %whole, %part
+  ret %us
+}
+
+func @rt.task_pause(%ms: i64) {
+entry:
+  %factor = iconst 1000
+  %us = imul %ms, %factor
+  %ignored = call i64 @libc.usleep(%us)
+  ret
+}
+
+func @rt.sys_lock(%p: i64) {
+entry:
+  %status = call i64 @libc.pthread_mutex_lock(%p)
+  ret
+}
+
+func @rt.sys_unlock(%p: i64) {
+entry:
+  %status = call i64 @libc.pthread_mutex_unlock(%p)
+  ret
+}
+
+func @rt.sys_thread_id() -> i64 {
+entry:
+  %id = call i64 @libc.pthread_self()
+  ret %id
+}
+
+func @rt.sys_worker_limit() -> i64 {
+entry:
+  %attr = alloca 56
+  %base = alloca 8
+  %size = alloca 8
+  %zero = iconst 0
+  %id = call i64 @libc.pthread_self()
+  %status = call i64 @libc.pthread_getattr_np(%id, %attr)
+  %ok = icmp eq %status, %zero
+  br %ok, inspect, failed
+inspect:
+  %result = call i64 @libc.pthread_attr_getstack(%attr, %base, %size)
+  %ignored = call i64 @libc.pthread_attr_destroy(%attr)
+  %valid = icmp eq %result, %zero
+  br %valid, done, failed
+failed:
+  ret %attr
+done:
+  %low = load i64 %base, 0
+  %guard = iconst 65536
+  %limit = iadd %low, %guard
+  ret %limit
+}
+
+func @rt.linux_task(%job: i64) -> i64 {
+entry:
+  call void @rt.task_worker(%job)
+  %null = iconst 0
+  ret %null
+}
+
+func @rt.sys_submit(%job: i64) -> i1 {
+entry:
+  %slot = alloca 8
+  %zero = iconst 0
+  %cb = addr @rt.linux_task
+  %status = call i64 @libc.pthread_create(%slot, %zero, %cb, %job)
+  %ok = icmp eq %status, %zero
+  br %ok, detach, done
+detach:
+  %id = load i64 %slot, 0
+  %ignored = call i64 @libc.pthread_detach(%id)
+  jmp done
+done:
+  ret %ok
+}
+
+func @rt.linux_chunk(%job: i64) -> i64 {
+entry:
+  %cb = load i64 %job, 8
+  %shared = load i64 %job, 16
+  %index = load i64 %job, 24
+  callptr void %cb(%shared, %index)
+  %zero = iconst 0
+  ret %zero
+}
+
+; Each 32-byte record holds a pthread_t, callback, context and index.
+; Keep one chunk on the caller. If creation fails, finish the remaining
+; chunks here before joining every launched thread.
+func @rt.parallel(%callback: i64, %shared: i64, %n: i64) -> i64 {
+entry:
+  %jobs = alloca 512
+  %zero = iconst 0
+  %one = iconst 1
+  %max = iconst 16
+  %stride = iconst 32
+  %worker = addr @rt.linux_chunk
+  %last = isub %n, %one
+  %valid = icmp ult %last, %max
+  br %valid, start(%zero, %jobs), fallback
+fallback:
+  ret %zero
+start(%i: i64, %job: i64):
+  %more = icmp ult %i, %last
+  br %more, launch, local(%i)
+launch:
+  store i64 %job, 8, %callback
+  store i64 %job, 16, %shared
+  store i64 %job, 24, %i
+  %status = call i64 @libc.pthread_create(%job, %zero, %worker, %job)
+  %ok = icmp eq %status, %zero
+  %next = iadd %i, %one
+  %ptr = iadd %job, %stride
+  br %ok, start(%next, %ptr), local(%i)
+local(%k: i64):
+  callptr void %callback(%shared, %k)
+  %after = iadd %k, %one
+  %again = icmp ult %after, %n
+  br %again, local(%after), wait(%jobs)
+wait(%slot: i64):
+  %pending = icmp ne %slot, %job
+  br %pending, join, done
+join:
+  %id = load i64 %slot, 0
+  %ignored = call i64 @libc.pthread_join(%id, %zero)
+  %following = iadd %slot, %stride
+  jmp wait(%following)
+done:
+  ret %one
+}
+
+; No desktop backend yet. gui.lir reports GuiError on open failure.
+func @rt.sys_window_open(%win: i64, %title: i64, %w: i64, %h: i64) -> i64 {
+entry:
+  %no = iconst i64 0
+  ret %no
+}
+
+func @rt.sys_window_pump(%win: i64, %timeout: i64) {
+entry:
+  ret
+}
+
+func @rt.gui_d3d_device(%win: i64) -> i64 {
+entry:
+  %no = iconst i64 0
+  ret %no
+}
+
+func @rt.gui_present_texture(%win: i64, %texture: i64) -> i1 {
+entry:
+  %no = iconst i1 0
+  ret %no
+}
+
+func @rt.gui_gpu_active(%win: i64) -> i1 {
+entry:
+  %no = iconst i1 0
+  ret %no
+}
+
+func @rt.sys_window_present(%win: i64) {
+entry:
+  ret
+}
+
+func @rt.sys_window_close(%win: i64) {
+entry:
+  ret
+}
+
+func @rt.sys_text_draw(%win: i64, %x: i64, %y: i64, %s: i64, %size: i64, %color: i64) {
+entry:
+  ret
+}
+
+func @rt.sys_text_width(%s: i64, %size: i64) -> i64 {
+entry:
+  %no = iconst i64 0
+  ret %no
+}

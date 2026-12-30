@@ -1607,3 +1607,9 @@ entry:
   call void @kernel32.Sleep(%ms)
   ret
 }
+
+func @rt.system_linux() -> i1 {
+entry:
+  %no = iconst i1 0
+  ret %no
+}

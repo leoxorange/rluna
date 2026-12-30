@@ -39,20 +39,20 @@ main =
 | --- | --- | --- |
 | `--target=windows-x64` | PE32+ `.dll` | 生成库及运行 Luna 客户端 |
 | `--target=macos-arm64` | 带本地签名的 Mach-O `.dylib` | 生成库及运行 Luna 客户端 |
-| `--target=linux-x64` | ELF64 `.so` | 仅生成共享库，使用 System V AMD64 调用约定 |
+| `--target=linux-x64` | ELF64 `.so` | 使用 System V AMD64 调用约定 |
 
 ```sh
 lunac samples/dynamic/math.luna --shared --target=macos-arm64 -o math.dylib
 lunac samples/dynamic/math.luna --shared --target=linux-x64 -o math.so
 ```
 
-在 macOS 上运行客户端时可用 `lunac samples/dynamic/client.luna -r -- "$PWD/math.dylib"`。Linux 目前可由 C 等支持系统 ABI 的程序加载 `.so`，尚无完整的 Luna Linux 可执行程序运行时。
+在 macOS 上运行客户端时可用 `lunac samples/dynamic/client.luna -r -- "$PWD/math.dylib"`。在 Linux x64（glibc 2.34+）上可用 `lunac samples/dynamic/client.luna -r -- "$PWD/math.so"`。
 
 第一版共享库只支持可独立执行的函数。参数为 `Int`（有符号 64 位整数）或 `Float`（双精度浮点数）。结果也可以是 `Void`。导出名必须唯一，限 ASCII 字母、数字和下划线。对外接口不支持重载、字符串、数组、闭包、对象或可空类型。编译器会拒绝需要进程运行时的操作，例如依赖 Luna 堆分配、I/O 或运行时错误处理的代码。这样调用方和库之间无需共享 Luna 堆或启动代码。
 
 ## 加载现有原生库
 
-这是**不安全的底层接口**。动态库有运行程序的全部权限。只加载可信的文件，尽量使用绝对路径。不要把用户输入直接作为库名或函数地址。Windows 使用 `LoadLibraryExW`，仅用文件名时搜索程序目录和 System32。macOS 使用 `dlopen` 并启用 `RTLD_NOW | RTLD_LOCAL`。
+这是**不安全的底层接口**。动态库有运行程序的全部权限。只加载可信的文件，尽量使用绝对路径。不要把用户输入直接作为库名或函数地址。Windows 使用 `LoadLibraryExW`，仅用文件名时搜索程序目录和 System32。macOS 和 Linux 使用 `dlopen` 并启用 `RTLD_NOW | RTLD_LOCAL`。
 
 | 调用 | 作用 |
 | --- | --- |
@@ -73,7 +73,7 @@ lunac samples/dynamic/math.luna --shared --target=linux-x64 -o math.so
 | --- | --- |
 | `dyn_alloc bytes` | 按字节分配清零缓冲区，大小必须为正 |
 | `dyn_cstr s` | 分配以零结尾的 UTF-8 副本 |
-| `dyn_os_string s` | 分配以零结尾的系统字符串，Windows 使用 UTF-16，macOS 使用 UTF-8 |
+| `dyn_os_string s` | 分配以零结尾的系统字符串，Windows 使用 UTF-16，macOS 和 Linux 使用 UTF-8 |
 | `dyn_os_text ptr` | 将以零结尾的系统字符串复制为 Luna 字符串 |
 | `dyn_text ptr` | 从有效的零结尾 UTF-8 地址复制到 Luna 字符串 |
 | `dyn_utf8 ptr bytes` | 从可读地址复制指定字节数，保留内嵌的零字节，UTF-8 编码无效时返回 void |

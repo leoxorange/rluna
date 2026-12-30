@@ -45,9 +45,12 @@ unpack @r :: Result -> Result =
 finish job :: Task -> Result = unpack (await job)
 finish job timeout :: Task, Int -> Result = unpack (await job timeout)
 
-_library :: Int = check system_windows:
-    true -> dyn_open "kernel32.dll";
-    false -> dyn_open "/usr/lib/libSystem.B.dylib"
+_library :: Int =
+    if system_linux:
+        ret dyn_open "libc.so.6"
+    check system_windows:
+        true -> dyn_open "kernel32.dll";
+        false -> dyn_open "/usr/lib/libSystem.B.dylib"
 
 cwd :: Result =
     lib = library
@@ -187,11 +190,14 @@ list @p :: String -> Listing =
             error = "Cannot open directory"
         else:
             next = dyn_symbol lib "readdir"
+            name_offset = check system_linux:
+                true -> 19;
+                false -> 21
             loop step in [0..infinite]:
                 entry = dyn_call next dir
                 if entry == 0:
                     over
-                file = dyn_text (entry + 21)
+                file = dyn_text (entry + name_offset)
                 if file != "." && file != "..":
                     entries = entries ++ [file]
             closed = dyn_call (dyn_symbol lib "closedir") dir

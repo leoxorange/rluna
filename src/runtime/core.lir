@@ -1,7 +1,7 @@
 ; Luna runtime, written in LIR.
 ;
 ; It is parsed and compiled together with every program, along with the
-; operating system layer for the target (windows.lir, macos.lir), which
+; operating system layer for the target (windows.lir, macos.lir, linux.lir), which
 ; provides:
 ;
 ;   @rt.start()                         process entry point; calls @luna.main

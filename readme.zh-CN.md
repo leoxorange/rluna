@@ -18,7 +18,7 @@ lunac hello.luna --target=windows-x64  # 生成 64 位 Windows 程序 hello.exe
 lunac hello.luna --emit=ast,ir,asm     # 同时输出语法树、中间表示（IR）和机器码
 ```
 
-目标平台有 `macos-arm64`（Apple 芯片的 Mac）和 `windows-x64`。不写 `--target` 时，lunac 为它当前运行的系统编译。
+目标平台有 `macos-arm64`（Apple 芯片的 Mac）、`windows-x64` 和 `linux-x64`（glibc 2.34+）。不写 `--target` 时，lunac 为它当前运行的系统编译。
 
 使用 `--cpu=native` 可针对当前 CPU 生成机器码。分发程序时建议使用默认设置，以兼容目标平台上的其他处理器。详见 [SIMD、FMA 和性能测试](docs/compiler.md#numeric-code-generation)。
 
